@@ -4,6 +4,12 @@ import cv2
 import numpy as np
 
 from .layouts import clone_layout
+from .option_watermark import draw_option_watermark
+from .studio_render import generate_studio_sheet
+
+
+def uses_regenerated_studio_sheet(layout: dict) -> bool:
+    return bool(layout.get("studio") and layout.get("studio_blocks"))
 
 
 def _draw_timing_marks(canvas: np.ndarray, layout: dict) -> None:
@@ -16,7 +22,9 @@ def _draw_timing_marks(canvas: np.ndarray, layout: dict) -> None:
             cv2.rectangle(canvas, (x - 10, y - 8), (x + 10, y + 8), (20, 20, 20), -1)
 
 
-def _fill_bubble(canvas: np.ndarray, nx: float, ny: float, nr: float, filled: bool, *, draw_empty: bool = True) -> None:
+def _fill_bubble(
+    canvas: np.ndarray, nx: float, ny: float, nr: float, filled: bool, *, draw_empty: bool = True, label: str = "",
+) -> None:
     if not filled and not draw_empty:
         return
     h, w = canvas.shape[:2]
@@ -25,6 +33,13 @@ def _fill_bubble(canvas: np.ndarray, nx: float, ny: float, nr: float, filled: bo
     color = (15, 15, 15) if filled else (170, 90, 200)
     thickness = -1 if filled else 1
     cv2.circle(canvas, (cx, cy), r, color, thickness)
+    if not filled and label:
+        draw_option_watermark(canvas, label, cx, cy, 2 * r)
+
+
+def _draw_answer_bubble(canvas: np.ndarray, option: dict, marked: str) -> None:
+    label = option["label"]
+    _fill_bubble(canvas, option["x"], option["y"], option["r"], label == marked, label=label)
 
 
 def _grid_digits(value: str, cols: int) -> str:
@@ -41,7 +56,7 @@ def _fill_digit_grid(canvas: np.ndarray, grid: dict | None, value: str, *, draw_
     value = _grid_digits(value, cols)
     for bubble in grid.get("bubbles") or []:
         filled = bool(cols) and value[bubble["col"]] == bubble["digit"]
-        _fill_bubble(canvas, bubble["x"], bubble["y"], bubble["r"], filled, draw_empty=draw_empty)
+        _fill_bubble(canvas, bubble["x"], bubble["y"], bubble["r"], filled, draw_empty=draw_empty, label=bubble["digit"])
 
 
 def _put_text(canvas: np.ndarray, text: str, box: dict | None, default: tuple[float, float]) -> None:
@@ -110,6 +125,11 @@ def generate_designed_sheet(
     exam_date: str = "",
 ) -> np.ndarray:
     """Render a printable A4 OMR from predefined/manual data blocks."""
+    if uses_regenerated_studio_sheet(layout):
+        return generate_studio_sheet(
+            layout, roll, answers,
+            student_name=student_name, test_id=test_id, test_no=test_no, exam_date=exam_date,
+        )
     layout = clone_layout(layout)
     w, h = int(layout.get("page_width") or 1654), int(layout.get("page_height") or 2339)
     canvas = np.full((h, w, 3), 255, dtype=np.uint8)
@@ -146,7 +166,7 @@ def generate_designed_sheet(
             qy = int(opts[0]["y"] * h + 4)
             cv2.putText(canvas, f"{question['number']:02d}", (max(8, qx), qy), cv2.FONT_HERSHEY_SIMPLEX, 0.28, teal, 1, cv2.LINE_AA)
         for opt in opts:
-            _fill_bubble(canvas, opt["x"], opt["y"], opt["r"], opt["label"] == marked)
+            _draw_answer_bubble(canvas, opt, marked)
     return canvas
 
 
@@ -209,7 +229,7 @@ def generate_sheet(
     test_no: str = "",
     exam_date: str = "",
 ) -> np.ndarray:
-    if layout.get("designed") or layout.get("blocks"):
+    if uses_regenerated_studio_sheet(layout) or layout.get("designed") or layout.get("blocks"):
         return generate_designed_sheet(
             layout,
             roll,
@@ -254,6 +274,6 @@ def generate_sheet(
     for question in layout["questions"]:
         marked = answers.get(int(question["number"]), "")
         for opt in question["options"]:
-            _fill_bubble(canvas, opt["x"], opt["y"], opt["r"], opt["label"] == marked)
+            _draw_answer_bubble(canvas, opt, marked)
 
     return canvas

@@ -120,6 +120,7 @@ class ExamOut(BaseModel):
     layout_id: int
     layout_name: str = ""
     total_questions: int = 0
+    options: str = "ABCD"
     status: str
     created_at: datetime
     subject_maps: list[SubjectMapOut] = []

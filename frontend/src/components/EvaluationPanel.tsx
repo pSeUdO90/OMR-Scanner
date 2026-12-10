@@ -18,7 +18,6 @@ type Sheet = {
   error_message: string;
 };
 
-const OPTIONS = ["A", "B", "C", "D"];
 
 function FileNameCell({
   sheet,
@@ -97,7 +96,8 @@ export default function EvaluationPanel({
     return [{ title: "All questions", questions: Array.from({ length: total }, (_, i) => i + 1) }];
   }, [exam.subject_maps, total]);
 
-  const filled = Array.from({ length: total }, (_, i) => answers[String(i + 1)]).filter((letter) => letter && "ABCD".includes(letter)).length;
+  const options = [...Array.from(exam.options || "ABCD"), "GG"];
+  const filled = Array.from({ length: total }, (_, i) => answers[String(i + 1)]).filter((letter) => options.includes(letter)).length;
   const keyComplete = total > 0 && filled === total;
   const matched = sheets.filter((s) => s.status !== "unmatched");
   const unmatched = sheets.filter((s) => s.status === "unmatched");
@@ -193,7 +193,7 @@ export default function EvaluationPanel({
                 <div className="key-item" key={q}>
                   <strong>Q{String(q).padStart(2, "0")}</strong>
                   <div className="key-opts">
-                    {OPTIONS.map((letter) => (
+                    {options.map((letter) => (
                       <button
                         key={letter}
                         type="button"

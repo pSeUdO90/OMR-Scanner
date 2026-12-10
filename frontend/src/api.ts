@@ -83,6 +83,18 @@ const headersFor = (body?: unknown) => {
 
 export const api = {
   get: (path: string) => fetch(path, { headers: headersFor() }).then(json),
+  postPdf: async (path: string, body: object, signal?: AbortSignal): Promise<Blob> => {
+    const res = await fetch(path, {
+      method: "POST",
+      headers: { ...headersFor(body), Accept: "application/pdf" },
+      body: JSON.stringify(body),
+      signal,
+    });
+    if (!res.ok) await json(res);
+    const pdf = await res.blob();
+    if (pdf.type !== "application/pdf" || !pdf.size) throw new Error("The server did not return a PDF.");
+    return pdf;
+  },
   post: (path: string, body?: unknown) =>
     fetch(path, {
       method: "POST",
@@ -165,6 +177,7 @@ export type Exam = {
   layout_id: number;
   layout_name: string;
   total_questions?: number;
+  options?: string;
   status: string;
   subject_maps: { id: number; subject_id: number; start_q: number; end_q: number; subject_name: string }[];
   answer_key: Record<string, string>;

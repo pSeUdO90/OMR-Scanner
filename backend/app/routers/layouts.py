@@ -13,22 +13,27 @@ from sqlalchemy import func
 from sqlalchemy.orm import Session, object_session
 
 from ..database import UPLOAD_DIR, get_db
-from ..models import Exam, OmrLayout
+from ..models import AppUser, Exam, OmrLayout
 from ..omr.analyze import analyze_layout_config, analysis_from_blocks
 from ..omr.a4_pdf import sheet_bgr_to_a4_pdf
-from ..omr.generator import generate_designed_sheet
-from ..omr.studio_render import generate_studio_sheet
+from ..omr.generator import generate_designed_sheet, uses_regenerated_studio_sheet
+from ..omr.studio_options import NUMERIC_OPTIONS, studio_block_options
+from ..omr.studio_render import DPI, MM_PER_INCH, _geo, generate_studio_sheet
+from ..omr.studio_validation import validate_studio_layout
 from ..omr.layouts import (
     RETIRED_LAYOUT_SLUGS,
     a4_design_layout,
     apply_blocks_to_config,
     custom_grid_layout,
     layout_preview,
+    normalize_layout_options,
     predefined_a4_blocks,
 )
 from ..omr.processor import load_image, save_image
 from ..omr.sample_file import sample_to_image_bytes
 from ..omr.studio_json import studio_payload_from_json
+from ..permissions import user_can
+from ..security import get_current_user
 from ..schemas import LayoutDesignIn, LayoutOut, StudioLayoutIn
 
 router = APIRouter(prefix="/api/layouts", tags=["layouts"])
@@ -151,8 +156,24 @@ def _write_thumbnail(slug: str, data_url: str) -> str | None:
     return str(stored)
 
 
+def _validated_options(options: str) -> str:
+    try:
+        return normalize_layout_options(options)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
 def _studio_config(payload: StudioLayoutIn, slug: str) -> dict:
-    options = "".join(ch for ch in payload.options.upper() if ch in "ABCDEF") or "ABCD"
+    options = _validated_options(payload.options)
+    option_context = {"options": options, "studio_config": payload.config}
+    block_options = [
+        studio_block_options(option_context, block)
+        for block in payload.blocks if block.get("blockType") == "GRID_MCQ"
+    ]
+    if NUMERIC_OPTIONS in (options, payload.config.get("optionSet"), *block_options):
+        if not block_options or any(choices != NUMERIC_OPTIONS for choices in block_options):
+            raise HTTPException(400, "Use 1234 for every question block in a numbered layout.")
+        options = NUMERIC_OPTIONS
     columns = max(1, min(6, int((payload.config or {}).get("questionColumns") or 4)))
     roll_cols = max(4, min(12, int((payload.config or {}).get("rollCols") or 8)))
     maps = [{"subject": "Paper", "code": "PAP", "start_q": 1, "end_q": payload.total_questions}]
@@ -167,11 +188,17 @@ def _studio_config(payload: StudioLayoutIn, slug: str) -> dict:
         roll_cols=roll_cols,
     )
     config["studio"] = True
-    config["studio_config"] = payload.config
+    config["studio_config"] = (
+        {**payload.config, "optionSet": options} if options == NUMERIC_OPTIONS else payload.config
+    )
     config["studio_geometry"] = payload.geometry
     config["studio_blocks"] = payload.blocks
     config["studio_mapping"] = payload.mapping
     config["blocks"] = []
+    try:
+        validate_studio_layout(config, payload.total_questions)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
     return config
 
 
@@ -189,7 +216,17 @@ def _available_import_name(db: Session, name: str) -> str:
     return f"{base} {n}"
 
 
-@router.post("/studio/import", response_model=LayoutOut)
+def _require_studio_view(user: AppUser = Depends(get_current_user), db: Session = Depends(get_db)) -> None:
+    if not user_can(user, "layouts", "view", db):
+        raise HTTPException(403, "You do not have permission to view OMR layouts")
+
+
+def _require_studio_edit(user: AppUser = Depends(get_current_user), db: Session = Depends(get_db)) -> None:
+    if not user_can(user, "layouts", "edit", db):
+        raise HTTPException(403, "You do not have permission to edit OMR layouts")
+
+
+@router.post("/studio/import", response_model=LayoutOut, dependencies=[Depends(_require_studio_edit)])
 async def import_studio_json(file: UploadFile = File(...), db: Session = Depends(get_db)):
     raw = await file.read()
     try:
@@ -204,7 +241,7 @@ async def import_studio_json(file: UploadFile = File(...), db: Session = Depends
     return save_studio_layout(payload, db)
 
 
-@router.post("/studio", response_model=LayoutOut)
+@router.post("/studio", response_model=LayoutOut, dependencies=[Depends(_require_studio_edit)])
 def save_studio_layout(payload: StudioLayoutIn, db: Session = Depends(get_db)):
     name = _assert_unique_name(db, payload.name)
     slug = _unique_slug(db, name)
@@ -229,7 +266,21 @@ def save_studio_layout(payload: StudioLayoutIn, db: Session = Depends(get_db)):
     return _layout_out(row)
 
 
-@router.put("/{layout_id}/studio", response_model=LayoutOut)
+@router.post("/studio/blank-sheet.pdf", dependencies=[Depends(_require_studio_view)])
+def print_studio_draft(payload: StudioLayoutIn):
+    """Render the editor snapshot without saving a layout or writing a sample."""
+    name = payload.name.strip() or "OMR Layout"
+    slug = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-") or "omr-layout"
+    config = _studio_config(payload.model_copy(update={"name": name}), slug)
+    geometry = _geo(config)
+    width, height = geometry["pageWidthMm"], geometry["pageHeightMm"]
+    # Bound memory before allocating the raster (including for imported snapshots).
+    if max(width, height) > 1200 or width * height * (DPI / MM_PER_INCH) ** 2 > 32_000_000:
+        raise HTTPException(400, "The sheet is too large to render as a PDF.")
+    return _sheet_pdf_response(generate_studio_sheet(config), slug, width, height)
+
+
+@router.put("/{layout_id}/studio", response_model=LayoutOut, dependencies=[Depends(_require_studio_edit)])
 def update_studio_layout(layout_id: int, payload: StudioLayoutIn, db: Session = Depends(get_db)):
     row = db.get(OmrLayout, layout_id)
     if not row:
@@ -566,6 +617,10 @@ def layout_sample(layout_id: int, db: Session = Depends(get_db)):
 def _blank_sheet_image(row: OmrLayout):
     config = json.loads(row.config_json)
     if config.get("studio"):
+        try:
+            validate_studio_layout(config, row.total_questions)
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
         return generate_studio_sheet(config)
     return generate_designed_sheet(config)
 
@@ -587,9 +642,17 @@ def layout_blank_sheet_pdf(layout_id: int, db: Session = Depends(get_db)):
     if not row:
         raise HTTPException(404, "Layout not found")
     image = _blank_sheet_image(row)
-    pdf = sheet_bgr_to_a4_pdf(image)
+    config = json.loads(row.config_json)
+    if uses_regenerated_studio_sheet(config):
+        geometry = _geo(config)
+        return _sheet_pdf_response(image, row.slug, geometry["pageWidthMm"], geometry["pageHeightMm"])
+    return _sheet_pdf_response(image, row.slug, 210, 297)
+
+
+def _sheet_pdf_response(image, slug: str, width_mm: float, height_mm: float):
+    pdf = sheet_bgr_to_a4_pdf(image, width_mm=width_mm, height_mm=height_mm)
     return StreamingResponse(
         iter([pdf]),
         media_type="application/pdf",
-        headers={"Content-Disposition": f'inline; filename="{row.slug}-a4-omr.pdf"'},
+        headers={"Content-Disposition": f'inline; filename="{slug}-a4-omr.pdf"'},
     )

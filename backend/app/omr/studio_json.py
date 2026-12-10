@@ -6,6 +6,8 @@ from copy import deepcopy
 from typing import Any
 
 from ..schemas import StudioLayoutIn
+from .studio_options import DEFAULT_OPTIONS, LETTER_OPTIONS, NUMERIC_OPTIONS, valid_studio_options
+from .studio_render import DATE_DIGIT_COUNT, _geo, _is_grouped_date, _origin, valid_block_offset
 
 VALID_BLOCK_TYPES = {"GRID_MCQ", "GRID_DIGIT", "GRID_DATE", "GRID_NAME"}
 
@@ -38,7 +40,7 @@ _DEFAULT_CONFIG = {
     "title": "Imported OMR",
     "questionCount": 100,
     "questionColumns": 4,
-    "optionSet": "ABCD",
+    "optionSet": DEFAULT_OPTIONS,
     "rollCols": 8,
     "subjectCols": 3,
     "seriesCols": 3,
@@ -63,6 +65,43 @@ def _as_dict(value: Any) -> dict:
     return value if isinstance(value, dict) else {}
 
 
+def _read_options(value: Any) -> str | None:
+    if isinstance(value, list) and all(type(ch) in (str, int) for ch in value):
+        value = "".join(map(str, value))
+    if isinstance(value, str):
+        options = value.strip().upper()
+        if valid_studio_options(options):
+            return options
+        if any(ch.isdigit() for ch in options):
+            raise ValueError("Numeric answer options must be exactly 1234.")
+    return None
+
+
+def _declared_options(*values: Any) -> str | None:
+    return next((options for value in values if (options := _read_options(value))), None)
+
+
+def _options_from_targets(item: dict, option_count: int | None) -> str | None:
+    targets = item.get("targets")
+    if not isinstance(targets, list):
+        return None
+    columns: dict[int, str] = {}
+    for raw in targets:
+        target = _as_dict(raw)
+        col = _as_dict(target.get("gridPosition")).get("col")
+        value = str(target.get("value", "")).strip().upper()
+        if type(col) is not int or len(value) != 1 or value not in LETTER_OPTIONS + NUMERIC_OPTIONS:
+            continue
+        if col in columns and columns[col] != value:
+            return None
+        columns[col] = value
+    ordered = sorted(columns)
+    if (not ordered or option_count is not None and len(ordered) != option_count
+            or ordered != list(range(ordered[0], ordered[0] + len(ordered)))):
+        return None
+    return _read_options("".join(columns[col] for col in ordered))
+
+
 def _geometry_from_mapping(mapping: dict) -> dict:
     meta = _as_dict(mapping.get("documentMetadata"))
     page = _as_dict(meta.get("pageSize"))
@@ -72,6 +111,11 @@ def _geometry_from_mapping(mapping: dict) -> dict:
     geo["pageHeightMm"] = _num(page.get("heightMm"), geo["pageHeightMm"])
     if grid:
         geo["cellMm"] = _num(grid.get("cellMm"), geo["cellMm"])
+        geo["cellWidthMm"] = _num(grid.get("cellWidthMm"), geo["cellMm"])
+        geo["cellHeightMm"] = _num(grid.get("cellHeightMm"), geo["cellMm"])
+        for axis in ("X", "Y"):
+            if grid.get(f"origin{axis}Mm") is not None:
+                geo[f"gridOrigin{axis}Mm"] = grid[f"origin{axis}Mm"]
         geo["gridCols"] = max(8, _int(grid.get("columns"), geo["gridCols"]))
         geo["gridRows"] = max(8, _int(grid.get("rows"), geo["gridRows"]))
         geo["bubbleDiameterMm"] = _num(grid.get("bubbleDiameterMm"), geo["bubbleDiameterMm"])
@@ -79,38 +123,35 @@ def _geometry_from_mapping(mapping: dict) -> dict:
 
 
 def _grid_origin(geo: dict) -> tuple[float, float]:
-    left = _num(geo.get("marginLeftMm"), 8)
-    top = _num(geo.get("marginTopMm"), 8)
-    right = _num(geo.get("marginRightMm"), 8)
-    bottom = _num(geo.get("marginBottomMm"), 8)
-    inner_w = max(0.0, _num(geo.get("pageWidthMm"), 210) - left - right)
-    inner_h = max(0.0, _num(geo.get("pageHeightMm"), 297) - top - bottom)
-    used_w = _int(geo.get("gridCols"), 32) * _num(geo.get("cellMm"), 6.5)
-    used_h = _int(geo.get("gridRows"), 45) * _num(geo.get("cellMm"), 6.5)
-    return left + max(0.0, (inner_w - used_w) / 2), top + max(0.0, (inner_h - used_h) / 2)
+    return _origin(_geo({"studio_geometry": geo}))
 
 
-def _blocks_from_mapping(mapping: dict, geo: dict) -> list[dict]:
+def _blocks_from_mapping(mapping: dict, geo: dict, default_options: str | None) -> list[dict]:
     data_blocks = mapping.get("dataBlocks")
     if not isinstance(data_blocks, list) or not data_blocks:
         raise ValueError("OMR JSON has no dataBlocks")
     page_w = _num(geo.get("pageWidthMm"), 210)
     page_h = _num(geo.get("pageHeightMm"), 297)
-    cell = max(0.1, _num(geo.get("cellMm"), 6.5))
+    cell_x = max(0.1, _num(geo.get("cellWidthMm", geo.get("cellMm")), 6.5))
+    cell_y = max(0.1, _num(geo.get("cellHeightMm", geo.get("cellMm")), 6.5))
     ox, oy = _grid_origin(geo)
     blocks: list[dict] = []
     next_q = 1
     for index, raw in enumerate(data_blocks, start=1):
         item = _as_dict(raw)
         bounds = _as_dict(item.get("boundsRelative"))
-        x_mm = _num(bounds.get("xPct"), 0) / 100.0 * page_w
-        y_mm = _num(bounds.get("yPct"), 0) / 100.0 * page_h
+        dx, dy = item.get("offsetXMm", 0), item.get("offsetYMm", 0)
+        if (not valid_block_offset(dx) or not valid_block_offset(dy)
+                or abs(dx) > page_w or abs(dy) > page_h):
+            raise ValueError("Block offsets must be finite and within the page dimensions.")
+        x_mm = _num(bounds.get("xPct"), 0) / 100.0 * page_w - dx
+        y_mm = _num(bounds.get("yPct"), 0) / 100.0 * page_h - dy
         w_mm = _num(bounds.get("widthPct"), 0) / 100.0 * page_w
         h_mm = _num(bounds.get("heightPct"), 0) / 100.0 * page_h
-        col0 = max(0, int(round((x_mm - ox) / cell)))
-        row0 = max(0, int(round((y_mm - oy) / cell)))
-        cols = max(1, int(round(w_mm / cell)) if w_mm else 1)
-        rows = max(1, int(round(h_mm / cell)) if h_mm else 1)
+        col0 = max(0, int(round((x_mm - ox) / cell_x)))
+        row0 = max(0, int(round((y_mm - oy) / cell_y)))
+        cols = max(1, int(round(w_mm / cell_x)) if w_mm else 1)
+        rows = max(1, int(round(h_mm / cell_y)) if h_mm else 1)
         dims = _as_dict(item.get("dimensions"))
         block_type = str(item.get("blockType") or "GRID_DIGIT")
         if block_type not in VALID_BLOCK_TYPES:
@@ -119,12 +160,23 @@ def _blocks_from_mapping(mapping: dict, geo: dict) -> list[dict]:
         binding = str(item.get("dbColumnBinding") or "")
         rows = max(1, _int(dims.get("rows"), rows))
         dim_cols = _int(dims.get("cols"), cols)
-        options = "ABCD"
+        options = DEFAULT_OPTIONS
         start_q = None
         end_q = None
         if block_type == "GRID_MCQ":
-            option_n = max(1, min(6, dim_cols or 4))
-            options = "ABCDEF"[:option_n]
+            option_count = _int(dims.get("cols"), 0)
+            option_count = option_count if option_count > 0 else None
+            explicit = _declared_options(
+                item.get("options"), item.get("optionSet"), item.get("optionLabels"),
+                item.get("optionHeaders"), item.get("headers"),
+            )
+            matching_default = default_options and (option_count is None or len(default_options) == option_count)
+            options = (
+                explicit
+                or _options_from_targets(item, option_count)
+                or (default_options if matching_default else None)
+                or LETTER_OPTIONS[:min(6, option_count or (cols - 1 if cols > 1 else 4))]
+            )
             cols = 1 + len(options)
             start_q = next_q
             end_q = next_q + rows - 1
@@ -132,19 +184,22 @@ def _blocks_from_mapping(mapping: dict, geo: dict) -> list[dict]:
             if not binding:
                 binding = f"student_responses.q_{start_q:02d}_to_{end_q:02d}"
         else:
-            cols = max(1, dim_cols or cols)
+            cols = _int(dims.get("cols"), DATE_DIGIT_COUNT) if _is_grouped_date(item) else max(1, dim_cols or cols)
         blocks.append(
             {
                 "id": block_id,
                 "blockId": block_id,
                 "dbColumnBinding": binding,
                 "blockType": block_type,
-                "label": block_id.replace("_", " ").title(),
+                "label": str(item.get("label") or block_id.replace("_", " ").title()),
                 "col0": col0,
                 "row0": row0,
                 "cols": cols,
                 "rows": rows,
+                **({"dateGrouped": True} if _is_grouped_date(item) else {}),
                 **({"options": options, "startQ": start_q, "endQ": end_q} if block_type == "GRID_MCQ" else {}),
+                **{key: item[key] for key in ("labelFont", "labelSizeMm", "labelStyle", "labelAlign", "offsetXMm", "offsetYMm", "presentation")
+                   if key in item},
             }
         )
     return blocks
@@ -158,8 +213,6 @@ def _config_from_blocks(blocks: list[dict], title: str) -> dict:
         ends = [_int(b.get("endQ"), 0) for b in mcq]
         config["questionCount"] = max(10, max(ends) if ends else 10)
         config["questionColumns"] = max(1, min(6, len(mcq)))
-        opts = str(mcq[0].get("options") or "ABCD")
-        config["optionSet"] = "ABCDE" if "E" in opts else "ABCD"
     roll = next((b for b in blocks if "roll" in str(b.get("blockId") or "").lower()), None)
     if roll:
         config["rollCols"] = max(4, min(12, _int(roll.get("cols"), 8)))
@@ -183,7 +236,13 @@ def studio_payload_from_json(data: Any) -> StudioLayoutIn:
     if not mapping and "documentMetadata" in data and "dataBlocks" in data:
         mapping = data
 
-    config = _as_dict(data.get("config") or data.get("studio_config"))
+    mapping_config = _as_dict(mapping.get("config") or mapping.get("studio_config"))
+    config = {**mapping_config, **_as_dict(data.get("config") or data.get("studio_config"))}
+    meta = _as_dict(mapping.get("documentMetadata"))
+    default_options = _declared_options(
+        config.get("optionSet"), data.get("options"), config.get("options"), data.get("optionSet"),
+        mapping.get("optionSet"), mapping.get("options"), meta.get("optionSet"), meta.get("options"),
+    )
     geometry = _as_dict(data.get("geometry") or data.get("studio_geometry"))
     blocks = data.get("blocks") if isinstance(data.get("blocks"), list) else None
     if blocks is None:
@@ -198,7 +257,7 @@ def studio_payload_from_json(data: Any) -> StudioLayoutIn:
             merged = deepcopy(_DEFAULT_GEOMETRY)
             merged.update(geometry)
             geometry = merged
-        blocks = _blocks_from_mapping(mapping, geometry)
+        blocks = _blocks_from_mapping(mapping, geometry, default_options)
         title = str(config.get("title") or data.get("name") or "Imported OMR")
         config = {**_config_from_blocks(blocks, title), **config, "title": title}
     else:
@@ -213,13 +272,10 @@ def studio_payload_from_json(data: Any) -> StudioLayoutIn:
     config["title"] = title
     question_count = max(10, min(200, _int(config.get("questionCount"), 100)))
     config["questionCount"] = question_count
-    options = str(config.get("optionSet") or data.get("options") or "ABCD").upper()
-    if "E" in options:
-        options = "ABCDE"
-        config["optionSet"] = "ABCDE"
-    else:
-        options = "ABCD"
-        config["optionSet"] = "ABCD"
+    options = default_options or _declared_options(*(
+        _as_dict(block).get("options") for block in blocks if _as_dict(block).get("blockType") == "GRID_MCQ"
+    )) or DEFAULT_OPTIONS
+    config["optionSet"] = options
 
     return StudioLayoutIn(
         name=title,

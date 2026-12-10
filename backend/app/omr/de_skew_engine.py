@@ -57,7 +57,7 @@ def align_omr_array(image: np.ndarray, template_config: dict, debug: bool = Fals
         raise OMRAlignmentError(ERROR_MIN_FIDUCIALS)
 
     ordered = _order_corners(corners)
-    if _page_is_upside_down(gray, ordered):
+    if not prefer_fiducials and _page_is_upside_down(gray, ordered):
         color = cv2.rotate(color, cv2.ROTATE_180)
         gray = cv2.rotate(gray, cv2.ROTATE_180)
         otsu = cv2.rotate(otsu, cv2.ROTATE_180)
@@ -73,8 +73,24 @@ def align_omr_array(image: np.ndarray, template_config: dict, debug: bool = Fals
         rotated_180 = False
 
     dst = _destination_points(template_config, ordered, dst_w, dst_h, method)
-    matrix = cv2.getPerspectiveTransform(ordered, dst)
-    warped = cv2.warpPerspective(color, matrix, (dst_w, dst_h), flags=cv2.INTER_CUBIC)
+    if prefer_fiducials:
+        # Studio blocks can be placed at either end of the page, so header
+        # position is not evidence of orientation. Compare printed bubbles.
+        candidates = []
+        targets = _studio_bubble_targets(template_config)
+        for source in (ordered, ordered[[2, 3, 0, 1]]):
+            matrix = cv2.getPerspectiveTransform(source, dst)
+            candidate = cv2.warpPerspective(color, matrix, (dst_w, dst_h), flags=cv2.INTER_CUBIC,
+                                            borderValue=(255, 255, 255))
+            score, count = _bubble_outline_score(_to_gray(candidate), targets)
+            candidates.append((candidate, score, count))
+        (upright, upright_score, _), (rotated, rotated_score, count) = candidates
+        rotated_180 = (count >= 8 and rotated_score >= 0.18
+                       and rotated_score - upright_score >= 0.045 and rotated_score >= upright_score * 1.35)
+        warped = rotated if rotated_180 else upright
+    else:
+        matrix = cv2.getPerspectiveTransform(ordered, dst)
+        warped = cv2.warpPerspective(color, matrix, (dst_w, dst_h), flags=cv2.INTER_CUBIC)
     if warped.shape[1] != dst_w or warped.shape[0] != dst_h:
         warped = cv2.resize(warped, (dst_w, dst_h), interpolation=cv2.INTER_AREA)
 
@@ -95,6 +111,45 @@ def align_omr_array(image: np.ndarray, template_config: dict, debug: bool = Fals
     if debug:
         meta["debug_image"] = _draw_debug(color, squares, ordered, skew)
     return warped, meta
+
+
+def _studio_bubble_targets(config: dict) -> list[dict]:
+    from .studio_render import _digit_role, apply_studio_eval_layout
+
+    layout = apply_studio_eval_layout(dict(config))
+    points = [option for question in layout.get("questions", []) for option in question["options"]]
+    roles = {
+        _digit_role(block) for block in layout.get("studio_blocks", [])
+        if block.get("blockType") in ("GRID_DIGIT", "GRID_DATE")
+    }
+    for role in sorted(roles - {None}):
+        points.extend((layout.get(role) or {}).get("bubbles", []))
+    return points
+
+
+def _bubble_outline_score(gray: np.ndarray, points: list[dict]) -> tuple[float, int]:
+    """Measure printed circle perimeters, independently of marks inside them."""
+    h, w = gray.shape
+    seen = set()
+    scores = []
+    angles = np.linspace(0, 2 * np.pi, 48, endpoint=False)
+    cos = np.cos(angles)[:, None]
+    sin = np.sin(angles)[:, None]
+    for point in points:
+        x, y = point["x"] * w, point["y"] * h
+        radius = point["r"] * min(w, h)
+        identity = (round(x, 1), round(y, 1), round(radius, 1))
+        if identity in seen or radius < 3:
+            continue
+        seen.add(identity)
+        # Allow a small band for geometric/raster rounding around each circle.
+        radii = radius + np.linspace(-2.5, 2.5, 7)
+        xs = np.rint(x + cos * radii).astype(int)
+        ys = np.rint(y + sin * radii).astype(int)
+        if xs.min() < 0 or ys.min() < 0 or xs.max() >= w or ys.max() >= h:
+            continue
+        scores.append(float((gray[ys, xs] < 170).any(axis=1).mean()))
+    return (float(np.mean(scores)) if scores else 0.0, len(scores))
 
 
 def _load(path: str | Path) -> np.ndarray:

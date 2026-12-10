@@ -15,9 +15,13 @@ from PIL import Image
 from sqlalchemy.orm import Session, joinedload
 
 from ..database import UPLOAD_DIR, get_db
+from ..exam_validation import parse_key_text, validate_key
 from ..models import Exam, ExamSheet, ExamSubjectMap, OmrLayout, Student, Subject
 from ..omr.analyze import analyze_layout_config
-from ..omr.generator import generate_sheet, prefill_on_layout_sample
+from ..omr.a4_pdf import sheets_bgr_to_pdf
+from ..omr.generator import generate_sheet, prefill_on_layout_sample, uses_regenerated_studio_sheet
+from ..omr.studio_render import _geo, generate_studio_sheet
+from ..omr.studio_validation import validate_studio_layout
 from ..omr.de_skew_engine import OMRAlignmentError, align_omr_sheet
 from ..omr.processor import evaluate_image, load_image, parse_layout, save_image
 from ..settings_store import exam_processed_dir
@@ -26,6 +30,20 @@ from ..schemas import AnswerKeyIn, AssignSheetIn, ExamIn, ExamOut, GraceIn, Shee
 from ..scoring import assigned_students, bind_sheet_student, build_analytics, parse_question_numbers, rescore_stored_sheets, score_sheet
 
 router = APIRouter(prefix="/api/exams", tags=["exams"])
+
+
+def _parse_key(text: str, options: str) -> dict:
+    try:
+        return parse_key_text(text, options)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
+def _validated_key(exam: Exam, key: dict) -> dict:
+    try:
+        return validate_key(key, exam.layout)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
 
 
 def allocate_test_id(db: Session) -> str:
@@ -63,6 +81,7 @@ def _exam_out(exam: Exam, *, with_analysis: bool = False) -> ExamOut:
         layout_id=exam.layout_id,
         layout_name=exam.layout.name if exam.layout else "",
         total_questions=exam.layout.total_questions if exam.layout else 0,
+        options=exam.layout.options if exam.layout else "ABCD",
         status=exam.status,
         created_at=exam.created_at,
         subject_maps=maps,
@@ -302,19 +321,10 @@ async def upload_answer_key(exam_id: int, file: UploadFile = File(...), db: Sess
         result = evaluate_image(load_image(dest), layout)
         key = {q: ans for q, ans in result["answers"].items() if ans and ans != "MULTI"}
     else:
-        text = raw.decode("utf-8", errors="ignore")
-        letters = [ch.upper() for ch in text if ch.upper() in "ABCD"]
-        if "," in text or "\t" in text:
-            key = {}
-            for line in text.splitlines():
-                parts = [p.strip() for p in line.replace("\t", ",").split(",") if p.strip()]
-                if len(parts) >= 2 and parts[0].isdigit() and parts[1].upper()[:1] in "ABCD":
-                    key[str(int(parts[0]))] = parts[1].upper()[:1]
-        if not key:
-            key = {str(i + 1): letter for i, letter in enumerate(letters)}
+        key = _parse_key(raw.decode("utf-8", errors="replace"), exam.layout.options)
     if not key:
         raise HTTPException(400, "Could not read an answer key from that file")
-    exam.answer_key_json = json.dumps(key)
+    exam.answer_key_json = json.dumps(_validated_key(exam, key))
     rescore_stored_sheets(db, exam)
     db.commit()
     return _exam_out(_load_exam(db, exam.id))
@@ -325,9 +335,8 @@ def set_answer_key(exam_id: int, payload: AnswerKeyIn, db: Session = Depends(get
     exam = _load_exam(db, exam_id)
     key = payload.answer_key or {}
     if payload.key_string:
-        letters = [ch.upper() for ch in payload.key_string if ch.upper() in "ABCD"]
-        key = {str(i + 1): letter for i, letter in enumerate(letters)}
-    exam.answer_key_json = json.dumps(key)
+        key = _parse_key(payload.key_string, exam.layout.options)
+    exam.answer_key_json = json.dumps(_validated_key(exam, key))
     rescore_stored_sheets(db, exam)
     db.commit()
     return _exam_out(_load_exam(db, exam_id))
@@ -717,8 +726,7 @@ def make_sample_sheet(
     key = json.loads(exam.answer_key_json or "{}")
     parsed: dict[int, str] = {}
     if answers:
-        letters = [ch.upper() for ch in answers if ch.upper() in "ABCD"]
-        parsed = {i + 1: letter for i, letter in enumerate(letters)}
+        parsed = {int(q): a for q, a in _validated_key(exam, _parse_key(answers, exam.layout.options)).items()}
     elif key:
         parsed = {int(k): v for k, v in key.items()}
     image = generate_sheet(
@@ -744,6 +752,24 @@ def prefilled_omr_pdf(exam_id: int, db: Session = Depends(get_db)):
     if not students:
         raise HTTPException(400, "No students assigned to this exam. Set class, section, and batch from the student list.")
     layout = parse_layout(exam.layout.config_json)
+    if uses_regenerated_studio_sheet(layout):
+        try:
+            validate_studio_layout(layout, exam.layout.total_questions)
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+        geometry = _geo(layout)
+        pages = (
+            generate_studio_sheet(
+                layout, roll=student.roll_no, student_name=student.name,
+                test_id=exam.test_id or "", test_no=exam.test_no or "",
+                exam_date=str(exam.exam_date), print_prefill_fields=True,
+            )
+            for student in students
+        )
+        pdf = sheets_bgr_to_pdf(pages, width_mm=geometry["pageWidthMm"], height_mm=geometry["pageHeightMm"])
+        filename = f"{exam.name.replace(' ', '_')}_prefilled_omr.pdf"
+        return StreamingResponse(iter([pdf]), media_type="application/pdf",
+                                 headers={"Content-Disposition": f"attachment; filename={filename}"})
     sample_path = getattr(exam.layout, "sample_path", "") or ""
     if not sample_path or not Path(sample_path).exists():
         raise HTTPException(400, "Upload an OMR layout sample PDF/JPG before generating pre-filled sheets.")

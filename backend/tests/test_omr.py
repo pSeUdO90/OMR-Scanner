@@ -415,7 +415,12 @@ def test_studio_layout_saves_mapping_json():
         "options": "ABCD",
         "config": {"title": "Studio Save Test", "questionCount": 40, "questionColumns": 5, "optionSet": "ABCD", "rollCols": 8},
         "geometry": {"pageWidthMm": 210, "pageHeightMm": 297, "cellMm": 6.5, "gridCols": 32, "gridRows": 45, "bubbleDiameterMm": 4.5},
-        "blocks": [{"id": "mcq-1", "blockId": "mcq_column_1", "dbColumnBinding": "student_responses.q_01_to_40", "blockType": "GRID_MCQ"}],
+        "blocks": [
+            {"id": "mcq-1", "blockId": "mcq_column_1", "dbColumnBinding": "student_responses.q_01_to_20", "blockType": "GRID_MCQ",
+             "label": "Questions 1–20", "col0": 3, "row0": 15, "cols": 5, "rows": 20, "options": "ABCD", "startQ": 1, "endQ": 20},
+            {"id": "mcq-2", "blockId": "mcq_column_2", "dbColumnBinding": "student_responses.q_21_to_40", "blockType": "GRID_MCQ",
+             "label": "Questions 21–40", "col0": 10, "row0": 15, "cols": 5, "rows": 20, "options": "ABCD", "startQ": 21, "endQ": 40},
+        ],
         "mapping": {"documentMetadata": {"pageSize": {"widthMm": 210, "heightMm": 297}}, "dataBlocks": []},
         "thumbnail_base64": thumb,
     }
@@ -507,12 +512,16 @@ def test_studio_layout_saves_mapping_json():
 
 
 def test_import_omr_json_creates_studio_layout():
+    from uuid import uuid4
+
     client = TestClient(app)
+    # Unique title so the suffix assertions hold no matter what the database holds.
+    title = f"Imported Snapshot {uuid4().hex[:8]}"
     snapshot = {
         "kind": "gyana-omr-studio",
         "version": 1,
         "config": {
-            "title": "Imported Snapshot",
+            "title": title,
             "questionCount": 40,
             "questionColumns": 2,
             "optionSet": "ABCD",
@@ -536,16 +545,22 @@ def test_import_omr_json_creates_studio_layout():
             {
                 "id": "mcq_column_1",
                 "blockId": "mcq_column_1",
-                "dbColumnBinding": "student_responses.q_01_to_40",
+                "dbColumnBinding": "student_responses.q_01_to_20",
                 "blockType": "GRID_MCQ",
-                "label": "Questions 1–40",
+                "label": "Questions 1–20",
                 "col0": 3,
                 "row0": 15,
                 "cols": 5,
-                "rows": 40,
+                "rows": 20,
                 "options": "ABCD",
                 "startQ": 1,
-                "endQ": 40,
+                "endQ": 20,
+            },
+            {
+                "id": "mcq_column_2", "blockId": "mcq_column_2",
+                "dbColumnBinding": "student_responses.q_21_to_40", "blockType": "GRID_MCQ",
+                "label": "Questions 21–40", "col0": 10, "row0": 15, "cols": 5,
+                "rows": 20, "options": "ABCD", "startQ": 21, "endQ": 40,
             },
         ],
         "mapping": {"documentMetadata": {"pageSize": {"widthMm": 210, "heightMm": 297}}, "dataBlocks": []},
@@ -556,7 +571,7 @@ def test_import_omr_json_creates_studio_layout():
     )
     assert created.status_code == 200, created.text
     row = created.json()
-    assert row["name"] == "Imported Snapshot"
+    assert row["name"] == title
     assert row["is_studio"] is True
     assert row["total_questions"] == 40
     assert row["studio_blocks"][0]["blockId"] == "roll_number_grid"
@@ -565,7 +580,7 @@ def test_import_omr_json_creates_studio_layout():
         files={"file": ("layout.json", json.dumps(snapshot), "application/json")},
     )
     assert again.status_code == 200, again.text
-    assert again.json()["name"] == "Imported Snapshot import"
+    assert again.json()["name"] == f"{title} import"
     mapping_only = {
         "documentMetadata": {
             "pageSize": {"widthMm": 210, "heightMm": 297},
@@ -599,6 +614,8 @@ def test_import_omr_json_creates_studio_layout():
         files={"file": ("empty.json", json.dumps({"hello": 1}), "application/json")},
     )
     assert empty.status_code == 400
+    for layout_id in (row["id"], again.json()["id"], mapped.json()["id"]):
+        assert client.delete(f"/api/layouts/{layout_id}").status_code == 200
 
 
 def test_studio_layout_reads_seven_digit_roll():
