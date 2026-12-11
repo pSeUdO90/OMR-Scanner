@@ -1,6 +1,6 @@
 {
   "product": "OMR Software",
   "display_name": "GV OMR App - Designed by SID",
-  "version": "2026.12.11.1",
-  "features": "OMR Studio layout controls, adjustable frame spacing, print-ready PDFs, and numeric answer options"
+  "version": "2026.12.11.3",
+  "features": "Multi-page Windows feeder scanning, optional black-and-white compression, and multi-page PDF uploads"
 }
