@@ -12,3 +12,9 @@ frontend/dist/
 *.egg-info/
 .pytest_cache/
 .coverage
+
+# Local data pointer and per-computer runtime
+OMR Data Path.txt
+OMR Runtime.cmd
+OMR Activation.json
+*.omrapproval

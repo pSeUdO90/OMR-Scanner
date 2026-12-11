@@ -1,0 +1,11 @@
+import type {ConceptNode} from './syllabus';
+export type Bucket={right:number;wrong:number;left:number;invalid:number;total:number;attempted:number;accuracy:number|null;attempt_rate:number|null};
+export type TopicEvidence=ConceptNode&{direct:Bucket;linked:Bucket;direct_tests:number;linked_tests:number;last_tested:string|null;evidence:string};
+export type PerformanceHistory={exam_id:number;exam_name:string;exam_date:string;exam_type:string;score:number;max_score:number;percentage:number;learning:Bucket;curriculum_id:number|null;rank:number;cohort_size:number;cohort_average_percentage:number|null};
+export type StudyAction={id:number;node_id:number;path:string;title:string;note:string;due_date:string|null;status:'planned'|'in_progress'|'completed'|'cancelled';retest_exam_id:number|null;created_at:string;retest:Bucket};
+export type QuestionEvidence={exam_id:number;exam_name:string;exam_date:string;question_no:number;outcome:string;marked:string;correct:string;linked:boolean;difficulty:string;skill:string};
+export type PerformanceReport={student_id:number;tests:number;overall:Bucket;score:number;max_score:number;percentage:number|null;recent_three_percentage:number|null;previous_three_percentage:number|null;
+  history:PerformanceHistory[];subjects:(Bucket&{name:string})[];difficulties:(Bucket&{name:string})[];skills:(Bucket&{name:string})[];topics:TopicEvidence[];mapped_questions:number;linked_questions:number;excluded_grace_questions:number;
+  duplicate_attempts:{exam_id:number;exam_name:string;selected_sheet_id:number|null;sheets:{id:number;filename:string;score:number;max_score:number}[]}[];
+  pending_sheets:{exam_id:number;exam_name:string;sheet_id:number;status:string;reason:string}[];actions:StudyAction[]};
+export const percentage=(n:number|null|undefined)=>n==null?'—':`${n.toFixed(1)}%`;

@@ -29,7 +29,7 @@ export default function Evaluation() {
   const confirm = useConfirm();
 
   useEffect(() => {
-    api.get("/api/exams").then((rows: Exam[]) => {
+    api.get<Exam[]>("/api/exams").then((rows: Exam[]) => {
       setExams(rows);
       if (rows[0]) setExamId(rows[0].id);
     });
@@ -37,14 +37,14 @@ export default function Evaluation() {
 
   const loadExam = async (id: number) => {
     if (!id) return;
-    const e = await api.get(`/api/exams/${id}`);
+    const e = await api.get<Exam>(`/api/exams/${id}`);
     setExam(e);
     const letters = Object.entries(e.answer_key || {})
       .sort((a, b) => Number(a[0]) - Number(b[0]))
       .map(([, v]) => v)
       .join("");
     setKeyString(letters);
-    setSheets(await api.get(`/api/exams/${id}/sheets`));
+    setSheets(await api.get<Sheet[]>(`/api/exams/${id}/sheets`));
   };
 
   useEffect(() => { loadExam(examId); }, [examId]);
@@ -68,7 +68,7 @@ export default function Evaluation() {
               const ok = await confirm({ title: "Delete exam", message: `Delete exam “${exam.name}”? This cannot be undone.` });
               if (!ok) return;
               await api.del(`/api/exams/${exam.id}`);
-              const rows = await api.get("/api/exams");
+              const rows = await api.get<Exam[]>("/api/exams");
               setExams(rows);
               setExam(null);
               setExamId(rows[0]?.id || 0);

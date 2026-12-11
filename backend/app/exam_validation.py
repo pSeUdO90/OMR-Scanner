@@ -2,7 +2,15 @@
 from __future__ import annotations
 
 import csv
+import math
 from io import StringIO
+
+
+def validate_marking(correct: float, wrong: float, blank: float) -> None:
+    if not all(math.isfinite(v) for v in (correct, wrong, blank)):
+        raise ValueError("Marks must be finite numbers")
+    if correct <= 0 or wrong > correct or blank > correct:
+        raise ValueError("Correct marks must be positive and at least as large as wrong and unattempted marks")
 
 
 def validate_key(key: dict, layout, grace=(), *, complete: bool = False) -> dict[str, str]:
@@ -52,3 +60,21 @@ def parse_key_text(text: str, options: str) -> dict[str, str]:
         elif letters[position] in options.upper():answers.append(letters[position]);position+=1
         else:raise ValueError(f"Answer key must contain only {options}, GG for grace, and whitespace")
     return {str(i + 1): answer for i, answer in enumerate(answers)}
+
+
+def validate_subject_maps(maps: list[dict], total: int, subject_ids: set[int]) -> None:
+    covered = set()
+    seen = set()
+    for m in maps:
+        sid, start, end = m["subject_id"], m["start_q"], m["end_q"]
+        if sid not in subject_ids:
+            raise ValueError(f"Subject {sid} does not exist")
+        if sid in seen:
+            raise ValueError("Each subject can have only one question range")
+        if not 1 <= start <= end <= total:
+            raise ValueError(f"Subject question ranges must be within 1–{total}")
+        questions = set(range(start, end + 1))
+        if covered & questions:
+            raise ValueError("Subject question ranges must not overlap")
+        seen.add(sid)
+        covered.update(questions)

@@ -7,6 +7,16 @@ export function Icon({ path, size = 18 }: { path: string; size?: number }) {
 }
 
 export const iconPaths = {
+  scan: "M8 3H3v5m13-5h5v5M3 16v5h5m13-5v5h-5M7 8h10M7 12h10M7 16h6",
+  classes: "M3 9l9-6 9 6M5 8v13h14V8M9 21v-6h6v6M8 10h1m6 0h1",
+  syllabus: "M3 5h7a3 3 0 0 1 3 3v13a4 4 0 0 0-4-2H3V5Zm18 0h-5a3 3 0 0 0-3 3v13a4 4 0 0 1 4-2h4V5Z",
+  chevron: "m8 10 4 4 4-4",
+  menu: "M4 6h16M4 12h16M4 18h16",
+  close: "m6 6 12 12M6 18 18 6",
+  arrow: "M5 12h14m-5-5 5 5-5 5",
+  plus: "M12 5v14M5 12h14",
+  lock: "M6 10h12v11H6V10Zm3 0V7a3 3 0 0 1 6 0v3m-3 4v3",
+  eye: "M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12Zm10-3a3 3 0 1 0 0 6 3 3 0 0 0 0-6Z",
   dashboard: "M4 4h7v7H4V4Zm9 0h7v5h-7V4ZM4 13h7v7H4v-7Zm9 3h7v4h-7v-4Z",
   students: "M16 11a3 3 0 1 0-6 0 3 3 0 0 0 6 0ZM4 19a6 6 0 0 1 12 0M17 8a3 3 0 1 1 0 6M20.5 19a5 5 0 0 0-4-4.7",
   subjects: "M5 4h10a2 2 0 0 1 2 2v14H7a2 2 0 0 0-2 2V4Zm0 0v16M9 8h6M9 12h6",

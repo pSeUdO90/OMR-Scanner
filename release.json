@@ -1,6 +1,6 @@
 {
   "product": "OMR Software",
   "display_name": "GV OMR App - Designed by SID",
-  "version": "2026.12.11.3",
-  "features": "Multi-page Windows feeder scanning, optional black-and-white compression, and multi-page PDF uploads"
+  "version": "2026.003",
+  "features": "Windows LAN startup uses the host's OMR Port.txt. The updater supports sequential release versions and preserves existing data and activation settings."
 }

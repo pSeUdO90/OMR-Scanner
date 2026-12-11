@@ -6,14 +6,15 @@ from io import BytesIO
 from pathlib import Path
 from uuid import uuid4
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile, Request
 from fastapi.responses import FileResponse, StreamingResponse
 from PIL import Image
 from sqlalchemy import func
 from sqlalchemy.orm import Session, object_session
 
 from ..database import UPLOAD_DIR, get_db
-from ..models import AppUser, Exam, OmrLayout
+from ..permissions import require_resource_permission
+from ..models import Exam, OmrLayout
 from ..omr.analyze import analyze_layout_config, analysis_from_blocks
 from ..omr.a4_pdf import sheet_bgr_to_a4_pdf
 from ..omr.generator import generate_designed_sheet, uses_regenerated_studio_sheet
@@ -29,14 +30,13 @@ from ..omr.layouts import (
     normalize_layout_options,
     predefined_a4_blocks,
 )
-from ..omr.processor import load_image, save_image
+from ..omr.processor import load_image, parse_layout, save_image
 from ..omr.sample_file import sample_to_image_bytes
 from ..omr.studio_json import studio_payload_from_json
-from ..permissions import user_can
-from ..security import get_current_user
+from ..omr.pdf_layout import config_from_pdf_project, generate_pdf_layout_sheet
 from ..schemas import LayoutDesignIn, LayoutOut, StudioLayoutIn
 
-router = APIRouter(prefix="/api/layouts", tags=["layouts"])
+router = APIRouter(prefix="/api/layouts", tags=["layouts"], dependencies=[Depends(require_resource_permission)])
 LAYOUT_IN_USE = "Layout Associated with Exam. Cannot be Modified"
 
 
@@ -51,7 +51,17 @@ def _sample_rev(path: str) -> int:
         return 0
 
 
-def _layout_out(row: OmrLayout, *, with_image: bool = False, image=None) -> LayoutOut:
+def _in_use_layout_ids(db: Session) -> set[int]:
+    return {row[0] for row in db.query(Exam.layout_id).distinct().all()}
+
+
+def _layout_out(
+    row: OmrLayout,
+    *,
+    with_image: bool = False,
+    image=None,
+    in_use_ids: set[int] | None = None,
+) -> LayoutOut:
     config = json.loads(row.config_json)
     item = LayoutOut.model_validate(row)
     item.preview = layout_preview(
@@ -62,9 +72,13 @@ def _layout_out(row: OmrLayout, *, with_image: bool = False, image=None) -> Layo
     )
     item.has_sample = bool((getattr(row, "sample_path", "") or "").strip() and Path(row.sample_path).exists())
     item.is_studio = bool(config.get("studio"))
+    item.is_pdf_import = bool(config.get("pdf_import"))
     item.is_finalized = bool(getattr(row, "is_finalized", True) or row.is_builtin)
-    session = object_session(row)
-    item.in_use = bool(session and _layout_in_use(session, row.id))
+    if in_use_ids is not None:
+        item.in_use = row.id in in_use_ids
+    else:
+        session = object_session(row)
+        item.in_use = bool(session and _layout_in_use(session, row.id))
     item.sample_rev = _sample_rev(getattr(row, "sample_path", "") or "")
     item.studio_config = config.get("studio_config") or {}
     item.studio_geometry = config.get("studio_geometry") or {}
@@ -77,7 +91,7 @@ def _layout_out(row: OmrLayout, *, with_image: bool = False, image=None) -> Layo
             img = load_image(row.sample_path)
         except Exception:
             img = None
-    if item.is_studio:
+    if item.is_studio or item.is_pdf_import:
         item.analysis = []
     elif item.blocks:
         item.analysis = analysis_from_blocks(config, img)
@@ -119,7 +133,9 @@ def _write_designed_sample(slug: str, config: dict) -> str:
 
 @router.get("", response_model=list[LayoutOut])
 def list_layouts(db: Session = Depends(get_db)):
-    return [_layout_out(row) for row in db.query(OmrLayout).filter(~OmrLayout.slug.in_(RETIRED_LAYOUT_SLUGS)).order_by(OmrLayout.id).all()]
+    in_use_ids = _in_use_layout_ids(db)
+    rows = db.query(OmrLayout).filter(~OmrLayout.slug.in_(RETIRED_LAYOUT_SLUGS)).order_by(OmrLayout.id).all()
+    return [_layout_out(row, in_use_ids=in_use_ids) for row in rows]
 
 
 @router.get("/predefined-blocks")
@@ -132,7 +148,7 @@ def get_predefined_blocks(total_questions: int = 100, columns: int = 4, options:
         "blocks": predefined_a4_blocks(
             total_questions=total_questions,
             columns=columns,
-            options=options,
+            options=_validated_options(options),
             roll_cols=roll_cols,
         ),
     }
@@ -216,17 +232,77 @@ def _available_import_name(db: Session, name: str) -> str:
     return f"{base} {n}"
 
 
-def _require_studio_view(user: AppUser = Depends(get_current_user), db: Session = Depends(get_db)) -> None:
-    if not user_can(user, "layouts", "view", db):
-        raise HTTPException(403, "You do not have permission to view OMR layouts")
+async def _pdf_project_body(request: Request) -> dict:
+    raw = bytearray()
+    async for chunk in request.stream():
+        raw.extend(chunk)
+        if len(raw) > 16 * 1024 * 1024:
+            raise HTTPException(413, "PDF layout project exceeds 16 MB")
+    try:
+        data = json.loads(raw)
+        if not isinstance(data, dict) or not isinstance(data.get("project"), dict):
+            raise ValueError("Missing project")
+        return data["project"]
+    except (ValueError, UnicodeDecodeError, RecursionError):
+        raise HTTPException(400, "Send a valid editable PDF layout project")
 
 
-def _require_studio_edit(user: AppUser = Depends(get_current_user), db: Session = Depends(get_db)) -> None:
-    if not user_can(user, "layouts", "edit", db):
-        raise HTTPException(403, "You do not have permission to edit OMR layouts")
+def _save_pdf_project(db: Session, project: dict, row: OmrLayout | None = None) -> OmrLayout:
+    if row is not None and (row.is_builtin or _layout_in_use(db, row.id)):
+        raise HTTPException(409, "This layout is used by an exam. Save a copy to preserve its sheet geometry.")
+    try:
+        config = config_from_pdf_project(project)
+        name = _assert_unique_name(db, config["name"], row.id if row else None) if row else _available_import_name(db, config["name"])
+        slug = row.slug if row else _unique_slug(db, name)
+        config.update(name=name, slug=slug)
+        config["pdf_project"]["title"] = name
+        image = generate_pdf_layout_sheet(config)
+    except (ValueError, TypeError, KeyError, RecursionError) as exc:
+        raise HTTPException(400, str(exc)) from exc
+    dest = UPLOAD_DIR / "layouts" / f"{slug}-pdf-{uuid4().hex[:8]}.png"
+    save_image(dest, image)
+    if row is None:
+        row = OmrLayout(slug=slug, name=name, description=config["description"], total_questions=config["total_questions"], options=config["options"],
+                        config_json=json.dumps(config), is_builtin=False, is_finalized=True, sample_path=str(dest), field_map_json="{}")
+        db.add(row)
+    else:
+        row.name, row.total_questions, row.options = name, config["total_questions"], config["options"]
+        row.config_json, row.sample_path = json.dumps(config), str(dest)
+        row.is_finalized = True
+    db.commit()
+    db.refresh(row)
+    return row
 
 
-@router.post("/studio/import", response_model=LayoutOut, dependencies=[Depends(_require_studio_edit)])
+@router.post("/pdf", response_model=LayoutOut)
+async def save_pdf_layout(request: Request, db: Session = Depends(get_db)):
+    return _layout_out(_save_pdf_project(db, await _pdf_project_body(request)))
+
+
+@router.get("/{layout_id}/pdf-project")
+def get_pdf_project(layout_id: int, db: Session = Depends(get_db)):
+    row = db.get(OmrLayout, layout_id)
+    if not row:
+        raise HTTPException(404, "Layout not found")
+    config = json.loads(row.config_json)
+    if not config.get("pdf_import"):
+        raise HTTPException(400, "This layout was not imported from a PDF")
+    project = config["pdf_project"]
+    project["title"] = row.name
+    return {"id": row.id, "project": project, "in_use": _layout_in_use(db, row.id)}
+
+
+@router.put("/{layout_id}/pdf", response_model=LayoutOut)
+async def update_pdf_layout(layout_id: int, request: Request, db: Session = Depends(get_db)):
+    row = db.get(OmrLayout, layout_id)
+    if not row:
+        raise HTTPException(404, "Layout not found")
+    if not json.loads(row.config_json).get("pdf_import"):
+        raise HTTPException(400, "Use the original editor for this layout")
+    return _layout_out(_save_pdf_project(db, await _pdf_project_body(request), row))
+
+
+@router.post("/studio/import", response_model=LayoutOut)
 async def import_studio_json(file: UploadFile = File(...), db: Session = Depends(get_db)):
     raw = await file.read()
     try:
@@ -241,7 +317,7 @@ async def import_studio_json(file: UploadFile = File(...), db: Session = Depends
     return save_studio_layout(payload, db)
 
 
-@router.post("/studio", response_model=LayoutOut, dependencies=[Depends(_require_studio_edit)])
+@router.post("/studio", response_model=LayoutOut)
 def save_studio_layout(payload: StudioLayoutIn, db: Session = Depends(get_db)):
     name = _assert_unique_name(db, payload.name)
     slug = _unique_slug(db, name)
@@ -266,7 +342,7 @@ def save_studio_layout(payload: StudioLayoutIn, db: Session = Depends(get_db)):
     return _layout_out(row)
 
 
-@router.post("/studio/blank-sheet.pdf", dependencies=[Depends(_require_studio_view)])
+@router.post("/studio/blank-sheet.pdf")
 def print_studio_draft(payload: StudioLayoutIn):
     """Render the editor snapshot without saving a layout or writing a sample."""
     name = payload.name.strip() or "OMR Layout"
@@ -280,11 +356,13 @@ def print_studio_draft(payload: StudioLayoutIn):
     return _sheet_pdf_response(generate_studio_sheet(config), slug, width, height)
 
 
-@router.put("/{layout_id}/studio", response_model=LayoutOut, dependencies=[Depends(_require_studio_edit)])
+@router.put("/{layout_id}/studio", response_model=LayoutOut)
 def update_studio_layout(layout_id: int, payload: StudioLayoutIn, db: Session = Depends(get_db)):
     row = db.get(OmrLayout, layout_id)
     if not row:
         raise HTTPException(404, "Layout not found")
+    if json.loads(row.config_json).get("pdf_import"):
+        raise HTTPException(400, "Open this layout in the PDF layout editor")
     if row.is_builtin:
         raise HTTPException(400, "Built-in layouts cannot be edited")
     if _layout_in_use(db, layout_id):
@@ -356,7 +434,7 @@ def copy_layout(layout_id: int, db: Session = Depends(get_db)):
 def create_designed_layout(payload: LayoutDesignIn, db: Session = Depends(get_db)):
     payload.name = _assert_unique_name(db, payload.name)
     slug = _unique_slug(db, payload.name)
-    options = "".join(ch for ch in payload.options.upper() if ch in "ABCDEF") or "ABCD"
+    options = _validated_options(payload.options)
     maps = _subject_maps_from_form(json.dumps(payload.subject_maps), payload.total_questions)
     config = a4_design_layout(
         name=payload.name,
@@ -444,6 +522,7 @@ async def create_layout(
     sample: UploadFile = File(...),
     db: Session = Depends(get_db),
 ):
+    options = _validated_options(options)
     raw = await sample.read()
     if not raw:
         raise HTTPException(400, "PDF/JPG of the sample OMR must be uploaded")
@@ -458,7 +537,7 @@ async def create_layout(
         slug=slug,
         total_questions=total_questions,
         columns=columns,
-        options="".join(ch for ch in options.upper() if ch in "ABCDEF") or "ABCD",
+        options=options,
         description=description,
         default_maps=_subject_maps_from_form(subject_maps, total_questions),
     )
@@ -499,26 +578,43 @@ async def update_layout(
     row = db.get(OmrLayout, layout_id)
     if not row:
         raise HTTPException(404, "Layout not found")
+    previous = json.loads(row.config_json)
+    if previous.get("pdf_import"):
+        raise HTTPException(400, "Open this layout in the PDF layout editor")
     if _layout_in_use(db, layout_id):
         raise HTTPException(409, LAYOUT_IN_USE)
+    options = _validated_options(options)
     name = _assert_unique_name(db, name, exclude_id=row.id)
     row.name = name
     row.description = description or row.description
     maps = _subject_maps_from_form(subject_maps, total_questions)
-    previous = json.loads(row.config_json)
+    labels_changed = not row.is_builtin and options != row.options
     if not row.is_builtin:
         config = custom_grid_layout(
             name=name,
             slug=row.slug,
             total_questions=total_questions,
             columns=columns,
-            options="".join(ch for ch in options.upper() if ch in "ABCDEF") or "ABCD",
+            options=options,
             description=description,
             default_maps=maps,
         )
-        for key in ("roll", "test_no", "test_id", "date", "name", "blocks", "questions", "designed", "school_name", "page_width_mm", "page_height_mm", "answer_columns"):
+        for key in ("roll", "test_no", "test_id", "date", "name", "blocks", "designed", "school_name", "page_width_mm", "page_height_mm", "answer_columns"):
             if key in previous:
                 config[key] = previous[key]
+        old_questions = previous.get("questions") or []
+        if old_questions and not labels_changed:
+            config["questions"] = old_questions
+        elif old_questions and all(len(question["options"]) == len(options) for question in old_questions):
+            for question in old_questions:
+                for choice, label in zip(question["options"], options):
+                    choice["label"] = label
+            config["questions"] = old_questions
+        elif config.get("blocks"):
+            config["questions"] = apply_blocks_to_config(config, config["blocks"])["questions"]
+        for block in config.get("blocks", []):
+            if block.get("kind") == "answers":
+                block["options"] = options
         row.total_questions = config["total_questions"]
         row.options = config["options"]
         row.config_json = json.dumps(config)
@@ -529,16 +625,17 @@ async def update_layout(
         config["default_maps"] = maps
         row.config_json = json.dumps(config)
     sample_image = None
-    if sample and sample.filename:
-        raw = await sample.read()
-        if raw:
-            try:
-                row.sample_path = _store_sample(row.slug, sample.filename, raw)
-                sample_image = load_image(row.sample_path)
-            except ValueError as exc:
-                raise HTTPException(400, str(exc)) from exc
-            except Exception:
-                sample_image = None
+    raw = await sample.read() if sample and sample.filename else b""
+    if raw:
+        try:
+            row.sample_path = _store_sample(row.slug, sample.filename, raw)
+            sample_image = load_image(row.sample_path)
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+        except Exception:
+            sample_image = None
+    elif labels_changed and config.get("designed"):
+        row.sample_path = _write_designed_sample(row.slug, config)
     db.commit()
     db.refresh(row)
     return _layout_out(row, with_image=True, image=sample_image)
@@ -552,6 +649,8 @@ def save_layout_blocks(layout_id: int, payload: dict, db: Session = Depends(get_
     if _layout_in_use(db, layout_id):
         raise HTTPException(409, LAYOUT_IN_USE)
     config = json.loads(row.config_json)
+    if config.get("pdf_import"):
+        raise HTTPException(400, "Open this layout in the PDF layout editor")
     blocks = payload.get("blocks")
     if not isinstance(blocks, list):
         raise HTTPException(400, "blocks must be a list of mapped regions")
@@ -642,11 +741,13 @@ def layout_blank_sheet_pdf(layout_id: int, db: Session = Depends(get_db)):
     if not row:
         raise HTTPException(404, "Layout not found")
     image = _blank_sheet_image(row)
-    config = json.loads(row.config_json)
-    if uses_regenerated_studio_sheet(config):
-        geometry = _geo(config)
-        return _sheet_pdf_response(image, row.slug, geometry["pageWidthMm"], geometry["pageHeightMm"])
-    return _sheet_pdf_response(image, row.slug, 210, 297)
+    config = parse_layout(row.config_json)
+    use_saved_size = config.get("pdf_import") or uses_regenerated_studio_sheet(config)
+    return _sheet_pdf_response(
+        image, row.slug,
+        config.get("page_width_mm", 210) if use_saved_size else 210,
+        config.get("page_height_mm", 297) if use_saved_size else 297,
+    )
 
 
 def _sheet_pdf_response(image, slug: str, width_mm: float, height_mm: float):

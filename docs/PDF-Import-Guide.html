@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OMR PDF Import — Setup and Use</title>
+<style>body{margin:0;background:#f1f7f6;color:#173c3c;font:16px/1.65 system-ui,sans-serif}main{max-width:900px;margin:40px auto;background:#fff;padding:40px;border-radius:18px}h1{font-size:36px;line-height:1.2}h2{margin-top:36px;color:#087d70}a{color:#087d70}li{margin:9px 0}table{border-collapse:collapse;width:100%}td,th{border:1px solid #d2e3df;padding:12px;text-align:left;vertical-align:top}pre{white-space:pre-wrap;background:#edf4f2;padding:16px;border-radius:8px}code{font-size:14px}.note{background:#edf7f2;padding:16px;border-left:4px solid #0b8c76}small{color:#536d6b}@media(max-width:700px){main{margin:0;padding:20px}h1{font-size:28px}table{font-size:14px}}</style>
+<main>
+<small>OMR Software · PDF layout import · 6 December 2026</small>
+<h1>Turn an existing OMR PDF into an editable layout</h1>
+<p>The importer is included in the existing OMR software. It measures bubble positions and dimensions, identifies repeated answer and digit grids, preserves section gaps, and saves the result directly to the normal layout library.</p>
+<h2>1. Use it in OMR</h2>
+<ol>
+<li>Open your normal OMR application and sign in with an account that can create layouts.</li>
+<li>Choose <strong>OMR layouts → Import layout from PDF</strong>.</li>
+<li>Upload a clear, blank OMR PDF. Choose a page if the file has more than one. A password field is available for protected PDFs.</li>
+<li>Compare <strong>Original</strong>, <strong>Overlay</strong>, and <strong>Regenerated</strong>. Check the question count, numbering, options, roll grid, bubble width/height, and spacing.</li>
+<li>Select a block to change its type, rows, columns, answer options, first question, bubble size, pitch, position, or data binding. Drag blocks to reposition them. Use the Text and Lines tabs for headings and rules. Add missing elements with <strong>Add element</strong>. Undo/redo are available.</li>
+<li>Resolve the geometry checks. OMR evaluation requires four corner alignment squares. Add these if the original does not have them. Keep bubbles clear of other blocks, corner squares and timing marks.</li>
+<li>Give the layout a name and click <strong>Save to OMR</strong>. It appears in your normal layout library. Open <strong>Edit Layout</strong> to continue later.</li>
+<li>Create an exam, select this layout, enter its subject ranges and complete answer key, then print the blank sheet. Print at <strong>Actual size / 100%</strong> with page scaling disabled.</li>
+<li>Fill a trial sheet with a known roll number and answers, scan it, upload it to the exam and evaluate. Check roll matching and scores before printing a batch. Export results through the normal CSV/Excel controls.</li>
+</ol>
+<p class="note">Once a layout is used by an exam, the editor offers <strong>Save a copy to OMR</strong>. This protects previously printed sheets and existing exam results.</p>
+<h2>2. What the sample produces</h2>
+<table><tr><th>Feature</th><th>Detected from STD027-180Q-A-NEET</th></tr>
+<tr><td>Page</td><td>A4, 210 × 297 mm</td></tr>
+<tr><td>Answer grids</td><td>180 questions, four blocks of 45, options A–D</td></tr>
+<tr><td>Roll number</td><td>Eight columns × ten digits, preserving the printed 1–9, 0 order</td></tr>
+<tr><td>Total targets</td><td>800: 720 answer bubbles + 80 roll bubbles</td></tr>
+<tr><td>Bubble size</td><td>Approximately 3.76 × 3.17 mm; horizontal and vertical pitches are stored independently</td></tr>
+<tr><td>Section gaps</td><td>Individual row positions preserve the extra gaps between sections</td></tr></table>
+<p>The sample is included as <strong>Try the 180-question example</strong> for trying the editor without selecting a file.</p>
+<h2>3. Installation in the existing project</h2>
+<p>The local project at <code>E:\OMR Software\omr-scanner</code> has been updated with source code and compiled web files. No database migration or additional Python package is required for this feature. Restart your normal backend and frontend to load it.</p>
+<p>Keep the same database/upload locations and any existing <code>OMR_DATA_DIR</code> and <code>OMR_UPLOAD_DIR</code> values. The update package contains code and web assets only. Do not replace your data folder with a demo or test database.</p>
+<p>If installing the update on another copy of this same codebase:</p>
+<ol><li>Stop that copy's OMR services and back up its source, database and uploads.</li>
+<li>Extract <code>OMR-PDF-import-update.zip</code> into the project folder, preserving its backend/frontend directory structure. Review overlapping source edits if that copy has diverged.</li>
+<li>Restart using its existing environment and storage paths. With the existing Python environment, a built frontend can be served by the backend alone:</li></ol>
+<pre>.\.venv\Scripts\python.exe -m uvicorn app.main:app --app-dir backend --host 127.0.0.1 --port 8000</pre>
+<p>Open <code>http://127.0.0.1:8000</code>. For your usual development setup, keep the existing frontend start command (<code>npm --prefix frontend run dev</code>) as well. A fresh local copy defaults to an empty local database; it does not automatically connect to a separate Cursor/cloud instance.</p>
+<h2>4. Hostinger Business: easiest standalone installation</h2>
+<p>The same editor also runs as a standalone static webpage. It analyzes PDFs in the visitor's browser and does not require a Node or Python server for importing/editing/exporting.</p>
+<ol><li>In Hostinger hPanel, choose a domain/subdomain for the editor. A dedicated subdomain avoids replacing an existing website.</li>
+<li>Open that website's <strong>File Manager</strong> and its document root, normally <code>public_html</code>.</li>
+<li>Upload <code>OMR-Layout-Lab-Hostinger.zip</code> and extract its contents there. Ensure <code>index.html</code>, <code>assets</code>, <code>pdf-assets</code> and <code>demo.json</code> are together in the document root. No build step is required on Hostinger.</li>
+<li>Enable the domain's HTTPS certificate and open the site in a current desktop Chrome or Edge browser.</li>
+<li>Load the example, upload a PDF, change a bubble size, and export a PDF plus project JSON. Keep the JSON to resume editing. Standalone drafts are stored in that browser, not in an online account.</li>
+<li>To bring a standalone project back into OMR, open the integrated importer, choose <strong>Open project</strong>, select its project JSON, and click <strong>Save to OMR</strong>.</li></ol>
+<p>Hostinger's <a href="https://www.hostinger.com/support/4548688-basic-actions-in-the-file-manager-in-hostinger/">File Manager guide</a> explains upload and extraction. The standalone ZIP is ready to upload; no hosting account changes or internet deployment were performed as part of this update.</p>
+<h2>5. Hosting the full OMR application</h2>
+<p>The full application already uses a Python/FastAPI backend for accounts, exam records, scanning, scoring and exports. Hostinger documents Python support on VPS hosting, and its Web/Cloud Node hosting does not run Python services. Therefore the static editor can use your Business plan, while the full integrated OMR service needs an existing Python-capable server or a VPS. Keep the interface and API on one HTTPS origin for the simplest integrated deployment.</p>
+<table><tr><th>Option</th><th>Use here</th></tr>
+<tr><td>Hostinger Business static hosting</td><td>Ready-made standalone PDF editor; simplest installation</td></tr>
+<tr><td>Existing OMR Python server</td><td>Recommended for the integrated application; retains its existing database and accounts</td></tr>
+<tr><td>Hostinger VPS / another Python-capable host</td><td>Suitable when moving the full OMR application online; requires a separate service, HTTPS and persistent storage setup</td></tr>
+<tr><td>Hostinger Node hosting</td><td>Does not run the current Python OMR backend; no backend rewrite is needed for this feature</td></tr></table>
+<p>Sources: <a href="https://www.hostinger.com/support/which-programming-languages-and-frameworks-are-supported-at-hostinger/">Hostinger language support</a> and <a href="https://www.hostinger.com/support/hostinger-node-js-limits-for-web-and-cloud-plans/">Node hosting limits</a>. Your exact hPanel entitlements have not been inspected.</p>
+<h2>6. Where to edit the code</h2>
+<table><tr><th>Tool / platform</th><th>Fit</th></tr>
+<tr><td>Cursor / VS Code</td><td>Best fit for your existing local project and Python backend</td></tr>
+<tr><td><a href="https://docs.github.com/en/codespaces/developing-in-a-codespace?tool=webui">GitHub Codespaces</a></td><td>A browser editor with a dedicated development environment; suitable for working on the full project</td></tr>
+<tr><td><a href="https://developer.stackblitz.com/guides/user-guide/available-environments">StackBlitz WebContainers</a></td><td>Suitable for editing the standalone React/Vite importer; its documented Node environment does not replace the current Python backend</td></tr></table>
+<p>Chosen frontend: React + TypeScript + PDF.js, built with Vite. Detection runs locally in a worker; vector PDF/SVG/project exports are generated in the browser. The integrated backend extends the existing FastAPI layout library and evaluation engine.</p>
+<p>The editor's source is in <code>frontend/pdf-layout-lab</code>. Compiled files are in <code>frontend/public/layout-lab</code>. To rebuild after changing its code, use Node 24 LTS, open the main <code>frontend</code> folder and run:</p>
+<pre>npm --prefix pdf-layout-lab ci
+npm run build:pdf-importer
+npm run build</pre>
+<h2>7. Limits and review points</h2>
+<ul><li>Clear, blank digital PDFs provide the most reliable geometry and labels. Scan-only PDFs provide image geometry but have no OCR text recognition; review and enter labels manually.</li>
+<li>Logos, arbitrary artwork and exact original fonts are not recreated. PDF text and detected long lines are editable, but decorative details can need manual work.</li>
+<li>OMR saves require continuous question numbering from 1, a consistent A–F option set, at most 300 questions, non-overlapping geometry and four corner markers. Add those markers before saving sheets that originally use another registration system.</li>
+<li>Name/choice blocks can be edited and printed. Automatic evaluation currently reads answer blocks plus digit grids bound to roll, test ID, test number and date; it does not recognize handwritten names.</li>
+<li>Use native project JSON for exact editing. The optional legacy Studio JSON export reflows into the old square-grid format and must be treated as a newly designed sheet.</li>
+<li>The original PDF is processed in the browser. Saving in OMR sends the reconstructed project and its reference image to your OMR server. No paid AI service or API key is used.</li></ul>
+<h2>8. Verification</h2>
+<p>103 backend tests, 24 existing frontend tests, nine importer tests, strict type checks and production builds passed. Tests cover the supplied sample's 800 targets, oval geometry, question numbering, digit order, A4 export, malformed inputs, authentication, save/reopen, safe copies, rotated scans, exam creation, student matching, scoring and CSV/Excel exports. The browser preview verified saving and reopening an edited bubble width. All testing used isolated storage.</p>
+<p>Generated scans with known answers read all 180 correctly and matched the eight-digit roll number at 0°, +2° and −2°. This validates the software path; a real printer/scanner trial remains necessary for your equipment.</p>
+</main></html>

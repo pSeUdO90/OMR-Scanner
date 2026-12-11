@@ -6,10 +6,10 @@ from pathlib import Path
 
 from sqlalchemy.orm import Session
 
-from .database import DATA_DIR, UPLOAD_DIR
+from .database import DATA_DIR, UPLOAD_DIR, STORAGE_ROOT
 from .models import AppSettings, Exam
 
-DEFAULT_PROCESSED_DIR = r"E:\OMR Processed Sheets"
+DEFAULT_PROCESSED_DIR = str(STORAGE_ROOT/'processed')
 LEGACY_PROCESSED_DIR = str(DATA_DIR / "processed")
 MAX_LOGO_BYTES = 1024 * 1024
 ALLOWED_LOGO_TYPES = {
@@ -33,7 +33,7 @@ def get_settings(db: Session) -> AppSettings:
         db.add(row)
         db.commit()
         db.refresh(row)
-    elif not (row.processed_images_dir or "").strip() or row.processed_images_dir == LEGACY_PROCESSED_DIR:
+    elif not (row.processed_images_dir or "").strip():
         row.processed_images_dir = DEFAULT_PROCESSED_DIR
         db.commit()
     return row
@@ -75,8 +75,9 @@ def default_logo_path() -> Path:
 def resolve_logo_path(db: Session) -> Path:
     row = get_settings(db)
     custom = Path(row.logo_path) if (row.logo_path or "").strip() else None
-    if custom and custom.exists():
-        return custom
+    if custom:
+        if custom.exists():return custom
+        raise FileNotFoundError('The saved school logo is missing. Check the data path or upload the logo again; the saved setting has not been reset.')
     return default_logo_path()
 
 
@@ -86,7 +87,13 @@ def list_folders(path: str) -> dict:
         if os.name == "nt":
             from string import ascii_uppercase
 
-            drives = [f"{letter}:\\" for letter in ascii_uppercase if Path(f"{letter}:\\").exists()]
+            drives = []
+            for letter in ascii_uppercase:
+                try:
+                    if Path(f"{letter}:\\").exists():
+                        drives.append(f"{letter}:\\")
+                except OSError:
+                    continue
             return {"path": "", "parent": None, "dirs": drives}
         home = Path.home()
         return {"path": str(home), "parent": str(home.parent), "dirs": _child_dirs(home)}

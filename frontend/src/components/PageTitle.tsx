@@ -5,10 +5,12 @@ export default function PageTitle({
   icon,
   children,
   subtitle,
+  actions,
 }: {
   icon: keyof typeof iconPaths;
   children: ReactNode;
   subtitle?: string;
+  actions?: ReactNode;
 }) {
   return (
     <div className="page-title">
@@ -17,6 +19,7 @@ export default function PageTitle({
         <h2>{children}</h2>
         {subtitle && <p className="muted">{subtitle}</p>}
       </div>
+      {actions && <div className="page-title-actions">{actions}</div>}
     </div>
   );
 }

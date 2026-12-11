@@ -1,5 +1,6 @@
 import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
-import { Exam, Layout, Student, Subject } from "../api";
+import { api, Exam, Layout, Student, Subject } from "../api";
+import {sectionChoices,type RegisteredClass} from '../academics';
 import SubjectMapsEditor, { SubjectMapRow } from "./SubjectMapsEditor";
 
 export type ExamFormState = {
@@ -70,7 +71,7 @@ function SectionChecklist({
       </button>
       {open && (
         <div className="check-dropdown-menu">
-          {options.length === 0 && <p className="muted">No sections in student data.</p>}
+          {options.length === 0 && <p className="muted">Create sections in Classes &amp; Sections first.</p>}
           {options.map((option) => (
             <label key={option}>
               <input
@@ -104,6 +105,7 @@ export default function ExamForm({
   onSubmit,
   err,
   locked = false,
+  templateMode = false,
 }: {
   form: ExamFormState;
   setForm: (next: ExamFormState) => void;
@@ -116,7 +118,10 @@ export default function ExamForm({
   onSubmit: (e: FormEvent) => void;
   err: string;
   locked?: boolean;
+  templateMode?: boolean;
 }) {
+  const [registered,setRegistered]=useState<RegisteredClass[]>([]),[registryError,setRegistryError]=useState('');
+  useEffect(()=>{api.get<RegisteredClass[]>('/api/classes').then(setRegistered).catch(e=>setRegistryError(e.message));},[]);
   const applyLayout = (layout: Layout) => {
     const byName = Object.fromEntries(subjects.map((s) => [s.name, s.id]));
     setMaps(
@@ -133,29 +138,20 @@ export default function ExamForm({
     () => [...new Set(students.map((s) => s.session).filter(Boolean))].sort(),
     [students]
   );
-  const classes = useMemo(
-    () => [...new Set(students.filter((s) => !form.batch || s.session === form.batch).map((s) => s.class_name).filter(Boolean))].sort(),
-    [students, form.batch]
-  );
-  const sections = useMemo(
-    () => [...new Set(students.filter((s) => {
-      if (form.batch && s.session !== form.batch) return false;
-      if (form.class_name && s.class_name !== form.class_name) return false;
-      return Boolean(s.section);
-    }).map((s) => s.section))].sort(),
-    [students, form.batch, form.class_name]
-  );
+  const classes=registered.map(row=>row.name);
+  const sections=sectionChoices(registered,form.class_name);
   return (
     <form className="card exam-form" onSubmit={onSubmit}>
       {locked && <p className="error">This exam has been evaluated. Only the answer key can still be changed.</p>}
+      {registryError&&<p className="error">{registryError}</p>}
       <div className="form-section">
         <h3>Exam Details</h3>
         <div className="row">
-          <label>Exam Name<input disabled={locked} value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} required /></label>
-          <label className="exam-field-sm">Date<input disabled={locked} type="date" value={form.exam_date} onChange={(e) => setForm({ ...form, exam_date: e.target.value })} /></label>
+          <label>{templateMode?'Template name':'Exam Name'}<input disabled={locked} value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} required /></label>
+          {!templateMode&&<label className="exam-field-sm">Date<input disabled={locked} type="date" value={form.exam_date} onChange={(e) => setForm({ ...form, exam_date: e.target.value })} /></label>}
           <label className="exam-field-md">Type Of Exam
             <select disabled={locked} value={form.exam_type} onChange={(e) => setForm({ ...form, exam_type: e.target.value })}>
-              {["Unit Test", "Term", "Annual", "NEET Mock", "JEE Mock", "Custom"].map((t) => <option key={t}>{t}</option>)}
+              {[...new Set([form.exam_type,"Unit Test", "Term", "Annual", "NEET Mock", "JEE Mock", "Custom"])].filter(Boolean).map((t) => <option key={t}>{t}</option>)}
             </select>
           </label>
           <label className="exam-field-sm">Duration (Minutes)<input disabled={locked} type="number" value={form.duration_minutes} onChange={(e) => setForm({ ...form, duration_minutes: Number(e.target.value) })} /></label>
@@ -165,8 +161,8 @@ export default function ExamForm({
       <div className="form-section">
         <h3>Assignment</h3>
         <div className="row">
-          <label className="exam-field-sm">Test ID<input value={form.test_id || "0001"} disabled readOnly /></label>
-          <label className="exam-field-sm">Test No<input disabled={locked} value={form.test_no} onChange={(e) => setForm({ ...form, test_no: e.target.value })} /></label>
+          {!templateMode&&<><label className="exam-field-sm">Test ID<input value={form.test_id || "0001"} disabled readOnly /></label>
+          <label className="exam-field-sm">Test No<input disabled={locked} value={form.test_no} onChange={(e) => setForm({ ...form, test_no: e.target.value })} /></label></>}
           <label className="exam-field-md">Batch
             <select disabled={locked} value={form.batch} onChange={(e) => setForm({ ...form, batch: e.target.value, class_name: "", section: "" })}>
               <option value="">All Batches</option>

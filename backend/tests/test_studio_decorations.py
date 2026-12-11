@@ -5,7 +5,7 @@ import numpy as np
 import pytest
 
 from app.omr import studio_render as render
-from app.omr.processor import evaluate_image, parse_layout, read_digit_grid
+from app.omr.processor import evaluate_image, parse_layout, read_digit_grid_columns
 from app.omr.studio_json import studio_payload_from_json
 from app.omr.studio_validation import studio_layout_problems
 
@@ -73,7 +73,7 @@ def test_studio_decorations_print_and_do_not_change_scan_targets(monkeypatch):
     blank_read = evaluate_image(blank, config)
     assert set(blank_read["answers"].values()) == {""}
     for key in ("roll", "date"):
-        assert read_digit_grid(blank_read["aligned"], config[key]) == ""
+        assert {c["status"] for c in read_digit_grid_columns(blank_read["aligned"], config[key])} == {"blank"}
 
     filled = render.generate_studio_sheet(config, "0123", {1: "2", 7: "4", 12: "3"}, exam_date="2026-03-26")
     # Handwriting inside the boxes does not participate in mark reading.
@@ -81,7 +81,7 @@ def test_studio_decorations_print_and_do_not_change_scan_targets(monkeypatch):
                 cv2.FONT_HERSHEY_SIMPLEX, .55, (0, 0, 0), 2)
     detected = evaluate_image(filled, config)
     assert detected["roll"] == "0123"
-    assert read_digit_grid(detected["aligned"], config["date"]) == "260326"
+    assert "".join(c["digit"] for c in read_digit_grid_columns(detected["aligned"], config["date"])) == "260326"
     assert {q: a for q, a in detected["answers"].items() if a} == {"1": "2", "7": "4", "12": "3"}
     assert not np.array_equal(blank, render.generate_studio_sheet(before))
 
@@ -167,7 +167,7 @@ def test_studio_alignment_and_offsets_follow_printed_blocks_without_moving_page_
     printed = render.generate_studio_sheet(config, "0123", {3: "1", 12: "4"}, exam_date="2026-03-26")
     detected = evaluate_image(printed, config)
     assert detected["roll"] == "0123" and detected["answers"]["3"] == "1" and detected["answers"]["12"] == "4"
-    assert read_digit_grid(detected["aligned"], config["date"]) == "260326"
+    assert "".join(c["digit"] for c in read_digit_grid_columns(detected["aligned"], config["date"])) == "260326"
 
 
 def test_offset_geometry_validation_and_mapping_import():
@@ -245,12 +245,12 @@ def test_framed_sheet_keeps_bubbles_scannable_with_custom_shading_and_hidden_lab
     assert all(x >= rx or not (ry <= y <= ry + 10 * g["cellHeightMm"]) for _, x, y in calls)
     blank_read = evaluate_image(blank, config)
     assert set(blank_read["answers"].values()) == {""}
-    assert read_digit_grid(blank_read["aligned"], config["roll"]) == ""
+    assert all(c["status"] == "blank" for c in read_digit_grid_columns(blank_read["aligned"], config["roll"]))
 
     filled = render.generate_studio_sheet(config, "0123", {1: "2", 7: "4", 12: "3"}, exam_date="2026-03-26")
     detected = evaluate_image(filled, config)
     assert detected["roll"] == "0123"
-    assert read_digit_grid(detected["aligned"], config["date"]) == "260326"
+    assert "".join(c["digit"] for c in read_digit_grid_columns(detected["aligned"], config["date"])) == "260326"
     assert {q: a for q, a in detected["answers"].items() if a} == {"1": "2", "7": "4", "12": "3"}
 
 

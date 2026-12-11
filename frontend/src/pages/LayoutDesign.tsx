@@ -23,7 +23,7 @@ export default function LayoutDesign() {
   const [blocks, setBlocks] = useState<DataBlock[]>([]);
 
   useEffect(() => {
-    api.get("/api/subjects").then((list: Subject[]) => {
+    api.get<Subject[]>("/api/subjects").then((list: Subject[]) => {
       setSubjects(list);
       if (list.length) {
         setMaps([{ subject_id: list[0].id, subject: list[0].name, start_q: 1, end_q: form.total_questions }]);

@@ -622,7 +622,7 @@ def test_studio_layout_reads_seven_digit_roll():
     import cv2
     from app.omr.processor import evaluate_image, parse_layout
     from app.omr.studio_render import generate_studio_sheet
-    from app.scoring import _roll_key, find_student_by_roll
+    from app.scoring import find_student_by_roll
 
     config = {
         "studio": True,
@@ -669,6 +669,8 @@ def test_studio_layout_reads_seven_digit_roll():
             },
         ],
     }
+    # Keep all seven roll columns clear of the right timing track.
+    config["studio_blocks"][0]["col0"] = 22
     image = generate_studio_sheet(config)
     layout = parse_layout(json.dumps(config))
     assert layout["roll"]["cols"] == 7
@@ -680,12 +682,12 @@ def test_studio_layout_reads_seven_digit_roll():
             cv2.circle(image, (int(bubble["x"] * w), int(bubble["y"] * h)), radius, (0, 0, 0), -1)
     result = evaluate_image(image, layout)
     assert result["roll"] == "2400101"
-    assert _roll_key("02400101") == _roll_key("2400101")
     with SessionLocal() as db:
         if not db.query(Student).filter(Student.roll_no == "2400101").first():
             db.add(Student(roll_no="2400101", name="Aarav Mishra", gender="M", class_name="12", section="A", session="2026-27"))
             db.commit()
-        found = find_student_by_roll(db, "02400101")
+        assert find_student_by_roll(db, "02400101") is None
+        found = find_student_by_roll(db, "2400101")
         assert found is not None
         assert found.roll_no == "2400101"
 

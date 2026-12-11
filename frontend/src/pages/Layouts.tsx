@@ -55,6 +55,7 @@ export default function Layouts() {
       </PageTitle>
       <p className="card">
         <Link className="btn-view" to="/layouts/studio">Open A4 OMR Studio</Link>
+        <Link className="btn-view" style={{ marginLeft: "0.6rem" }} to="/layouts/pdf-import">Import layout from PDF</Link>
         <label className="btn-view" style={{ marginLeft: "0.6rem", cursor: "pointer" }}>
           Import OMR JSON
           <input
@@ -127,11 +128,13 @@ export default function Layouts() {
               </h3>
               <p className="muted">
                 {layout.total_questions} questions · {layout.options}
-                {layout.is_studio ? " · OMR Studio" : layout.is_builtin ? " · built-in" : " · custom"}
+                {layout.is_pdf_import ? " · PDF import" : layout.is_studio ? " · OMR Studio" : layout.is_builtin ? " · built-in" : " · custom"}
                 {layout.in_use ? " · used in exam" : layout.is_finalized ? " · finalized" : ""}
               </p>
               <div className="actions">
-                {layout.is_studio && !layout.in_use ? (
+                {layout.is_pdf_import ? (
+                  <EditLink to={`/layouts/pdf-import/${layout.id}`}>{layout.in_use ? "Open / save a copy" : "Edit Layout"}</EditLink>
+                ) : layout.is_studio && !layout.in_use ? (
                   <EditLink to={`/layouts/studio/${layout.id}`}>Edit Layout</EditLink>
                 ) : layout.is_studio && layout.in_use ? (
                   <span className="muted">Locked</span>

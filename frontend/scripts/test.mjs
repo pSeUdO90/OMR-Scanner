@@ -10,9 +10,7 @@ const directory = await mkdtemp(join(tmpdir(), "omr-frontend-tests-"));
 const bundle = join(directory, "frontend.test.mjs");
 try {
   const result = await build({
-    stdin: { contents: [
-      "./tests/studioDecorations.test.mjs", "./tests/studioPlacement.test.mjs", "./tests/studioTypography.test.mjs",
-    ].map(path => `import ${JSON.stringify(path)};`).join("\n"), resolveDir: process.cwd() },
+    entryPoints: ["tests/frontend.test.mjs"],
     bundle: true,
     platform: "node",
     format: "esm",

@@ -4,7 +4,9 @@ import { api, Exam, Layout, Student, Subject } from "../api";
 import { DeleteButton, EditButton } from "../components/ActionButtons";
 import { useConfirm } from "../components/ConfirmProvider";
 import ExamForm, { ExamFormState, examToForm } from "../components/ExamForm";
+import ExamRosterPanel from "../components/ExamRosterPanel";
 import EvaluationPanel from "../components/EvaluationPanel";
+import QuestionConceptMapping from "../components/QuestionConceptMapping";
 import PageTitle from "../components/PageTitle";
 
 type Sheet = {
@@ -40,10 +42,10 @@ export default function ExamDetail() {
 
   const load = async () => {
     const [e, layoutRows, subjectRows, studentRows] = await Promise.all([
-      api.get(`/api/exams/${id}`),
-      api.get("/api/layouts"),
-      api.get("/api/subjects"),
-      api.get("/api/students"),
+      api.get<Exam>(`/api/exams/${id}`),
+      api.get<Layout[]>("/api/layouts"),
+      api.get<Subject[]>("/api/subjects"),
+      api.get<Student[]>("/api/students"),
     ]);
     setExam(e);
     setLayouts(layoutRows.filter((item: Layout) => item.is_finalized || item.is_builtin || item.id === e.layout_id));
@@ -61,7 +63,7 @@ export default function ExamDetail() {
       .map(([, v]) => v)
       .join("");
     setKeyString(letters);
-    setSheets(await api.get(`/api/exams/${id}/sheets`));
+    setSheets(await api.get<Sheet[]>(`/api/exams/${id}/sheets`));
   };
   useEffect(() => { load(); }, [id]);
 
@@ -78,7 +80,7 @@ export default function ExamDetail() {
     e.preventDefault();
     setErr("");
     try {
-      const updated = await api.put(`/api/exams/${id}`, { ...form, subject_maps: maps, answer_key: exam.answer_key });
+      const updated = await api.put<Exam>(`/api/exams/${id}`, { ...form, subject_maps: maps, answer_key: exam.answer_key });
       if (updated.id !== exam.id) {
         throw new Error("Save did not update this exam");
       }
@@ -105,6 +107,8 @@ export default function ExamDetail() {
         <button type="button" className={tab === "overview" ? "active" : ""} onClick={() => setTab("overview")}>Overview</button>
         <EditButton className={tab === "edit" ? "active" : ""} onClick={() => setTab("edit")}>Edit</EditButton>
         <button type="button" className={tab === "evaluation" ? "active" : ""} onClick={() => setTab("evaluation")}>Evaluation</button>
+        <button type="button" className={tab === "roster" ? "active" : ""} onClick={() => setTab("roster")}>Exam roster</button>
+        <button type="button" className={tab === "concepts" ? "active" : ""} onClick={() => setTab("concepts")}>Syllabus &amp; concepts</button>
         <Link className={tab === "results" ? "btn active" : "btn"} to={`/exams/${id}/results`}>Results</Link>
         <DeleteButton
           onClick={async () => {
@@ -124,7 +128,8 @@ export default function ExamDetail() {
 
       {tab === "overview" && (
         <div className="card">
-          <h3>Question mapping</h3>
+          <h3>Subject question ranges</h3>
+          <button type="button" className="secondary" onClick={()=>setTab('concepts')}>Map syllabus and linked concepts</button>
           {exam.subject_maps.map((m) => (
             <p key={m.id}>{m.subject_name}: Q{m.start_q}–Q{m.end_q} ({m.end_q - m.start_q + 1} questions)</p>
           ))}
@@ -151,6 +156,8 @@ export default function ExamDetail() {
           />
         </>
       )}
+      {tab === "concepts" && <QuestionConceptMapping key={exam.id} exam={exam}/>}
+      {tab === "roster" && <ExamRosterPanel key={exam.id} examId={exam.id} published={exam.status === "published"} onReview={() => setTab("evaluation")} />}
 
       {tab === "evaluation" && (
         <EvaluationPanel

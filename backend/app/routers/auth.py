@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import secrets
 from io import BytesIO
 from pathlib import Path
 from uuid import uuid4
@@ -46,12 +47,19 @@ class UserOut(BaseModel):
     display_name: str
     role: str
     is_active: bool
+    must_change_password: bool = False
     permissions: dict[str, list[str]] = Field(default_factory=dict)
 
     model_config = {"from_attributes": True}
 
 
-RESET_PASSWORD = "123456"
+# Avoids 0/O and 1/l/I so a password read off a screen can be typed back.
+TEMP_PASSWORD_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789"
+TEMP_PASSWORD_LENGTH = 10
+
+
+def generate_temp_password() -> str:
+    return "".join(secrets.choice(TEMP_PASSWORD_ALPHABET) for _ in range(TEMP_PASSWORD_LENGTH))
 
 
 class PasswordIn(BaseModel):
@@ -71,6 +79,7 @@ def _user_out(user: AppUser, db: Session) -> UserOut:
         display_name=user.display_name or user.username,
         role=user.role,
         is_active=bool(user.is_active),
+        must_change_password=bool(user.must_change_password),
         permissions=permissions_for_user(user, db),
     )
 
@@ -139,7 +148,7 @@ def update_user(user_id: int, payload: UserIn, _: AppUser = Depends(require_admi
     taken = db.query(AppUser).filter(AppUser.username == username, AppUser.id != user_id).first()
     if taken:
         raise HTTPException(409, "Username already exists")
-    if row.role == "admin" and payload.role != "admin":
+    if row.role == "admin" and row.is_active and (payload.role != "admin" or not payload.is_active):
         admins = db.query(AppUser).filter(AppUser.role == "admin", AppUser.is_active.is_(True)).count()
         if admins <= 1:
             raise HTTPException(400, "Keep at least one admin account")
@@ -175,10 +184,14 @@ def reset_user_password(user_id: int, _: AppUser = Depends(require_admin), db: S
     row = db.query(AppUser).filter(AppUser.id == user_id).one_or_none()
     if not row:
         raise HTTPException(404, "User not found")
-    row.password_hash = hash_password(RESET_PASSWORD)
+    temp_password = generate_temp_password()
+    row.password_hash = hash_password(temp_password)
+    row.must_change_password = True
     db.query(UserSession).filter(UserSession.user_id == row.id).delete()
     db.commit()
-    return {"ok": True, "username": row.username, "password": RESET_PASSWORD}
+    # Returned once, to the admin who asked for the reset, so they can pass it
+    # on. The account cannot do anything until the holder replaces it.
+    return {"ok": True, "username": row.username, "password": temp_password}
 
 
 @router.put("/auth/password")
@@ -191,7 +204,10 @@ def change_own_password(payload: PasswordIn, user: AppUser = Depends(get_current
     row = db.get(AppUser, user.id)
     if not row:
         raise HTTPException(404, "User not found")
+    if verify_password(new_password, row.password_hash):
+        raise HTTPException(400, "New password must be different from the current one")
     row.password_hash = hash_password(new_password)
+    row.must_change_password = False
     db.commit()
     return {"ok": True}
 
@@ -200,7 +216,8 @@ def _settings_body(db: Session) -> dict:
     row = get_settings(db)
     root = str(processed_root(db))
     custom = bool((row.logo_path or "").strip() and Path(row.logo_path).exists())
-    rev = int(Path(row.logo_path).stat().st_mtime) if custom else 1
+    import hashlib
+    rev = hashlib.sha256(Path(row.logo_path).read_bytes()).hexdigest()[:20] if custom else 'default'
     return {
         "processed_images_dir": row.processed_images_dir or str(DEFAULT_PROCESSED_DIR),
         "resolved_dir": root,
@@ -241,7 +258,8 @@ def save_settings(payload: SettingsIn, _: AppUser = Depends(require_admin), db: 
 
 @router.get("/branding/logo")
 def branding_logo(db: Session = Depends(get_db)):
-    path = resolve_logo_path(db)
+    try:path = resolve_logo_path(db)
+    except FileNotFoundError as exc:raise HTTPException(404,str(exc)) from exc
     media = {
         ".png": "image/png",
         ".jpg": "image/jpeg",
@@ -279,8 +297,14 @@ async def upload_logo(file: UploadFile = File(...), _: AppUser = Depends(require
             raise HTTPException(400, "Could not read that image") from exc
     dest_dir = UPLOAD_DIR / "branding"
     dest_dir.mkdir(parents=True, exist_ok=True)
-    dest = dest_dir / f"logo-{uuid4().hex}{ext}"
-    dest.write_bytes(data)
+    dest = dest_dir / f"school-logo{ext}"
+    temporary=dest_dir/f'upload-{uuid4().hex}.tmp'
+    temporary.write_bytes(data)
+    if dest.exists():
+        import hashlib,shutil
+        history=dest_dir/'history';history.mkdir(exist_ok=True)
+        shutil.copy2(dest,history/f'{dest.stem}-{hashlib.sha256(dest.read_bytes()).hexdigest()[:16]}{ext}')
+    temporary.replace(dest)
     row = get_settings(db)
     old = Path(row.logo_path) if row.logo_path else None
     row.logo_path = str(dest)

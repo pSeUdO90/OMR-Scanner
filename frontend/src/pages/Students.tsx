@@ -1,12 +1,11 @@
 import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
-import { api, authFileUrl, Student } from "../api";
+import { api, authFileUrl, Student, type StudentOptions, type StudentImportResult, type StudentImportPreview } from "../api";
 import { DeleteButton, EditButton, ViewLink } from "../components/ActionButtons";
 import { BulkBar, SelectAllCell, SelectCell, setAll, toggleId } from "../components/BulkSelect";
 import { useConfirm } from "../components/ConfirmProvider";
 import PageTitle from "../components/PageTitle";
+import RecordViewToggle, {type RecordView} from "../components/RecordView";
 
-const CLASS_CHOICES = ["6", "7", "8", "9", "10", "11", "12"];
-const SECTION_CHOICES = ["A", "B", "C", "D", "E", "F"];
 const SESSION_CHOICES = ["2024-25", "2025-26", "2026-27"];
 
 function mergeChoices(base: string[], extra: string[], current: string) {
@@ -31,6 +30,9 @@ const labels: Record<string, string> = {
 };
 
 export default function Students() {
+  const [view,setView]=useState<RecordView>('cards');
+  const [studentFormOpen,setStudentFormOpen]=useState(false);
+  const entryRef=useRef<HTMLDetailsElement>(null);
   const [rows, setRows] = useState<Student[]>([]);
   const [form, setForm] = useState(empty);
   const [query, setQuery] = useState("");
@@ -41,21 +43,24 @@ export default function Students() {
   const confirm = useConfirm();
   const [selected, setSelected] = useState<Set<number>>(new Set());
   const [editingId, setEditingId] = useState<number | null>(null);
-  const [choices, setChoices] = useState<{ classes: string[]; sections: string[]; batches: string[] }>({
+  useEffect(()=>{if(editingId!==null){setStudentFormOpen(true);entryRef.current?.scrollIntoView({block:"start"});}},[editingId]);
+  const [choices, setChoices] = useState<{ classes: string[]; sections: string[]; batches: string[];by_class:Record<string,{sections:string[]}> }>({
     classes: [],
     sections: [],
     batches: [],
+    by_class:{},
   });
   const [conflict, setConflict] = useState<{ existing: { roll_no: string; name: string; current_name: string }[]; newCount: number } | null>(null);
   const load = () => {
-    api.get("/api/students").then(setRows).catch((error) => {
+    api.get<Student[]>("/api/students").then(setRows).catch((error) => {
       setErr(error instanceof Error ? error.message : "Could not load students");
     });
-    api.get("/api/students/options").then((row) =>
+    api.get<StudentOptions>("/api/students/options").then((row) =>
       setChoices({
         classes: (row.classes as string[]) || [],
         sections: (row.sections as string[]) || [],
         batches: (row.batches as string[]) || [],
+        by_class:row.by_class||{},
       }),
     ).catch(() => undefined);
   };
@@ -92,7 +97,7 @@ export default function Students() {
   const finishImport = async (file: File, onConflict: "update" | "skip") => {
     const data = new FormData();
     data.append("file", file);
-    const res = await api.post(`/api/students/import?on_conflict=${onConflict}`, data);
+    const res = await api.post<StudentImportResult>(`/api/students/import?on_conflict=${onConflict}`, data);
     const skipped = res.skipped ? `, ${res.skipped} ignored` : "";
     setMsg(`Imported ${res.created + res.updated} rows (${res.created} new, ${res.updated} rewritten${skipped}).`);
     load();
@@ -103,7 +108,7 @@ export default function Students() {
     const data = new FormData();
     data.append("file", file);
     try {
-      const preview = await api.post("/api/students/import/preview", data);
+      const preview = await api.post<StudentImportPreview>("/api/students/import/preview", data);
       if ((preview.existing || []).length) {
         pendingFile.current = file;
         setConflict({ existing: preview.existing, newCount: (preview.new || []).length });
@@ -145,8 +150,7 @@ export default function Students() {
         {msg && <p>{msg}</p>}
         {err && <p className="error">{err}</p>}
       </div>
-      <form className="card" onSubmit={onSubmit}>
-        <h3>{editingId ? "Edit student" : "Add student"}</h3>
+      <details className="card student-form-panel" ref={entryRef} open={studentFormOpen||editingId!==null} onToggle={event=>setStudentFormOpen(event.currentTarget.open)}><summary><h3>{editingId ? "Edit student" : "Add student"}</h3><span>{studentFormOpen?"Collapse form":"Expand form"}</span></summary><form className="student-entry-form" onSubmit={onSubmit}>
         <div className="row">
           {(["roll_no", "name", "gender", "class_name", "section", "session"] as const).map((key) => (
             <label key={key}>
@@ -158,16 +162,16 @@ export default function Students() {
                   <option value="O">Other</option>
                 </select>
               ) : key === "class_name" ? (
-                <select value={form.class_name} onChange={(e) => setForm({ ...form, class_name: e.target.value })} required>
+                <select value={form.class_name} onChange={(e) => setForm({ ...form, class_name: e.target.value,section:'' })} required>
                   <option value="">Select class</option>
-                  {mergeChoices(CLASS_CHOICES, choices.classes, form.class_name).map((item) => (
+                  {choices.classes.map((item) => (
                     <option key={item} value={item}>{item}</option>
                   ))}
                 </select>
               ) : key === "section" ? (
                 <select value={form.section} onChange={(e) => setForm({ ...form, section: e.target.value })} required>
                   <option value="">Select section</option>
-                  {mergeChoices(SECTION_CHOICES, choices.sections, form.section).map((item) => (
+                  {(choices.by_class[form.class_name]?.sections||[]).map((item) => (
                     <option key={item} value={item}>{item}</option>
                   ))}
                 </select>
@@ -190,6 +194,7 @@ export default function Students() {
               className="secondary"
               onClick={() => {
                 setEditingId(null);
+                setStudentFormOpen(false);
                 setForm(empty);
               }}
             >
@@ -197,7 +202,7 @@ export default function Students() {
             </button>
           )}
         </div>
-      </form>
+      </form></details>
       <div className="card">
         <BulkBar
           count={selected.size}
@@ -212,7 +217,32 @@ export default function Students() {
             load();
           }}
         />
-        <table>
+<div className="collection-heading"><h3>Student directory <span className="collection-count">{filtered.length} students</span></h3><RecordViewToggle view={view} onChange={setView}/></div>
+{view==='cards'?<><label className="collection-select-all"><input type="checkbox" checked={filtered.length>0&&filtered.every(student=>selected.has(student.id))} onChange={event=>setSelected(setAll(filtered.map(student=>student.id),event.target.checked))}/>Select all visible students</label><div className="record-grid">{filtered.map(s=><article className={`record-card student-record tone-${['coral','mint','blue','yellow'][s.id%4]}${selected.has(s.id)?' is-selected':''}`} key={s.id}><span className="record-icon student-avatar">{s.name.split(/\s+/).map(part=>part[0]).slice(0,2).join('').toUpperCase()}</span><label className="record-select"><input type="checkbox" aria-label={`Select ${s.roll_no}`} checked={selected.has(s.id)} onChange={event=>setSelected(toggleId(selected,s.id,event.target.checked))}/></label><h3>{s.name}</h3><p className="record-kind">ROLL {s.roll_no}</p><dl className="student-details"><div><dt>Class</dt><dd>{s.class_name||'—'}</dd></div><div><dt>Section</dt><dd>{s.section||'—'}</dd></div><div><dt>Session</dt><dd>{s.session||'—'}</dd></div><div><dt>Gender</dt><dd>{({M:'Male',F:'Female',O:'Other'} as Record<string,string>)[s.gender]||s.gender||'—'}</dd></div></dl><div className="record-card-actions">
+                  <ViewLink to={`/students/${s.id}`}>View</ViewLink>
+                  <EditButton
+                    onClick={() => {
+                      setEditingId(s.id);
+                      setForm({
+                        roll_no: s.roll_no,
+                        name: s.name,
+                        gender: s.gender || "M",
+                        class_name: s.class_name,
+                        section: s.section,
+                        session: s.session,
+                      });
+                      setErr("");
+                    }}
+                  >
+                    Edit
+                  </EditButton>
+                  <DeleteButton onClick={async () => {
+                    const ok = await confirm({ title: "Delete student", message: `Delete “${s.name}”? This cannot be undone.` });
+                    if (!ok) return;
+                    await api.del(`/api/students/${s.id}`);
+                    load();
+                  }}>Delete</DeleteButton>
+</div></article>)}</div></>:<div className="table-scroll">        <table>
           <thead>
             <tr>
               <SelectAllCell
@@ -256,7 +286,7 @@ export default function Students() {
               </tr>
             ))}
           </tbody>
-        </table>
+        </table></div>}
         {filtered.length === 0 && <p className="muted">No students match that search.</p>}
       </div>
       {conflict && (

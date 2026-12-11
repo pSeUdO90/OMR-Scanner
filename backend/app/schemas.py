@@ -67,6 +67,7 @@ class LayoutOut(BaseModel):
     analysis: list[dict] = Field(default_factory=list)
     preview: dict | None = None
     is_studio: bool = False
+    is_pdf_import: bool = False
     is_finalized: bool = False
     in_use: bool = False
     sample_rev: int = 0

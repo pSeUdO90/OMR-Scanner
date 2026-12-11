@@ -28,8 +28,8 @@ export default function LayoutDetail() {
 
   const load = async () => {
     const [row, subjectRows] = await Promise.all([
-      api.get(`/api/layouts/${id}`),
-      api.get("/api/subjects"),
+      api.get<Layout>(`/api/layouts/${id}`),
+      api.get<Subject[]>("/api/subjects"),
     ]);
     setLayout(row);
     setSubjects(subjectRows);
@@ -85,7 +85,9 @@ export default function LayoutDetail() {
       <PageTitle icon="layouts">{layout.name}</PageTitle>
       <div className="tabs">
         <ViewButton className={tab === "view" ? "active" : ""} onClick={() => setParams({ tab: "view" })}>View</ViewButton>
-        {layout.is_studio ? (
+        {layout.is_pdf_import ? (
+          <EditLink to={`/layouts/pdf-import/${layout.id}`}>{layout.in_use ? "Open / save a copy" : "Edit Layout"}</EditLink>
+        ) : layout.is_studio ? (
           <EditLink to={`/layouts/studio/${layout.id}`}>Edit Layout</EditLink>
         ) : (
           <>
@@ -94,7 +96,7 @@ export default function LayoutDetail() {
           </>
         )}
       </div>
-      {tab === "map" && !layout.is_studio && (
+      {tab === "map" && !layout.is_studio && !layout.is_pdf_import && (
         <div className="card">
           {layout.has_sample ? (
             <BlockEditor layout={layout} onSaved={(next) => setLayout(next)} />
@@ -122,7 +124,7 @@ export default function LayoutDetail() {
                 </ul>
               </div>
               {layout.has_sample ? (
-                layout.is_studio ? (
+                layout.is_studio || layout.is_pdf_import ? (
                   <img className="sample-preview" src={authFileUrl(`/api/layouts/${layout.id}/sample`)} alt={`${layout.name} thumbnail`} />
                 ) : (
                 <SampleFieldOverlay
@@ -136,7 +138,7 @@ export default function LayoutDetail() {
               )}
             </div>
           </div>
-          {!layout.is_studio && (
+          {!layout.is_studio && !layout.is_pdf_import && (
           <div className="card">
             <FieldMapper
               analysis={layout.analysis || []}
@@ -153,13 +155,16 @@ export default function LayoutDetail() {
           )}
         </>
       )}
-      {tab === "edit" && (
+      {tab === "edit" && !layout.is_studio && !layout.is_pdf_import && (
         <form className="card" onSubmit={onEdit}>
           <div className="row">
             <label>Layout name<input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} required /></label>
             <label>Total questions<input type="number" min={1} value={form.total_questions} onChange={(e) => setForm({ ...form, total_questions: Number(e.target.value) })} disabled={layout.is_builtin} /></label>
             <label>Columns<input type="number" min={1} max={6} value={form.columns} onChange={(e) => setForm({ ...form, columns: Number(e.target.value) })} disabled={layout.is_builtin} /></label>
-            <label>Options<input value={form.options} onChange={(e) => setForm({ ...form, options: e.target.value })} disabled={layout.is_builtin} /></label>
+            <label>Options
+              <input list="layout-option-sets" value={form.options} onChange={(e) => setForm({ ...form, options: e.target.value })} disabled={layout.is_builtin} />
+              <datalist id="layout-option-sets"><option value="ABCD" /><option value="1234" /><option value="ABCDE" /></datalist>
+            </label>
           </div>
           <label>Description<input value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} /></label>
           <SubjectMapsEditor maps={maps} setMaps={setMaps} subjects={subjects} />

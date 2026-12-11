@@ -57,40 +57,20 @@ def align_omr_array(image: np.ndarray, template_config: dict, debug: bool = Fals
         raise OMRAlignmentError(ERROR_MIN_FIDUCIALS)
 
     ordered = _order_corners(corners)
-    if not prefer_fiducials and _page_is_upside_down(gray, ordered):
-        color = cv2.rotate(color, cv2.ROTATE_180)
-        gray = cv2.rotate(gray, cv2.ROTATE_180)
-        otsu = cv2.rotate(otsu, cv2.ROTATE_180)
-        squares = _detect_fiducial_squares(otsu, gray, template_config)
-        corners, method, used_fallback = _resolve_corners(
-            squares, otsu, gray, prefer_fiducials=prefer_fiducials
-        )
-        if corners is None:
-            raise OMRAlignmentError(ERROR_MIN_FIDUCIALS)
-        ordered = _order_corners(corners)
-        rotated_180 = True
-    else:
-        rotated_180 = False
-
     dst = _destination_points(template_config, ordered, dst_w, dst_h, method)
-    if prefer_fiducials:
-        # Studio blocks can be placed at either end of the page, so header
-        # position is not evidence of orientation. Compare printed bubbles.
-        candidates = []
-        targets = _studio_bubble_targets(template_config)
-        for source in (ordered, ordered[[2, 3, 0, 1]]):
-            matrix = cv2.getPerspectiveTransform(source, dst)
-            candidate = cv2.warpPerspective(color, matrix, (dst_w, dst_h), flags=cv2.INTER_CUBIC,
-                                            borderValue=(255, 255, 255))
-            score, count = _bubble_outline_score(_to_gray(candidate), targets)
-            candidates.append((candidate, score, count))
-        (upright, upright_score, _), (rotated, rotated_score, count) = candidates
-        rotated_180 = (count >= 8 and rotated_score >= 0.18
-                       and rotated_score - upright_score >= 0.045 and rotated_score >= upright_score * 1.35)
-        warped = rotated if rotated_180 else upright
-    else:
-        matrix = cv2.getPerspectiveTransform(ordered, dst)
-        warped = cv2.warpPerspective(color, matrix, (dst_w, dst_h), flags=cv2.INTER_CUBIC)
+    candidates=[]
+    for rotation,source in [(0,ordered),(180,ordered[[2,3,0,1]])]:
+        matrix=cv2.getPerspectiveTransform(source,dst)
+        candidate=cv2.warpPerspective(color,matrix,(dst_w,dst_h),flags=cv2.INTER_CUBIC,borderValue=(255,255,255))
+        score,count=_bubble_outline_score(_to_gray(candidate),template_config)
+        candidates.append((score,rotation,candidate,count))
+    best=max(candidates,key=lambda c:c[0]);other=min(candidates,key=lambda c:c[0])
+    supported=best[3]>=8
+    confident=supported and best[0]>=0.18 and best[0]-other[0]>=0.045 and best[0]>=other[0]*1.35
+    # Symmetric or unreadable forms need operator review, never a guess based
+    # on answer density, the key, the filename or an expected student roll.
+    selected=best if confident else candidates[0]
+    warped=selected[2];rotated_180=selected[1]==180
     if warped.shape[1] != dst_w or warped.shape[0] != dst_h:
         warped = cv2.resize(warped, (dst_w, dst_h), interpolation=cv2.INTER_AREA)
 
@@ -107,52 +87,51 @@ def align_omr_array(image: np.ndarray, template_config: dict, debug: bool = Fals
         "fiducial_count": int(len(squares)),
         "used_extrapolated_corner": bool(used_fallback),
         "target_size": [dst_w, dst_h],
+        "orientation_method": "layout_bubble_outlines",
+        "orientation_confident": bool(confident),
+        "orientation_scores": {str(c[1]):round(c[0],5) for c in candidates},
+        "orientation_sample_count": best[3],
     }
+    if not confident:
+        meta['orientation_note']='Page orientation is ambiguous or does not match the selected layout. Review the original sheet before accepting results.'
     if debug:
         meta["debug_image"] = _draw_debug(color, squares, ordered, skew)
     return warped, meta
 
 
-def _studio_bubble_targets(config: dict) -> list[dict]:
-    from .studio_render import _digit_role, apply_studio_eval_layout
-
-    layout = apply_studio_eval_layout(dict(config))
-    points = [option for question in layout.get("questions", []) for option in question["options"]]
-    roles = {
-        _digit_role(block) for block in layout.get("studio_blocks", [])
-        if block.get("blockType") in ("GRID_DIGIT", "GRID_DATE")
-    }
-    for role in sorted(roles - {None}):
-        points.extend((layout.get(role) or {}).get("bubbles", []))
-    return points
-
-
-def _bubble_outline_score(gray: np.ndarray, points: list[dict]) -> tuple[float, int]:
-    """Measure printed circle perimeters, independently of marks inside them."""
-    h, w = gray.shape
-    seen = set()
-    scores = []
-    angles = np.linspace(0, 2 * np.pi, 48, endpoint=False)
-    cos = np.cos(angles)[:, None]
-    sin = np.sin(angles)[:, None]
+def _bubble_outline_score(gray: np.ndarray, config: dict) -> tuple[float,int]:
+    """Measure printed circle perimeters, independent of marks inside them."""
+    h,w=gray.shape;points=[];seen=set()
+    for question in config.get('questions') or []:
+        points.extend(question.get('options') or [])
+    if config.get('studio'):
+        from .studio_render import _digit_role
+        roles={_digit_role(b) for b in config.get('studio_blocks') or [] if b.get('blockType') in ('GRID_DIGIT','GRID_DATE')}
+    else:
+        roles={'roll','test_id','test_no','date'}
+    for role in roles:
+        points.extend((config.get(role) or {}).get('bubbles') or [])
+    values=[];angles=np.linspace(0,2*np.pi,48,endpoint=False)
     for point in points:
-        x, y = point["x"] * w, point["y"] * h
-        radius = point["r"] * min(w, h)
-        identity = (round(x, 1), round(y, 1), round(radius, 1))
-        if identity in seen or radius < 3:
-            continue
+        x=float(point['x'])*w;y=float(point['y'])*h;r=float(point['r'])*min(w,h)
+        identity=(round(x,1),round(y,1),round(r,1))
+        if identity in seen or r<3:continue
         seen.add(identity)
-        # Allow a small band for geometric/raster rounding around each circle.
-        radii = radius + np.linspace(-2.5, 2.5, 7)
-        xs = np.rint(x + cos * radii).astype(int)
-        ys = np.rint(y + sin * radii).astype(int)
-        if xs.min() < 0 or ys.min() < 0 or xs.max() >= w or ys.max() >= h:
-            continue
-        scores.append(float((gray[ys, xs] < 170).any(axis=1).mean()))
-    return (float(np.mean(scores)) if scores else 0.0, len(scores))
+        # A narrow perimeter band tolerates scan/print offsets. Requiring
+        # most angular sectors to be dark rejects text and isolated scribbles.
+        radii=r+np.linspace(-2.5,2.5,7)
+        xs=np.rint(x+np.cos(angles)[:,None]*radii).astype(int)
+        ys=np.rint(y+np.sin(angles)[:,None]*radii).astype(int)
+        if xs.min()<0 or ys.min()<0 or xs.max()>=w or ys.max()>=h:continue
+        dark=(gray[ys,xs]<170).any(axis=1)
+        values.append(float(dark.mean()))
+    return (float(np.mean(values)) if values else 0.0,len(values))
 
 
 def _load(path: str | Path) -> np.ndarray:
+    if Path(path).suffix.lower()==".pdf":
+        from .processor import load_image
+        return load_image(path)
     data = np.fromfile(str(path), dtype=np.uint8)
     image = cv2.imdecode(data, cv2.IMREAD_COLOR)
     if image is None:
@@ -196,6 +175,12 @@ def _detect_fiducial_squares(binary: np.ndarray, gray: np.ndarray, config: dict 
     expected = size_mm / page_w * w
     min_side = max(8.0, 0.55 * expected) if expected > 1 else 0.012 * min(w, h)
     max_side = min(0.12 * min(w, h), 1.7 * expected) if expected > 1 else 0.09 * min(w, h)
+    if (config or {}).get("pdf_import"):
+        # Imported forms often attach a solid corner square to a thin frame.
+        # Remove those thin connections before finding the filled squares;
+        # otherwise RETR_EXTERNAL sees the entire page frame as one contour.
+        size=max(3,int(round(expected*.3))|1)
+        binary=cv2.morphologyEx(binary,cv2.MORPH_OPEN,np.ones((size,size),np.uint8))
     contours, _ = cv2.findContours(binary, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
     found: list[dict] = []
     for contour in contours:
@@ -340,6 +325,11 @@ def _order_corners(pts: np.ndarray) -> np.ndarray:
 
 
 def _fiducial_dst(config: dict, dst_w: int, dst_h: int) -> np.ndarray | None:
+    if config.get("pdf_import"):
+        centers = config.get("pdf_fiducials") or []
+        if len(centers) != 4:
+            raise OMRAlignmentError("PDF layout requires four measured corner markers")
+        return _order_corners(np.float32([(x*(dst_w-1),y*(dst_h-1)) for x,y in centers]))
     geo = config.get("studio_geometry") or {}
     if not (config.get("studio") or geo):
         return None
@@ -382,41 +372,6 @@ def _confidence(squares: list[dict], method: str, extrapolated: bool) -> float:
     if method == "timing_marks":
         return 0.62
     return 0.0
-
-
-def _header_text_score(gray: np.ndarray, y0: float, y1: float) -> float:
-    h, w = gray.shape
-    ya, yb = int(y0 * h), int(y1 * h)
-    xa, xb = int(0.12 * w), int(0.88 * w)
-    roi = gray[max(0, ya) : max(ya + 1, yb), xa:xb]
-    if roi.size == 0:
-        return 0.0
-    blur = cv2.GaussianBlur(roi, (3, 3), 0)
-    _, binary = cv2.threshold(blur, 0, 255, cv2.THRESH_BINARY_INV + cv2.THRESH_OTSU)
-    contours, _ = cv2.findContours(binary, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
-    score = 0.0
-    for contour in contours:
-        x, y, cw, ch = cv2.boundingRect(contour)
-        if cw >= 18 and 3 <= ch <= 48 and cw / max(ch, 1) >= 1.8:
-            score += cw * ch
-    return score
-
-
-def _page_is_upside_down(gray: np.ndarray, ordered: np.ndarray) -> bool:
-    top = _header_text_score(gray, 0.015, 0.14)
-    bottom = _header_text_score(gray, 0.86, 0.985)
-    if bottom > top * 1.45 and bottom > 80:
-        return True
-    h, w = gray.shape
-    binary, _ = _preprocess(gray)
-    left = _timing_marks(binary, "left")
-    if len(left) >= 10:
-        ys = np.array([p[1] for p in left], dtype=np.float32)
-        mean_y = float(ys.mean() / h)
-        # Timing synced to bubble rows sits in the upper-middle when upright.
-        if mean_y > 0.62 and bottom >= top:
-            return True
-    return False
 
 
 def _draw_debug(color: np.ndarray, squares: list[dict], ordered: np.ndarray, skew: float) -> np.ndarray:
