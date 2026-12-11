@@ -1,7 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { api, Exam, getToken, Student } from "../api";
+import { api, Exam, Student } from "../api";
 import { BulkBar, SelectAllCell, SelectCell, setAll, toggleId } from "./BulkSelect";
 import { useConfirm } from "./ConfirmProvider";
+
+type ScannerDevice = { id: string; name: string };
 
 type Sheet = {
   id: number;
@@ -57,6 +59,14 @@ export default function EvaluationPanel({
 }) {
   const [processRows, setProcessRows] = useState<{ id: number; filename: string; status: string; detail: string }[]>([]);
   const [processing, setProcessing] = useState(false);
+  const [uploading, setUploading] = useState(false);
+  const [scanning, setScanning] = useState(false);
+  const [loadingScanners, setLoadingScanners] = useState(false);
+  const [scannerDevices, setScannerDevices] = useState<ScannerDevice[] | null>(null);
+  const [scannerId, setScannerId] = useState("");
+  const [blackAndWhite, setBlackAndWhite] = useState(false);
+  const busy = processing || uploading || loadingScanners || scanning;
+  const localScanner = /^Win/i.test(navigator.platform) && ["localhost", "127.0.0.1", "[::1]"].includes(window.location.hostname);
   const [msg, setMsg] = useState("");
   const [err, setErr] = useState("");
   const keyRef = useRef<HTMLInputElement>(null);
@@ -143,8 +153,46 @@ export default function EvaluationPanel({
     }, 300);
   };
 
+  const loadScanners = async () => {
+    if (busy || !keyComplete) return;
+    setErr("");
+    setMsg("");
+    setLoadingScanners(true);
+    try {
+      const devices: ScannerDevice[] = await api.post(`/api/exams/${id}/sheets/scanners`, {});
+      setScannerDevices(devices);
+      setScannerId((current) => devices.find((device) => device.id === current)?.id || (devices.length === 1 ? devices[0].id : ""));
+    } catch (error) {
+      setErr(error instanceof Error ? error.message : "Could not list Windows scanners.");
+    } finally {
+      setLoadingScanners(false);
+    }
+  };
+
+  const scanFeeder = async () => {
+    if (busy || !keyComplete || !scannerId) return;
+    setErr("");
+    setMsg("");
+    setScanning(true);
+    try {
+      const captured: Sheet[] = await api.post(`/api/exams/${id}/sheets/scan`, {
+        scanner_id: scannerId, black_and_white: blackAndWhite,
+      });
+      setMsg(`Added ${captured.length} scanned ${captured.length === 1 ? "sheet" : "sheets"} to this exam.`);
+      try {
+        await onReload();
+      } catch {
+        setErr("The scanned sheets were saved, but the list could not refresh. Reload the page before scanning again.");
+      }
+    } catch (error) {
+      setErr(error instanceof Error ? error.message : "Could not scan the feeder stack.");
+    } finally {
+      setScanning(false);
+    }
+  };
+
   return (
-    <>
+    <fieldset disabled={scanning || loadingScanners || uploading} style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}>
       <details className="card answer-key-card">
         <summary className="answer-key-toolbar">
           <div className="answer-key-heading">
@@ -242,33 +290,33 @@ export default function EvaluationPanel({
           </div>
         </div>
         <div className="card eval-compact-card">
-          <h3>Upload Scanned OMR Sheets</h3>
+          <h3>Add Scanned OMR Sheets</h3>
           <p className="muted">
-            {keyComplete ? "Upload completed OMR scans, then Process OMR to de-skew before evaluation." : "Mark every question in the Answer Key to enable upload."}
+            {keyComplete ? "Add completed OMR scans, then Process OMR to de-skew before evaluation." : "Mark every question in the Answer Key to enable adding scans."}
           </p>
           <input
             ref={scanRef}
             type="file"
             multiple
-            accept="image/*"
+            accept="image/*,application/pdf,.pdf"
             hidden
             onChange={async (e) => {
-              if (!keyComplete || !e.target.files?.length) return;
+              if (busy || !keyComplete || !e.target.files?.length) return;
+              const input = e.currentTarget;
+              const files = Array.from(input.files || []);
               const data = new FormData();
-              for (const file of Array.from(e.target.files)) data.append("files", file);
+              for (const file of files) data.append("files", file);
+              setUploading(true);
+              setErr("");
               try {
-                await fetch(`/api/exams/${id}/sheets`, {
-                  method: "POST",
-                  headers: getToken() ? { Authorization: `Bearer ${getToken()}` } : undefined,
-                  body: data,
-                }).then((r) => {
-                  if (!r.ok) throw new Error("Upload failed");
-                  return r.json();
-                });
-                setMsg(`Uploaded ${e.target.files.length} sheet(s).`);
-                onReload();
+                await api.post(`/api/exams/${id}/sheets`, data);
+                setMsg(`Uploaded ${files.length} sheet(s).`);
+                await onReload();
               } catch (error) {
                 setErr(error instanceof Error ? error.message : "Upload failed");
+              } finally {
+                input.value = "";
+                setUploading(false);
               }
             }}
           />
@@ -276,6 +324,14 @@ export default function EvaluationPanel({
             <button type="button" disabled={!keyComplete} onClick={() => scanRef.current?.click()}>
               Upload Sheets
             </button>
+            {localScanner && scannerDevices === null && <button
+              type="button"
+              className="secondary"
+              disabled={!keyComplete}
+              onClick={loadScanners}
+            >
+              {loadingScanners ? "Finding scanners…" : "Scan from Feeder"}
+            </button>}
             <button
               type="button"
               className="secondary"
@@ -322,6 +378,31 @@ export default function EvaluationPanel({
               {processing ? "Processing…" : "Process OMR"}
             </button>
           </div>
+          {localScanner && scannerDevices !== null && <div className="eval-inline-fields">
+            {scannerDevices.length ? <>
+              <label>Windows scanner
+                <select value={scannerId} onChange={(event) => setScannerId(event.target.value)}>
+                  <option value="">Select a scanner</option>
+                  {scannerDevices.map((device) => <option key={device.id} value={device.id}>{device.name}</option>)}
+                </select>
+              </label>
+              <label>Image storage
+                <select value={blackAndWhite ? "mono" : "gray"} onChange={(event) => setBlackAndWhite(event.target.value === "mono")}>
+                  <option value="gray">Grayscale (recommended)</option>
+                  <option value="mono">Black &amp; white (smaller files)</option>
+                </select>
+              </label>
+              <button type="button" disabled={!keyComplete || !scannerId} onClick={scanFeeder}>
+                {scanning ? "Scanning stack…" : "Scan Full Stack"}
+              </button>
+            </> : <p className="muted">No Windows scanners found. Connect a scanner and install its Windows scan driver.</p>}
+            <button type="button" className="secondary" disabled={!keyComplete} onClick={loadScanners}>Refresh Scanners</button>
+          </div>}
+          {localScanner && !!scannerDevices?.length && <p className="muted" role={scanning ? "status" : undefined}>
+            {scanning ? "Windows is scanning the feeder stack. Keep this page open until all sheets are added."
+              : blackAndWhite ? "Black & white uses less space but can lose faint marks. Check the first batch before using it for grading."
+              : "Load the full stack in the document feeder. Each page will be added to this exam."}
+          </p>}
           {processRows.length > 0 && (
             <div className="process-progress">
               <p className="muted">
@@ -527,6 +608,6 @@ export default function EvaluationPanel({
           </div>
         </div>
       )}
-    </>
+    </fieldset>
   );
 }

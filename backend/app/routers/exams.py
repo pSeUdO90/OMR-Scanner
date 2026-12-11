@@ -3,20 +3,24 @@ from __future__ import annotations
 import csv
 import json
 import shutil
+import tempfile
+from contextlib import ExitStack
 from io import BytesIO, StringIO
 from pathlib import Path
 from uuid import uuid4
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, StreamingResponse
 from openpyxl import Workbook
 from openpyxl.styles import Font
 from PIL import Image
 from sqlalchemy.orm import Session, joinedload
+from pydantic import BaseModel, ConfigDict, Field, StrictBool
+from starlette.concurrency import run_in_threadpool
 
 from ..database import UPLOAD_DIR, get_db
 from ..exam_validation import parse_key_text, validate_key
-from ..models import Exam, ExamSheet, ExamSubjectMap, OmrLayout, Student, Subject
+from ..models import AppUser, Exam, ExamSheet, ExamSubjectMap, OmrLayout, Student, Subject
 from ..omr.analyze import analyze_layout_config
 from ..omr.a4_pdf import sheets_bgr_to_pdf
 from ..omr.generator import generate_sheet, prefill_on_layout_sample, uses_regenerated_studio_sheet
@@ -25,7 +29,10 @@ from ..omr.studio_validation import validate_studio_layout
 from ..omr.de_skew_engine import OMRAlignmentError, align_omr_sheet
 from ..omr.processor import evaluate_image, load_image, parse_layout, save_image
 from ..settings_store import exam_processed_dir
-from ..omr.sample_file import sample_to_image_bytes
+from ..omr.sample_file import sample_to_image_bytes, pdf_page_images
+from ..permissions import user_can
+from ..security import get_current_user
+from ..windows_scanner import ScannerError, capture_feeder, list_scanners
 from ..schemas import AnswerKeyIn, AssignSheetIn, ExamIn, ExamOut, GraceIn, SheetIdsIn, SheetOut, SubjectMapOut
 from ..scoring import assigned_students, bind_sheet_student, build_analytics, parse_question_numbers, rescore_stored_sheets, score_sheet
 
@@ -349,28 +356,129 @@ async def upload_sheets(exam_id: int, files: list[UploadFile] = File(...), db: S
     dest_dir = UPLOAD_DIR / f"exam-{exam.id}"
     dest_dir.mkdir(parents=True, exist_ok=True)
     for upload in files:
-        suffix = Path(upload.filename or "sheet.png").suffix or ".png"
-        stored = dest_dir / f"{uuid4().hex}{suffix}"
-        stored.write_bytes(await upload.read())
-        sheet = ExamSheet(
-            exam_id=exam.id,
-            filename=upload.filename or stored.name,
-            stored_path=str(stored),
-            status="uploaded",
-        )
-        db.add(sheet)
-        db.commit()
-        db.refresh(sheet)
-        try:
-            layout = parse_layout(exam.layout.config_json)
-            result = evaluate_image(load_image(stored), layout)
-            bind_sheet_student(db, exam, sheet, result["roll"])
+        filename=upload.filename or "sheet.png"
+        suffix=Path(filename).suffix or ".png"
+        raw=await upload.read()
+        entries=[(filename,raw,suffix)]
+        if suffix.lower()==".pdf":
+            original=dest_dir/f"original-{uuid4().hex}.pdf"
+            original.write_bytes(raw)
+            try:
+                pages=list(pdf_page_images(raw))
+                entries=[(f"{Path(filename).stem} (page {i+1}).png",page,".png") for i,page in enumerate(pages)]
+            except Exception:
+                # Retain invalid input as a visible error record, without
+                # dropping other files from the same upload batch.
+                entries=[(filename,raw,suffix)]
+        for filename,data,suffix in entries:
+            stored=dest_dir/f"{uuid4().hex}{suffix}"
+            stored.write_bytes(data)
+            sheet = ExamSheet(
+                exam_id=exam.id,
+                filename=filename,
+                stored_path=str(stored),
+                status="uploaded",
+            )
+            db.add(sheet)
             db.commit()
             db.refresh(sheet)
-        except Exception:
-            pass
-        saved.append(_sheet_out(sheet))
+            _inspect_ingested_sheet(db, exam, sheet)
+            db.commit()
+            db.refresh(sheet)
+            saved.append(_sheet_out(sheet))
     return saved
+
+
+def _inspect_ingested_sheet(db: Session, exam: Exam, sheet: ExamSheet) -> None:
+    try:
+        layout = parse_layout(exam.layout.config_json)
+        result = evaluate_image(load_image(Path(sheet.stored_path)), layout)
+        bind_sheet_student(db, exam, sheet, result["roll"])
+    except Exception as exc:
+        sheet.status = "error"
+        sheet.error_message = str(exc)
+
+
+def _require_local_scanner_request(request: Request) -> None:
+    # The scanner is on the app's computer, not on a remote browser.
+    loopback = {"localhost", "127.0.0.1", "::1"}
+    origin = f"{request.url.scheme}://{request.url.netloc}"
+    if (
+        not request.client
+        or request.client.host not in loopback
+        or request.url.hostname not in loopback
+        or request.headers.getlist("origin") != [origin]
+        or any(name == "forwarded" or name.startswith("x-forwarded-") for name in request.headers)
+    ):
+        raise HTTPException(403, "Open OMR on this Windows computer to use its scanner. For remote use, choose Upload Sheets.")
+    scheme, _, token = request.headers.get("authorization", "").partition(" ")
+    if scheme.lower() != "bearer" or not token.strip():
+        raise HTTPException(401, "Sign in to OMR on this computer to scan a sheet.")
+
+
+def _check_scanner_exam(db: Session, exam_id: int, request: Request, user: AppUser) -> None:
+    _require_local_scanner_request(request)
+    if not user_can(user, "evaluation", "edit", db):
+        raise HTTPException(403, "You do not have permission to scan sheets")
+    if db.get(Exam, exam_id) is None:
+        raise HTTPException(404, "Exam not found")
+    db.rollback()  # Don't hold a database transaction while Windows is scanning.
+
+
+@router.post("/{exam_id}/sheets/scanners", response_model=list[dict[str, str]])
+async def available_scanners(exam_id: int, request: Request, db: Session = Depends(get_db), user: AppUser = Depends(get_current_user)):
+    _check_scanner_exam(db, exam_id, request, user)
+    try:
+        return await run_in_threadpool(list_scanners)
+    except ScannerError as error:
+        raise HTTPException(error.status, str(error)) from error
+
+
+class FeederScanIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    scanner_id: str = Field(min_length=1, max_length=2048, pattern=r"^[^\x00-\x1f]+$")
+    black_and_white: StrictBool = False
+
+
+def _store_feeder_batch(db: Session, exam_id: int, pages: list[Path]) -> list[SheetOut]:
+    exam = _load_exam(db, exam_id)
+    dest_dir = UPLOAD_DIR / f"exam-{exam.id}"
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    batch = uuid4().hex[:8]
+    saved = []
+    with ExitStack() as cleanup:
+        try:
+            if exam.status == "published":
+                exam.status = "evaluated"
+            for index, page in enumerate(pages, 1):
+                stored = dest_dir / f"{uuid4().hex}.png"
+                cleanup.callback(stored.unlink, missing_ok=True)
+                shutil.copyfile(page, stored)
+                sheet = ExamSheet(exam_id=exam.id, filename=f"Scanner-{batch}-{index:03d}.png",
+                                  stored_path=str(stored), status="uploaded")
+                db.add(sheet)
+                _inspect_ingested_sheet(db, exam, sheet)
+                db.flush()
+                saved.append(_sheet_out(sheet))
+            db.commit()
+        except Exception:
+            db.rollback()
+            raise
+        cleanup.pop_all()  # The committed rows now own these images.
+    return saved
+
+
+@router.post("/{exam_id}/sheets/scan", response_model=list[SheetOut])
+async def scan_sheets(exam_id: int, payload: FeederScanIn, request: Request, db: Session = Depends(get_db), user: AppUser = Depends(get_current_user)):
+    _check_scanner_exam(db, exam_id, request, user)
+    try:
+        with tempfile.TemporaryDirectory(prefix="omr-feeder-") as directory:
+            pages = await run_in_threadpool(capture_feeder, payload.scanner_id, Path(directory), payload.black_and_white)
+            return await run_in_threadpool(_store_feeder_batch, db, exam_id, pages)
+    except ScannerError as error:
+        raise HTTPException(error.status, str(error)) from error
+    except OSError as error:
+        raise HTTPException(507, "Could not save the scanned batch. No sheets were added.") from error
 
 
 def _sheet_out(sheet: ExamSheet) -> SheetOut:

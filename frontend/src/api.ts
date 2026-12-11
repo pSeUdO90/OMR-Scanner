@@ -58,6 +58,8 @@ const skipSuccessToast = (path: string) =>
   path.includes("/api/auth/login") ||
   path.includes("/api/auth/logout") ||
   path.includes("/api/auth/me") ||
+  path.endsWith("/sheets/scan") ||
+  path.endsWith("/sheets/scanners") ||
   path.includes("/import/preview");
 
 const toastSuccess = (path: string, fallback: string) => {
