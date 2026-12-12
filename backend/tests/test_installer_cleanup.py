@@ -84,3 +84,43 @@ def test_failed_upgrade_restores_previous_software_and_data(upgrade, monkeypatch
     assert not list(tmp_path.glob(".omr-*"))
     with closing(sqlite3.connect(database)) as conn:
         assert conn.execute("SELECT id FROM students").fetchall() == [(1,)]
+
+
+@pytest.mark.parametrize(("enable", "existing"), [(False, False), (True, False), (False, True), (True, True)])
+def test_full_setup_only_enables_lan_on_request_and_preserves_existing_host(upgrade, monkeypatch, enable, existing):
+    engine, program, data, source, _, _ = upgrade
+    starter = source / "scripts" / "lan-host" / "Start OMR LAN.bat"
+    starter.parent.mkdir(parents=True)
+    starter.write_bytes(b"rem packaged LAN starter\r\n")
+    release = source / "release.json"
+    manifest = json.loads(release.read_text())
+    manifest["files"][starter.relative_to(source).as_posix()] = engine.sha(starter)
+    release.write_text(json.dumps(manifest))
+    flag = program / starter.name
+    if existing:
+        flag.write_bytes(b"rem existing host starter\r\n")
+    monkeypatch.setattr(engine, "initialize", lambda *args: None)
+
+    report = engine.install(source, program, data, "keep", "full", lan_host=enable)
+
+    assert report["lan_host"] == (enable or existing)
+    if existing:
+        assert flag.read_bytes() == b"rem existing host starter\r\n"
+    elif enable:
+        assert flag.read_bytes() == b"rem packaged LAN starter\r\n"
+    else:
+        assert not flag.exists()
+
+
+@pytest.mark.parametrize(("package", "message"), [
+    ("full", "does not contain a verified LAN host starter"),
+    ("update", "only by the full installer"),
+])
+def test_install_rejects_lan_request_without_supported_package(upgrade, package, message):
+    engine, program, data, source, _, original = upgrade
+
+    with pytest.raises(ValueError, match=message):
+        engine.install(source, program, data, "keep", package, lan_host=True)
+
+    assert original.read_text() == "old = True\n"
+    assert not (program / "Start OMR LAN.bat").exists()

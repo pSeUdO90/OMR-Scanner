@@ -223,7 +223,7 @@ def initialize(program, data, fresh):
     # -I excludes env path injection, but accepts explicit app path in the script.
 
 
-def install(source, program, data, mode, package, snapshot=None, confirm_new=False, progress=None):
+def install(source, program, data, mode, package, snapshot=None, confirm_new=False, progress=None, *, lan_host=False):
     report = progress or (lambda step: None)
     report(2)
     source, program, data = (Path(p).resolve() for p in (source, program, data))
@@ -235,9 +235,14 @@ def install(source, program, data, mode, package, snapshot=None, confirm_new=Fal
         raise ValueError("The package and installation folders must be separate")
     if package == "update" and mode != "keep":
         raise ValueError("The software-only updater cannot reset data")
+    if lan_host and package != "full":
+        raise ValueError("LAN hosting can be enabled only by the full installer")
     if mode == "new" and not confirm_new:
         raise ValueError("Creating a fresh database requires explicit confirmation")
     manifest = verify_release(source)
+    starter = Path("scripts/lan-host/Start OMR LAN.bat")
+    if lan_host and starter.as_posix() not in manifest["files"]:
+        raise ValueError("This installer does not contain a verified LAN host starter")
     pointer = program / "OMR Data Path.txt"
     old_pointer = pointer.read_bytes() if pointer.exists() else None
     if package == "update":
@@ -292,6 +297,9 @@ def install(source, program, data, mode, package, snapshot=None, confirm_new=Fal
                 target = staged / rel
                 target.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(old, target)
+        lan_batch = staged / starter.name
+        if lan_host and not lan_batch.exists():
+            shutil.copy2(staged / starter, lan_batch)
         report(4)
         data.mkdir(parents=True, exist_ok=True)
         if exists:
@@ -359,6 +367,7 @@ def install(source, program, data, mode, package, snapshot=None, confirm_new=Fal
                   "database_backup": str(backup) if exists else None,
                   "fresh_archive": str(archive) if moved else None,
                   "software_backup": None,
+                  "lan_host": (program / starter.name).is_file(),
                   "protected_configuration": sorted(protected_before),
                   "first_login_file": str(data / "First login.txt") if mode == "new" else None}
         write_json(program / "last-install.json", result)
@@ -418,11 +427,12 @@ def main():
     p.add_argument("--snapshot")
     p.add_argument("--confirm-new", action="store_true")
     p.add_argument("--progress", action="store_true")
+    p.add_argument("--lan-host", action="store_true")
     args = p.parse_args()
     try:
         progress = (lambda step: print(f"OMR_PROGRESS {step}", flush=True)) if args.progress else None
         result = install(args.source, args.program, args.data, args.mode, args.package,
-                         args.snapshot, args.confirm_new, progress)
+                         args.snapshot, args.confirm_new, progress, lan_host=args.lan_host)
         write_json(args.result, result)
     except Exception as error:
         write_json(args.result, {"ok": False, "error": str(error)})

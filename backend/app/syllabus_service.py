@@ -28,10 +28,12 @@ def curriculum(db, curriculum_id):
     return row
 
 
-def catalog(db:Session,curriculum_id:int):
+def catalog(db:Session,curriculum_id:int, *, subject_id:int|None=None):
     c=curriculum(db,curriculum_id)
     subjects={s.id:s.name for s in db.query(Subject).all()}
-    nodes=db.query(SyllabusNode).filter_by(curriculum_id=curriculum_id).order_by(SyllabusNode.id).all()
+    query=db.query(SyllabusNode).filter_by(curriculum_id=curriculum_id)
+    if subject_id is not None:query=query.filter_by(subject_id=subject_id)
+    nodes=query.order_by(SyllabusNode.id).all()
     by_id={n.id:n for n in nodes}
     result=[]
     for n in nodes:

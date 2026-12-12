@@ -3,7 +3,11 @@ import hashlib
 import importlib
 import json
 from pathlib import Path
+import ssl
+import sys
 from types import SimpleNamespace
+import urllib.error
+import urllib.request
 
 import pytest
 
@@ -102,6 +106,55 @@ def test_data_catalog_rejects_non_payload_paths(feed, path):
 def test_legacy_repository_setting_defaults_to_main(feed, tmp_path):
     (tmp_path / "OMR Updates.json").write_text('{"repository":"x/y"}')
     assert feed.updater.settings(tmp_path) == {"repository": "x/y", "branch": "main"}
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows certificate trust")
+def test_windows_updater_uses_native_trust_and_requires_certificate_and_hostname(feed):
+    import truststore
+
+    context = feed.updater.github_tls_context()
+    assert isinstance(context, truststore.SSLContext)
+    assert context.verify_mode == ssl.CERT_REQUIRED
+    assert context.check_hostname
+
+
+@pytest.mark.parametrize(("reason", "message"), [
+    (ssl.SSLCertVerificationError("unable to get issuer certificate"), "HTTPS certificate could not be verified"),
+    (TimeoutError("timeout"), "Could not reach GitHub"),
+])
+def test_update_connection_reports_certificate_failures_separately(feed, monkeypatch, reason, message):
+    def open_request(*args, **kwargs):
+        raise urllib.error.URLError(reason)
+
+    monkeypatch.setattr(urllib.request, "build_opener", lambda *handlers: SimpleNamespace(open=open_request))
+    with pytest.raises(feed.updater.UpdateError, match=message):
+        feed.updater.open_github("https://api.github.com/", "fixture")
+
+
+def test_update_tls_context_is_used_for_api_and_download_without_forwarding_credentials(feed, monkeypatch):
+    context = object()
+    monkeypatch.setattr(feed.updater, "github_tls_context", lambda: context)
+    initial = "https://api.github.com/repos/a/b/releases/assets/1"
+    redirected = "https://release-assets.githubusercontent.com/file"
+    requests = []
+    response = object()
+
+    def open_request(request, **_):
+        requests.append(request)
+        if request.full_url == initial:
+            raise urllib.error.HTTPError(initial, 302, "Found", {"Location": redirected}, None)
+        return response
+
+    def build_opener(redirect_handler, https_handler):
+        assert isinstance(redirect_handler, feed.updater.NoRedirect)
+        assert isinstance(https_handler, urllib.request.HTTPSHandler)
+        assert https_handler._context is context
+        return SimpleNamespace(open=open_request)
+
+    monkeypatch.setattr(urllib.request, "build_opener", build_opener)
+    assert feed.updater.open_github(initial, "fixture", binary=True) is response
+    assert [request.full_url for request in requests] == [initial, redirected]
+    assert [request.get_header("Authorization") for request in requests] == ["Bearer fixture", None]
 
 
 def test_software_component_requires_catalog_checksum_before_download(feed, tmp_path, monkeypatch):

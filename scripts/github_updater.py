@@ -9,7 +9,9 @@ import os
 from pathlib import Path
 import re
 import shutil
+import ssl
 import subprocess
+import sys
 import tempfile
 import urllib.error
 import urllib.parse
@@ -150,12 +152,22 @@ def allowed_download(url):
             and (host == "github.com" or host.endswith(".githubusercontent.com")))
 
 
+def github_tls_context():
+    if sys.platform == "win32":
+        # Windows can build the issuer chain (including missing intermediates)
+        # using its native trust policy, as it does for curl with Schannel.
+        import truststore
+
+        return truststore.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    return ssl.create_default_context()
+
+
 def open_github(url, token, binary=False):
     """Never forward the Authorization header to a release-asset redirect."""
     parsed = urllib.parse.urlsplit(url)
     if parsed.scheme != "https" or parsed.netloc != "api.github.com":
         raise UpdateError("The update API must be api.github.com over HTTPS.")
-    opener = urllib.request.build_opener(NoRedirect())
+    opener = urllib.request.build_opener(NoRedirect(), urllib.request.HTTPSHandler(context=github_tls_context()))
     headers = {"Accept": "application/octet-stream" if binary else "application/vnd.github+json",
                "User-Agent": "OMR-Software-Updater", "X-GitHub-Api-Version": "2022-11-28"}
     if token:
@@ -179,7 +191,13 @@ def open_github(url, token, binary=False):
             if code == 404:
                 raise GitHubNotFound("No published update is accessible. Check the repository and read access, or ask the owner to publish the first update.") from None
             raise UpdateError(f"GitHub update check failed (HTTP {code}). Please try again later.") from None
-        except (OSError, TimeoutError):
+        except OSError as error:
+            reason = error.reason if isinstance(error, urllib.error.URLError) else error
+            if isinstance(reason, ssl.SSLCertVerificationError):
+                raise UpdateError(
+                    "GitHub's HTTPS certificate could not be verified. "
+                    "Check the system date and have your IT administrator check Windows certificate trust."
+                ) from None
             raise UpdateError("Could not reach GitHub. Check the internet connection and try again.") from None
     raise UpdateError("Too many GitHub download redirects.")
 

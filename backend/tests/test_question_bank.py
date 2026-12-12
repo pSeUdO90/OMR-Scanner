@@ -9,7 +9,7 @@ from app.database import Base, SessionLocal, engine
 from app.main import app
 from app.models import AppUser, Subject
 from app.permissions import default_permissions, save_role_permissions
-from app.question_bank_models import BankQuestion
+from app.question_bank_models import BankQuestion, QuestionTagRequest
 from app.security import create_session, hash_password
 from app.settings_store import get_settings
 from app.syllabus_models import Curriculum
@@ -17,6 +17,7 @@ from conftest import TestClient
 
 BANK = "/api/question-bank"
 SYLLABUS = "/api/syllabus"
+TAGGING = "/api/question-tagging"
 
 
 def succeeded(response, status=200):
@@ -53,6 +54,7 @@ def library():
 
         with SessionLocal() as db:
             ids = [curriculum["id"], other_curriculum["id"]]
+            db.query(QuestionTagRequest).filter(QuestionTagRequest.curriculum_id.in_(ids)).delete(synchronize_session=False)
             nodes = db.query(SyllabusNode.id).filter(SyllabusNode.curriculum_id.in_(ids)).subquery()
             db.query(BankQuestion).filter(BankQuestion.node_id.in_(nodes.select())).delete(synchronize_session=False)
             db.query(SyllabusNode).filter(SyllabusNode.curriculum_id.in_(ids)).delete(synchronize_session=False)
@@ -285,5 +287,147 @@ def test_bank_table_adds_to_existing_schema_without_rewriting_syllabus(tmp_path)
         with Session(existing) as db:
             assert db.get(Curriculum, cid).name == "Existing syllabus"
             assert db.query(BankQuestion).count() == 0
+    finally:
+        existing.dispose()
+
+
+@pytest.fixture
+def teacher_account(library):
+    admin, *_, = library
+    accounts = []
+
+    def create_account(subject, role="teacher"):
+        details = {"username": "tagger-" + uuid4().hex, "password": "start1234", "role": role}
+        if role == "teacher":
+            details["teacher_subject_id"] = subject["id"]
+        row = succeeded(admin.post("/api/users", json=details))
+        accounts.append(row["id"])
+        client = AnonymousClient(app)
+        login = succeeded(client.post("/api/auth/login", json={"username": row["username"], "password": details["password"]}))
+        client.headers.update({"Authorization": f"Bearer {login['token']}"})
+        if role == "teacher":
+            assert login["user"]["teacher_subject_name"] == subject["name"]
+            assert login["user"]["permissions"] == {"question_bank": ["view", "tag"]}
+            assert login["user"]["must_change_password"]
+            assert client.get(BANK).status_code == 403
+            succeeded(client.put("/api/auth/password", json={
+                "current_password": details["password"], "new_password": "updated1234",
+            }))
+        return client, row
+
+    yield create_account
+    for user_id in accounts:
+        succeeded(admin.delete(f"/api/users/{user_id}"))
+
+
+def test_teacher_assignment_limits_access_and_can_be_changed(library, teacher_account):
+    admin, curriculum, _, subject, other_subject, *_, subtopic, sibling, _, other_chapter, other_version_chapter = library
+    teacher, row = teacher_account(subject)
+    invalid = {"username": "invalid-" + uuid4().hex, "password": "teacher123", "role": "teacher"}
+    assert admin.post("/api/users", json=invalid).status_code == 400
+    assert admin.post("/api/users", json={**invalid, "teacher_subject_id": 2**63 - 1}).status_code == 400
+    assert teacher.get("/api/users").status_code == 403
+    assert teacher.get("/api/students").status_code == 403
+    assert teacher.get("/api/settings").status_code == 403
+    assert teacher.get("/api/exams").status_code == 403
+    assert teacher.get("/api/subjects").status_code == 403
+    assert teacher.get(f"{SYLLABUS}/curricula").status_code == 403
+    assert teacher.post(f"{SYLLABUS}/curricula/{curriculum['id']}/nodes", json={
+        "subject_id": subject["id"], "name": "Direct write",
+    }).status_code == 403
+    assert teacher.post(BANK, json=payload(subtopic)).status_code == 403
+    question = create(admin, subtopic)
+    other_question = create(admin, other_chapter)
+    assert [item["id"] for item in list_bank(teacher)["items"]] == [question["id"]]
+    assert list_bank(teacher, subject_id=other_subject["id"])["total"] == 0
+    assert teacher.get(f"{BANK}/{other_question['id']}").status_code == 404
+    assert teacher.put(f"{BANK}/{question['id']}", json=payload(sibling)).status_code == 403
+    assert teacher.put(f"{BANK}/{question['id']}/archive", json={"archived": True}).status_code == 403
+    assert succeeded(teacher.get(f"{TAGGING}/catalog"))["subjects"] == [{"id": subject["id"], "name": subject["name"]}]
+    nodes = succeeded(teacher.get(f"{TAGGING}/catalog/{curriculum['id']}"))
+    assert nodes and {node["subject_id"] for node in nodes} == {subject["id"]}
+
+    tag_url = f"{TAGGING}/questions/{question['id']}"
+    for bad in (other_chapter, other_version_chapter):
+        assert teacher.put(tag_url, json={"expected_node_id": subtopic["id"], "node_id": bad["id"]}).status_code == 400
+    tagged = succeeded(teacher.put(tag_url, json={"expected_node_id": subtopic["id"], "node_id": sibling["id"]}))
+    assert tagged["taxonomy"]["subtopic"]["id"] == sibling["id"]
+    assert tagged["prompt"] == question["prompt"] and tagged["options"] == question["options"]
+    assert teacher.put(tag_url, json={"expected_node_id": subtopic["id"], "node_id": sibling["id"]}).status_code == 409
+
+    updated = succeeded(admin.put(f"/api/users/{row['id']}", json={
+        "username": row["username"], "role": "teacher", "teacher_subject_id": other_subject["id"],
+    }))
+    assert updated["teacher_subject_name"] == other_subject["name"]
+    assert teacher.get(BANK).status_code == 401
+    login = succeeded(teacher.post("/api/auth/login", json={"username": row["username"], "password": "updated1234"}))
+    teacher.headers.update({"Authorization": f"Bearer {login['token']}"})
+    assert [item["id"] for item in list_bank(teacher)["items"]] == [other_question["id"]]
+
+
+@pytest.mark.parametrize("level", ["chapter", "topic", "subtopic"])
+def test_syllabus_request_applies_only_after_admin_approval(library, teacher_account, level):
+    admin, curriculum, _, subject, _, chapter, topic, subtopic, *_ = library
+    teacher, _ = teacher_account(subject)
+    another, _ = teacher_account(subject)
+    staff, _ = teacher_account(subject, role="user")
+    question = create(admin, subtopic)
+    name = f"New {level}"
+    parent = {"chapter": None, "topic": chapter["id"], "subtopic": topic["id"]}[level]
+    body = {"expected_node_id": subtopic["id"], "level": level, "parent_id": parent, "name": name}
+    request_route = f"{TAGGING}/questions/{question['id']}/requests"
+    requested = succeeded(teacher.post(request_route, json=body), 201)
+    assert requested["status"] == "pending" and requested["approved_node_id"] is None
+    assert teacher.post(request_route, json=body).status_code == 409
+    assert not any(n["name"] == name for n in succeeded(admin.get(f"{SYLLABUS}/curricula/{curriculum['id']}/nodes")))
+    assert succeeded(teacher.get(f"{BANK}/{question['id']}"))["node_id"] == subtopic["id"]
+    assert succeeded(another.get(f"{TAGGING}/requests"))["total"] == 0
+    assert staff.get(f"{TAGGING}/requests").status_code == 403
+    review_url = f"{TAGGING}/requests/{requested['id']}"
+    assert teacher.put(review_url, json={"decision": "approved"}).status_code == 403
+    assert staff.put(review_url, json={"decision": "approved"}).status_code == 403
+
+    approved = succeeded(admin.put(review_url, json={"decision": "approved", "note": "Matches our syllabus."}))
+    assert approved["status"] == "approved"
+    assert approved["review_note"] == "Matches our syllabus."
+    current = succeeded(teacher.get(f"{BANK}/{question['id']}"))
+    assert current["node_id"] == approved["approved_node_id"]
+    assert current["taxonomy"][level]["name"] == name
+    assert current["correct_option"] == question["correct_option"]
+    assert succeeded(teacher.get(f"{TAGGING}/requests", params={"status": "approved"}))["items"] == [approved]
+    assert admin.put(review_url, json={"decision": "rejected"}).status_code == 409
+
+
+def test_stale_proposals_are_not_applied_and_can_be_rejected(library, teacher_account):
+    admin, curriculum, _, subject, _, _, topic, subtopic, sibling, _, other_chapter, _ = library
+    teacher, _ = teacher_account(subject)
+    question = create(admin, subtopic)
+    tag_url = f"{TAGGING}/questions/{question['id']}"
+    body = {"expected_node_id": subtopic["id"], "level": "subtopic", "name": "Stale request"}
+    assert teacher.post(f"{tag_url}/requests", json={**body, "parent_id": other_chapter["id"]}).status_code == 400
+    proposal = succeeded(teacher.post(f"{tag_url}/requests", json={**body, "parent_id": topic["id"]}), 201)
+    succeeded(teacher.put(tag_url, json={"expected_node_id": subtopic["id"], "node_id": sibling["id"]}))
+    review_url = f"{TAGGING}/requests/{proposal['id']}"
+    assert admin.put(review_url, json={"decision": "approved"}).status_code == 409
+    rejected = succeeded(admin.put(review_url, json={"decision": "rejected", "note": "Already refiled."}))
+    assert rejected["status"] == "rejected"
+    assert succeeded(teacher.get(f"{BANK}/{question['id']}"))["node_id"] == sibling["id"]
+    assert not any(n["name"] == body["name"] for n in succeeded(admin.get(f"{SYLLABUS}/curricula/{curriculum['id']}/nodes")))
+
+
+def test_teacher_scope_migrates_existing_accounts_without_rewriting(tmp_path, monkeypatch):
+    from app import main
+
+    existing = create_engine(f"sqlite:///{tmp_path / 'old-accounts.db'}")
+    try:
+        with existing.begin() as conn:
+            conn.exec_driver_sql("CREATE TABLE app_users (id INTEGER PRIMARY KEY, username TEXT, role TEXT)")
+            conn.exec_driver_sql("INSERT INTO app_users VALUES (1, 'old-admin', 'admin'), (2, 'old-user', 'user')")
+        monkeypatch.setattr(main, "engine", existing)
+        main._ensure_columns()
+        main._ensure_columns()  # repeat startup
+        with existing.connect() as conn:
+            accounts = conn.exec_driver_sql("SELECT id, username, role, teacher_subject_id FROM app_users ORDER BY id").all()
+        assert accounts == [(1, "old-admin", "admin", None), (2, "old-user", "user", None)]
     finally:
         existing.dispose()

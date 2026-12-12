@@ -12,7 +12,7 @@ from sqlalchemy.exc import OperationalError
 
 from .database import Base, SessionLocal, engine
 from .routers import auth, exams, layouts, students, subjects, syllabus, question_mapping, performance, academics, exam_templates
-from .routers import question_bank, student_scorecards, teachers
+from .routers import question_bank, question_tagging, student_scorecards, teachers
 from .academic import seed_existing
 from .security import user_from_token
 from . import machine_license
@@ -56,6 +56,8 @@ def _ensure_columns() -> None:
         user_cols = {row[1] for row in conn.execute(text("PRAGMA table_info(app_users)")).fetchall()}
         if user_cols and "must_change_password" not in user_cols:
             conn.execute(text("ALTER TABLE app_users ADD COLUMN must_change_password BOOLEAN DEFAULT 0"))
+        if user_cols and "teacher_subject_id" not in user_cols:
+            conn.execute(text("ALTER TABLE app_users ADD COLUMN teacher_subject_id INTEGER REFERENCES subjects(id)"))
         setting_cols = {row[1] for row in conn.execute(text("PRAGMA table_info(app_settings)")).fetchall()}
         if setting_cols and "role_permissions_json" not in setting_cols:
             conn.execute(text("ALTER TABLE app_settings ADD COLUMN role_permissions_json TEXT DEFAULT '{}'"))
@@ -125,6 +127,7 @@ app.include_router(academics.router)
 app.include_router(exam_templates.router)
 app.include_router(teachers.router)
 app.include_router(question_bank.router)
+app.include_router(question_tagging.router)
 app.include_router(student_scorecards.router)
 
 PUBLIC_API = {"/api/health", "/api/auth/login", "/api/branding/logo", "/api/branding/version"}
@@ -147,6 +150,7 @@ async def require_api_login(request: Request, call_next):
         with SessionLocal() as db:
             user = user_from_token(db, token)
             must_change = bool(user.must_change_password) if user else False
+            is_teacher = user is not None and user.role == "teacher"
         if user is None:
             return JSONResponse({"detail": "Not authenticated"}, status_code=401)
         if must_change and path not in PASSWORD_CHANGE_API:
@@ -154,6 +158,11 @@ async def require_api_login(request: Request, call_next):
                 {"detail": "Set a new password before using the app"},
                 status_code=403,
             )
+        if (is_teacher and path not in PASSWORD_CHANGE_API
+                and not any(path == prefix or path.startswith(prefix + "/") for prefix in (
+                    "/api/question-bank", "/api/question-tagging",
+                ))):
+            return JSONResponse({"detail": "Teacher accounts can only access question tagging"}, status_code=403)
     return await call_next(request)
 
 

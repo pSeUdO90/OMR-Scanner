@@ -24,6 +24,7 @@ class AppUser(Base):
     password_hash: Mapped[str] = mapped_column(String(255))
     display_name: Mapped[str] = mapped_column(String(160), default="")
     role: Mapped[str] = mapped_column(String(20), default="user")
+    teacher_subject_id: Mapped[int | None] = mapped_column(ForeignKey("subjects.id"))
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
     must_change_password: Mapped[bool] = mapped_column(Boolean, default=False)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.now)

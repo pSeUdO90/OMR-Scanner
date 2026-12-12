@@ -8,11 +8,13 @@ from uuid import uuid4
 from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, UploadFile
 from fastapi.responses import FileResponse
 from PIL import Image
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StrictInt
 from sqlalchemy.orm import Session
 
 from ..database import UPLOAD_DIR, get_db
-from ..models import AppUser, UserSession
+from ..academic import lock_for_change
+from ..models import AppUser, Subject, UserSession
+from ..question_bank_models import QuestionTagRequest
 from ..security import create_session, get_current_user, hash_password, require_admin, verify_password
 from ..permissions import APP_TABS, load_role_permissions, permissions_for_user, save_role_permissions
 from ..settings_store import (
@@ -38,6 +40,7 @@ class UserIn(BaseModel):
     password: str = ""
     display_name: str = ""
     role: str = "user"
+    teacher_subject_id: StrictInt | None = Field(default=None, gt=0, le=2**63 - 1)
     is_active: bool = True
 
 
@@ -48,6 +51,8 @@ class UserOut(BaseModel):
     role: str
     is_active: bool
     must_change_password: bool = False
+    teacher_subject_id: int | None = None
+    teacher_subject_name: str | None = None
     permissions: dict[str, list[str]] = Field(default_factory=dict)
 
     model_config = {"from_attributes": True}
@@ -73,6 +78,7 @@ class SettingsIn(BaseModel):
 
 
 def _user_out(user: AppUser, db: Session) -> UserOut:
+    subject = db.get(Subject, user.teacher_subject_id) if user.role == "teacher" and user.teacher_subject_id else None
     return UserOut(
         id=user.id,
         username=user.username,
@@ -80,6 +86,8 @@ def _user_out(user: AppUser, db: Session) -> UserOut:
         role=user.role,
         is_active=bool(user.is_active),
         must_change_password=bool(user.must_change_password),
+        teacher_subject_id=subject.id if subject else None,
+        teacher_subject_name=subject.name if subject else None,
         permissions=permissions_for_user(user, db),
     )
 
@@ -113,13 +121,30 @@ def list_users(_: AppUser = Depends(require_admin), db: Session = Depends(get_db
     return [_user_out(row, db) for row in db.query(AppUser).order_by(AppUser.username).all()]
 
 
+@router.get("/users/teaching-subjects")
+def teaching_subjects(_: AppUser = Depends(require_admin), db: Session = Depends(get_db)):
+    return [{"id": row.id, "name": row.name} for row in db.query(Subject).order_by(Subject.name)]
+
+
+def _teacher_subject(payload: UserIn, db: Session) -> int | None:
+    if payload.role not in ("admin", "user", "teacher"):
+        raise HTTPException(400, "Role must be admin, user, or teacher")
+    if payload.role != "teacher":
+        if payload.teacher_subject_id is not None:
+            raise HTTPException(400, "Assign a teaching subject only to a teacher account")
+        return None
+    if payload.teacher_subject_id is None or db.get(Subject, payload.teacher_subject_id) is None:
+        raise HTTPException(400, "Select an existing teaching subject")
+    return payload.teacher_subject_id
+
+
 @router.post("/users", response_model=UserOut)
 def create_user(payload: UserIn, _: AppUser = Depends(require_admin), db: Session = Depends(get_db)):
     username = payload.username.strip()
     if not username or not payload.password:
         raise HTTPException(400, "Username and password are required")
-    if payload.role not in ("admin", "user"):
-        raise HTTPException(400, "Role must be admin or user")
+    lock_for_change(db)
+    subject_id = _teacher_subject(payload, db)
     if db.query(AppUser).filter(AppUser.username == username).first():
         raise HTTPException(409, "Username already exists")
     row = AppUser(
@@ -127,7 +152,9 @@ def create_user(payload: UserIn, _: AppUser = Depends(require_admin), db: Sessio
         password_hash=hash_password(payload.password),
         display_name=payload.display_name.strip() or username,
         role=payload.role,
+        teacher_subject_id=subject_id,
         is_active=payload.is_active,
+        must_change_password=payload.role == "teacher",
     )
     db.add(row)
     db.commit()
@@ -137,14 +164,14 @@ def create_user(payload: UserIn, _: AppUser = Depends(require_admin), db: Sessio
 
 @router.put("/users/{user_id}", response_model=UserOut)
 def update_user(user_id: int, payload: UserIn, _: AppUser = Depends(require_admin), db: Session = Depends(get_db)):
+    lock_for_change(db)
     row = db.query(AppUser).filter(AppUser.id == user_id).one_or_none()
     if not row:
         raise HTTPException(404, "User not found")
     username = payload.username.strip()
     if not username:
         raise HTTPException(400, "Username is required")
-    if payload.role not in ("admin", "user"):
-        raise HTTPException(400, "Role must be admin or user")
+    subject_id = _teacher_subject(payload, db)
     taken = db.query(AppUser).filter(AppUser.username == username, AppUser.id != user_id).first()
     if taken:
         raise HTTPException(409, "Username already exists")
@@ -154,10 +181,16 @@ def update_user(user_id: int, payload: UserIn, _: AppUser = Depends(require_admi
             raise HTTPException(400, "Keep at least one admin account")
     row.username = username
     row.display_name = payload.display_name.strip() or username
+    scope_changed = row.role != payload.role or row.teacher_subject_id != subject_id
     row.role = payload.role
+    row.teacher_subject_id = subject_id
     row.is_active = payload.is_active
     if payload.password:
         row.password_hash = hash_password(payload.password)
+        if row.role == "teacher":
+            row.must_change_password = True
+    if scope_changed or not row.is_active or (payload.password and row.role == "teacher"):
+        db.query(UserSession).filter(UserSession.user_id == row.id).delete()
     db.commit()
     db.refresh(row)
     return _user_out(row, db)
@@ -165,6 +198,7 @@ def update_user(user_id: int, payload: UserIn, _: AppUser = Depends(require_admi
 
 @router.delete("/users/{user_id}")
 def delete_user(user_id: int, current: AppUser = Depends(require_admin), db: Session = Depends(get_db)):
+    lock_for_change(db)
     row = db.query(AppUser).filter(AppUser.id == user_id).one_or_none()
     if not row:
         raise HTTPException(404, "User not found")
@@ -174,6 +208,9 @@ def delete_user(user_id: int, current: AppUser = Depends(require_admin), db: Ses
         admins = db.query(AppUser).filter(AppUser.role == "admin", AppUser.is_active.is_(True)).count()
         if admins <= 1:
             raise HTTPException(400, "Keep at least one admin account")
+    db.query(QuestionTagRequest).filter_by(submitted_by_id=row.id).update(
+        {QuestionTagRequest.submitted_by_id: None}, synchronize_session=False
+    )
     db.delete(row)
     db.commit()
     return {"ok": True}

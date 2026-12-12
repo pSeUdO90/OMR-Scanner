@@ -85,6 +85,8 @@ def save_role_permissions(db: Session, payload: dict) -> dict[str, dict[str, lis
 
 
 def permissions_for_user(user: AppUser, db: Session) -> dict[str, list[str]]:
+    if user.role == "teacher":
+        return {"question_bank": ["view", "tag"]}
     matrix = load_role_permissions(db)
     role = user.role if user.role in matrix else "user"
     return matrix.get(role) or default_permissions()["user"]

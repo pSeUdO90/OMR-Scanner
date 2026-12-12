@@ -30,3 +30,31 @@ class BankQuestion(Base):
     archived: Mapped[bool] = mapped_column(Boolean, default=False, index=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utc_now)
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=utc_now, onupdate=utc_now)
+
+
+class QuestionTagRequest(Base):
+    """Keep proposals separate from the live syllabus until an admin approves them."""
+    __tablename__ = "question_tag_requests"
+    __table_args__ = (
+        CheckConstraint("status IN ('pending', 'approved', 'rejected')"),
+        CheckConstraint("level IN ('chapter', 'topic', 'subtopic')"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    question_id: Mapped[int] = mapped_column(ForeignKey("question_bank_questions.id"), index=True)
+    original_node_id: Mapped[int]
+    curriculum_id: Mapped[int]
+    subject_id: Mapped[int]
+    parent_id: Mapped[int | None]
+    level: Mapped[str] = mapped_column(String(12))
+    name: Mapped[str] = mapped_column(String(160))
+    path: Mapped[str] = mapped_column(Text)
+    syllabus_label: Mapped[str] = mapped_column(Text)
+    submitted_by_id: Mapped[int | None] = mapped_column(ForeignKey("app_users.id", ondelete="SET NULL"), index=True)
+    submitted_by: Mapped[str] = mapped_column(String(160))
+    status: Mapped[str] = mapped_column(String(12), default="pending", index=True)
+    review_note: Mapped[str] = mapped_column(Text, default="")
+    reviewed_by: Mapped[str | None] = mapped_column(String(160))
+    approved_node_id: Mapped[int | None]
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utc_now)
+    reviewed_at: Mapped[datetime | None] = mapped_column(DateTime)

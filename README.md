@@ -52,6 +52,19 @@ New-NetFirewallRule -DisplayName "OMR LAN $port" -Direction Inbound -Action Allo
 7. **Evaluate** — timing-mark alignment, roll read, bubble fill, match to the student list.
 8. **Publish** RWL analysis by subject and overall.
 
+### Teacher question tagging
+
+1. As an admin, open **Settings → Users**, choose **Teacher — question tagging**,
+   and assign the teacher's subject. Edit the account there if the subject changes.
+2. The teacher signs in and opens **Question Bank**. Only questions in the assigned
+   subject appear. Choose **Tag question**, then pick the chapter, topic, and
+   subtopic as available. This changes the tag, not the question or its answers.
+3. If an entry is missing, choose **Suggest missing concept** and submit it for
+   approval. The existing tag stays in place. The teacher can track the decision
+   under **My syllabus requests**.
+4. As an admin, open **Question Bank → Review syllabus requests**. **Approve and tag**
+   adds the concept and applies it to that question; **Reject** leaves both unchanged.
+
 In **OMR layouts → Open A4 OMR Studio**, choose `ABCD` or `1234` for answer bubbles and set the font, size, and style independently for question numbers and other printed text. Use **Question Block Gap** to space the columns and **Question Number Offset** to move just the numbers. New Date blocks use six digit columns (`DD/MM/YY`); select an older Date block and choose **Use DD/MM/YY** to convert it. Use the preview before printing, especially on layouts with tightly spaced bubbles.
 
 ### Scan directly from Windows

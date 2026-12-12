@@ -100,7 +100,9 @@ export default function App() {
   if (!ready) return <div className="login-screen"><p className="muted">Loading…</p></div>;
   if (!user) return <Login />;
   if (user.must_change_password) return <ForcePasswordChange user={user} />;
-  const home = NAV_ITEMS.find((item) => can(user, item.tab))?.to || (can(user,'evaluation')?'/exams/evaluation':'/');
+  const isTeacher = user.role === "teacher";
+  const home = isTeacher ? "/question-bank" :
+    NAV_ITEMS.find((item) => can(user, item.tab))?.to || (can(user,'evaluation')?'/exams/evaluation':'/');
   return (
     <WorkspaceShell user={user} logoSrc={logoSrc} onProfile={() => setProfileOpen(true)} onLogout={() => void logout()}>
       <Suspense fallback={<p role="status">Loading page…</p>}>
@@ -112,7 +114,7 @@ export default function App() {
           <Route path="/students/:id" element={<Guard tab="students" user={user}><StudentView /></Guard>} />
           <Route path="/subjects" element={<Guard tab="subjects" user={user}><Subjects /></Guard>} />
           <Route path="/syllabus" element={<Guard tab="subjects" user={user}><SyllabusLibrary /></Guard>} />
-          <Route path="/question-bank" element={<Guard tab="exams" user={user}><QuestionBank /></Guard>} />
+          <Route path="/question-bank" element={<Guard tab={isTeacher ? "question_bank" : "exams"} user={user}><QuestionBank /></Guard>} />
           <Route path="/layouts" element={<Guard tab="layouts" user={user}><Layouts /></Guard>} />
           <Route path="/layouts/pdf-import" element={<Guard tab="layouts" user={user}><PdfLayoutImport /></Guard>} />
           <Route path="/layouts/pdf-import/:id" element={<Guard tab="layouts" user={user}><PdfLayoutImport /></Guard>} />
@@ -130,6 +132,7 @@ export default function App() {
           <Route path="/reports" element={<Guard tab="reports" user={user}><Reports /></Guard>} />
           <Route path="/settings" element={<Guard tab="settings" user={user}><Settings /></Guard>} />
           <Route path="/users" element={<Guard tab="users" user={user}><Users /></Guard>} />
+          {isTeacher && <Route path="*" element={<Navigate to="/question-bank" replace />} />}
         </Routes>
       </Suspense>
       {profileOpen && (

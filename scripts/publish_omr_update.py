@@ -256,9 +256,11 @@ def finish_draft(tag, draft, paths, source_note):
         run("gh", "release", "edit", tag, "--draft=false", "--latest", "--repo", REPOSITORY)
 
 
-def build_update(tree, version, notes, previous, options):
-    target = CACHE / f"v{version}"
+def build_update(tree, version, notes, previous, options, *, full_setup=False):
+    target = (ROOT / f"OMR-Setup-{version}-Windows-x64.exe") if full_setup else CACHE / f"v{version}"
     if target.exists():
+        if full_setup:
+            raise ValueError(f"{target} already exists. Move it before building again.")
         package_files(target, version, tree)
         print(f"Reusing the verified package for this Git tree: {target}", flush=True)
         return target
@@ -298,11 +300,21 @@ def build_update(tree, version, notes, previous, options):
         src.mkdir()
         for name in ("Launcher.cs", "UpdateHandoff.cs"):
             shutil.copy2(options.toolkit / name, src / name)
-        shutil.copy2(options.setup_source, src / "Setup.cs")
+        setup_source = options.setup_source or (
+            source / "scripts/windows/Setup.cs" if full_setup else PACKAGING / "omr-mac-installer/src/Setup.cs"
+        )
+        shutil.copy2(setup_source, src / "Setup.cs")
         for name in ("installer_engine.py", "desktop_launcher.py", "github_updater.py", "component_feed.py", "component_data.py"):
             shutil.copy2(source / "scripts" / name, src / name)
         builder.build(update_only=True)
         validate_payload(builder.PAYLOAD)
+        if full_setup:
+            package = build_full_setup(builder, source, src, version, notes)
+            print("Verifying fresh installation and LAN-host upgrade with disposable data...", flush=True)
+            verify_full_setup(scratch, package, previous, version, source)
+            package.rename(target)
+            return target
+
         manifest_path = builder.OUT / MANIFEST
         manifest = read_json(manifest_path)
         manifest["notes"] = notes
@@ -318,6 +330,29 @@ def build_update(tree, version, notes, previous, options):
         verify_upgrade(scratch, builder.PAYLOAD, package, previous, version, source)
         builder.OUT.rename(target)
     return target
+
+
+def build_full_setup(builder, source, src, version, notes):
+    """Compile the full setup without ever building or embedding a data archive."""
+    payload = builder.PAYLOAD
+    starter = "scripts/lan-host/Start OMR LAN.bat"
+    (payload / starter).parent.mkdir()
+    shutil.copy2(source / "Start OMR LAN.bat", payload / starter)
+    manifest_path = payload / "release.json"
+    manifest = read_json(manifest_path)
+    manifest["features"] = notes
+    manifest["files"][starter] = digest(payload / starter)
+    manifest_path.write_bytes(json_bytes(manifest))
+    archive = builder.ROOT / "build/program.zip"
+    builder.archive(payload, archive)
+    package = builder.OUT / f"OMR-Setup-{version}-Windows-x64.exe"
+    references = ("System.Windows.Forms", "System.Drawing", "System.IO.Compression",
+                  "System.IO.Compression.FileSystem", "System.Web.Extensions", "Microsoft.CSharp")
+    run(builder.CSC, "/nologo", "/target:winexe", "/platform:x64", "/optimize+",
+        *(f"/reference:{reference}.dll" for reference in references),
+        f"/win32icon:{payload / 'assets/app-icon.ico'}", f"/resource:{archive},program.zip",
+        f"/out:{package}", src / "Setup.cs")
+    return package
 
 
 def validate_payload(payload):
@@ -368,10 +403,73 @@ def verify_upgrade(scratch, payload, package, previous, version, source):
             or any(scratch.glob(".omr-rollback-*"))
             or any((program / name).read_bytes() != value for name, value in config.items())):
         raise ValueError("Disposable upgrade did not preserve the expected configuration.")
+    run(program / "runtime/python.exe", "-I", "-B", "-c",
+        "import ssl,sys; sys.path.insert(0, 'scripts'); from github_updater import github_tls_context; "
+        "context = github_tls_context(); assert context.check_hostname and context.verify_mode == ssl.CERT_REQUIRED",
+        cwd=program, env=env, timeout=60)
     with closing(sqlite3.connect(database)) as db:
         if (db.execute("PRAGMA integrity_check").fetchone() != ("ok",)
                 or db.execute("SELECT value FROM release_test").fetchone() != ("preserved",)):
             raise ValueError("Disposable upgrade did not preserve the database.")
+
+
+def verify_full_setup(scratch, package, previous, version, source):
+    program, data = scratch / "Test OMR", scratch / "Test data"
+    result = scratch / "install-result.json"
+    database = data / "database/omr.db"
+    batch = program / "Start OMR LAN.bat"
+    env = os.environ.copy()
+    for key in ("OMR_DATA_DIR", "OMR_UPLOAD_DIR", "OMR_ADMIN_PASSWORD", "PYTHONHOME", "PYTHONPATH"):
+        env.pop(key, None)
+    env["OMR_STORAGE_ROOT"] = str(data)
+
+    def install(mode, *flags):
+        result.unlink(missing_ok=True)
+        try:
+            run(package, "--silent", "--program", program, "--data", data, "--mode", mode,
+                "--result", result, *flags, cwd=scratch, env=env, timeout=300)
+        except subprocess.CalledProcessError as error:
+            if result.exists():
+                raise ValueError(f"Disposable full setup failed: {read_json(result).get('error')}") from error
+            raise
+        report = read_json(result)
+        if (not report.get("ok") or report["version"] != version or report["package"] != "full"
+                or report["mode"] != mode or any(scratch.glob(".omr-*"))):
+            raise ValueError("Disposable full setup did not leave the expected installation.")
+        return report
+
+    report = install("new", "--confirm-new")
+    if (report.get("lan_host") is not False or batch.exists() or not database.is_file()
+            or not (data / "First login.txt").is_file() or not (program / "frontend/dist/index.html").is_file()):
+        raise ValueError("Fresh setup must provide a local-only installation and a first login.")
+
+    config = {"OMR Port.txt": b"5176\r\n", "MAC.md": b"# Test only\n- 20-30-40-50-60-70\n"}
+    for name, value in config.items():
+        (program / name).write_bytes(value)
+    write_version = read_json(program / "release.json")
+    write_version["version"] = previous
+    (program / "release.json").write_bytes(json_bytes(write_version))
+    with closing(sqlite3.connect(database)) as db, db:
+        db.execute("CREATE TABLE release_test (value TEXT)")
+        db.execute("INSERT INTO release_test VALUES ('preserved')")
+
+    report = install("keep", "--lan-host")
+    if (report.get("lan_host") is not True
+            or batch.read_bytes() != (source / batch.name).read_bytes()
+            or any((program / name).read_bytes() != value for name, value in config.items())):
+        raise ValueError("Full upgrade did not enable LAN or preserve the previous settings.")
+    with closing(sqlite3.connect(database)) as db:
+        if (db.execute("PRAGMA integrity_check").fetchone() != ("ok",)
+                or db.execute("SELECT value FROM release_test").fetchone() != ("preserved",)):
+            raise ValueError("Full upgrade did not preserve the database.")
+    run(program / "runtime/python.exe", "-I", "-B", "-c",
+        "import json,ssl,sys; from pathlib import Path; sys.path[:0] = ['scripts', 'backend']; "
+        "from desktop_launcher import lan_enabled, startup_port; from app.main import branding_version; "
+        "from github_updater import github_tls_context; "
+        "assert lan_enabled(Path.cwd()) and startup_port(Path.cwd()) == 5176; "
+        "assert json.loads(branding_version().body)['version'] == sys.argv[1]; "
+        "context = github_tls_context(); assert context.check_hostname and context.verify_mode == ssl.CERT_REQUIRED",
+        version, cwd=program, env=env, timeout=90)
 
 
 def main():
@@ -379,17 +477,20 @@ def main():
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--check", action="store_true", help="show the source selection without building or publishing")
     mode.add_argument("--build-only", action="store_true", help="build from the staged/committed Git tree without publishing")
+    mode.add_argument("--full-setup", action="store_true", help="build the offline Windows installer locally without publishing")
     parser.add_argument("--toolkit", type=Path, default=PACKAGING / "app-logo/src")
-    parser.add_argument("--setup-source", type=Path, default=PACKAGING / "omr-mac-installer/src/Setup.cs")
+    parser.add_argument("--setup-source", type=Path, help="override the Windows installer source")
     parser.add_argument("--runtime", type=Path, help="override the builder's relocatable Python 3.12 runtime")
     args = parser.parse_args()
     args.toolkit = args.toolkit.resolve()
-    args.setup_source = args.setup_source.resolve()
+    if args.setup_source is not None:
+        args.setup_source = args.setup_source.resolve()
     if args.runtime is not None:
         args.runtime = args.runtime.resolve()
     version, notes, selected, using_tracked = plan()
     tag = f"v{version}"
-    print(f"Prepare {tag} from {BRANCH} -> {REPOSITORY}:{CHANNEL}", flush=True)
+    destination = "local Windows full setup" if args.full_setup else f"{REPOSITORY}:{CHANNEL}"
+    print(f"Prepare {tag} from {BRANCH} -> {destination}", flush=True)
     if selected:
         scope = "Modified tracked files and any new publisher files" if using_tracked else "Staged files"
         print(scope + ":\n  " + "\n  ".join(selected), flush=True)
@@ -397,12 +498,13 @@ def main():
         print("Using the current committed source; no new files will be staged.", flush=True)
     if args.check:
         return
-    if args.build_only and using_tracked:
-        raise ValueError("Stage the intended files first. --build-only never stages files automatically.")
+    local_build = args.build_only or args.full_setup
+    if local_build and using_tracked:
+        raise ValueError("Stage the intended files first. Local builds never stage files automatically.")
 
     base = git("rev-parse", "HEAD")
     existing_tag = None
-    if not args.build_only:
+    if not local_build:
         if input(f"Type {tag} to publish this selection, or press Enter to cancel: ").strip() != tag:
             print("Cancelled. Nothing was published.")
             return
@@ -426,6 +528,10 @@ def main():
     earlier = [t[1:] for t in git("tag", "--list", "v*").splitlines()
                if re.fullmatch(r"v[0-9]+(?:\.[0-9]+){1,3}", t) and software_version(t[1:]) < software_version(version)]
     previous = max(earlier, key=software_version, default="2026.12.11.3")
+    if args.full_setup:
+        package = build_update(tree, version, notes, previous, args, full_setup=True)
+        print(f"Verified installer: {package}\nSHA-256: {digest(package)}", flush=True)
+        return
     folder = build_update(tree, version, notes, previous, args)
     package, manifest_path, software = package_files(folder, version, tree)
     print(f"Verified package: {package}", flush=True)

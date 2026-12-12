@@ -4,6 +4,7 @@ import { api, type Subject } from "../api";
 import { useAuth } from "../auth";
 import PageTitle from "../components/PageTitle";
 import { curriculumLabel, type ConceptNode, type Curriculum } from "../syllabus";
+import QuestionTagRequests, { taggingApi } from "./QuestionTagRequests";
 import "./questionBank.css";
 
 const endpoint = "/api/question-bank";
@@ -35,7 +36,7 @@ type Question = {
   taxonomy: Filing;
 };
 type Page = { items: Question[]; total: number };
-type Catalog = { curricula: Curriculum[]; subjects: Subject[] };
+type Catalog = { curricula: Curriculum[]; subjects: Part[] };
 type Editor = { question?: Question; path: Selection };
 const errorMessage = (e: unknown) => e instanceof Error ? e.message : "Something went wrong.";
 const pathFor = (path: Filing): Selection => ({
@@ -50,18 +51,19 @@ const filingLabel = (t: Filing) => [
   t.subject.name, t.chapter.name, t.topic?.name, t.subtopic?.name,
 ].filter(Boolean).join(" → ");
 
-function useNodes(curriculum: number) {
+function useNodes(curriculum: number, teacher = false) {
   const [result, setResult] = useState<{ curriculum: number; nodes: ConceptNode[]; error: string }>();
   const [retry, setRetry] = useState(0);
   useEffect(() => {
     if (!curriculum) return;
     let active = true;
-    api.get<ConceptNode[]>(`/api/syllabus/curricula/${curriculum}/nodes`).then(
+    const url = teacher ? `${taggingApi}/catalog/${curriculum}` : `/api/syllabus/curricula/${curriculum}/nodes`;
+    api.get<ConceptNode[]>(url).then(
       nodes => { if (active) setResult({ curriculum, nodes, error: "" }); },
       e => { if (active) setResult({ curriculum, nodes: [], error: errorMessage(e) }); },
     );
     return () => { active = false; };
-  }, [curriculum, retry]);
+  }, [curriculum, retry, teacher]);
   return {
     nodes: result?.curriculum === curriculum ? result.nodes : [],
     loading: !!curriculum && result?.curriculum !== curriculum,
@@ -70,12 +72,14 @@ function useNodes(curriculum: number) {
   };
 }
 
-function TaxonomyPicker({ values, onChange, catalog, nodeData, browse }: {
+function TaxonomyPicker({ values, onChange, catalog, nodeData, browse, fixedSubject, fixedCurriculum }: {
   values: Selection;
   onChange: (path: Selection) => void;
   catalog: Catalog;
   nodeData: ReturnType<typeof useNodes>;
   browse?: boolean;
+  fixedSubject?: boolean;
+  fixedCurriculum?: boolean;
 }) {
   const { nodes, loading, error, retry } = nodeData;
   const { curriculum, subject, chapter, topic, subtopic } = values;
@@ -96,11 +100,11 @@ function TaxonomyPicker({ values, onChange, catalog, nodeData, browse }: {
   const asChoices = (items: ConceptNode[]) => items.map(n => ({ id: n.id, name: n.name + (n.effective_archived ? " (archived)" : "") }));
   return <>
     <div className="question-bank-grid">
-      {pick("Syllabus version", curriculum, catalog.curricula
+      {!fixedCurriculum && pick("Syllabus version", curriculum, catalog.curricula
         .filter(c => browse || !c.archived || c.id === curriculum)
         .map(c => ({ id: c.id, name: curriculumLabel(c) })),
-      id => onChange({ ...emptyPath, curriculum: id }), browse ? "All syllabi" : "Choose a syllabus")}
-      {pick("Subject", subject, subjects, id => onChange({ ...emptyPath, curriculum, subject: id }),
+      id => onChange({ ...emptyPath, curriculum: id, subject: fixedSubject ? subject : 0 }), browse ? "All syllabi" : "Choose a syllabus")}
+      {!fixedSubject && pick("Subject", subject, subjects, id => onChange({ ...emptyPath, curriculum, subject: id }),
         browse ? "All subjects" : "Choose a subject", (!browse && !curriculum) || loading)}
       {pick("Chapter", chapter, asChoices(chapters), id => onChange({ ...emptyPath, curriculum, subject, chapter: id }),
         browse ? "All chapters" : "Choose a chapter", !curriculum || !subject || loading || !chapters.length)}
@@ -212,10 +216,97 @@ function QuestionEditor({ editor, catalog, onClose, onSaved }: {
   </form>;
 }
 
+function TeacherTagEditor({ question, catalog, onClose, onSaved }: {
+  question: Question;
+  catalog: Catalog;
+  onClose: () => void;
+  onSaved: (message: string) => void;
+}) {
+  const [values, setValues] = useState(() => pathFor(question.taxonomy));
+  const [suggest, setSuggest] = useState(false);
+  const [level, setLevel] = useState<"chapter" | "topic" | "subtopic">("chapter");
+  const [name, setName] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const form = useRef<HTMLFormElement>(null);
+  const nodeData = useNodes(values.curriculum, true);
+  const { nodes, loading } = nodeData;
+  const activeSyllabus = catalog.curricula.some(c => c.id === values.curriculum && !c.archived);
+  const selected = nodes.find(n => n.id === (values.subtopic || values.topic || values.chapter));
+  const chapter = nodes.find(n => n.id === values.chapter && !n.effective_archived);
+  const topic = nodes.find(n => n.id === values.topic && !n.effective_archived);
+  const parent = level === "topic" ? chapter : level === "subtopic" ? topic : undefined;
+  const children = !!selected && nodes.some(n => n.parent_id === selected.id && !n.effective_archived);
+  const canTag = !!selected && selected.id !== question.node_id && !selected.effective_archived && !children && activeSyllabus;
+  const canSuggest = activeSyllabus && !loading && !nodeData.error && !!name.trim() && (level === "chapter" || !!parent);
+
+  useEffect(() => {
+    form.current?.scrollIntoView({ block: "start" });
+    form.current?.focus({ preventScroll: true });
+  }, []);
+
+  async function submit(e: FormEvent) {
+    e.preventDefault();
+    if (busy || (suggest ? !canSuggest : !canTag)) return;
+    setBusy(true);
+    setError("");
+    const url = `${taggingApi}/questions/${question.id}`;
+    const expected_node_id = question.node_id;
+    try {
+      if (suggest) {
+        await api.post(`${url}/requests`, { expected_node_id, level, parent_id: parent?.id ?? null, name: name.trim() });
+        onSaved("Sent for admin approval. The question's current tag is unchanged.");
+      } else if (selected) {
+        await api.put(url, { expected_node_id, node_id: selected.id });
+        onSaved("Question tag updated.");
+      }
+    } catch (error) {
+      setError(errorMessage(error));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return <form ref={form} tabIndex={-1} className="card question-bank-editor" aria-label="Tag question" onSubmit={submit}>
+    <fieldset disabled={busy}>
+      <legend>Tag question #{question.id}</legend>
+      <p className="question-bank-prompt">{question.prompt}</p>
+      <p className="muted">Current tag: {filingLabel(question.taxonomy)}</p>
+      <TaxonomyPicker values={values} onChange={next => { setValues(next); setError(""); }}
+        catalog={catalog} nodeData={nodeData} fixedSubject fixedCurriculum />
+      {!activeSyllabus && <p className="muted">This syllabus is archived. An admin must unarchive it before you can tag questions.</p>}
+      {!suggest && children && <p className="muted">Choose the most specific topic or subtopic.</p>}
+      {suggest && <>
+        <p className="muted">An admin must approve the new entry before it is added to the syllabus and applied to this question.</p>
+        <div className="question-bank-grid">
+          <label>Add a missing<select value={level} onChange={e => setLevel(e.target.value as typeof level)}>
+            <option value="chapter">Chapter</option>
+            <option value="topic">Topic in selected chapter</option>
+            <option value="subtopic">Subtopic in selected topic</option>
+          </select></label>
+          <label>New {level} name<input required maxLength={160} value={name} onChange={e => setName(e.target.value)} /></label>
+        </div>
+        {level !== "chapter" && <p className="muted">{parent ? `Add under ${parent.name}.` :
+          `Select an active ${level === "topic" ? "chapter" : "topic"} above first.`}</p>}
+      </>}
+      {error && <p className="error" role="alert">{error}</p>}
+      <div className="row-actions">
+        <button type="submit" disabled={suggest ? !canSuggest : !canTag}>{busy ? "Saving…" : suggest ? "Send for approval" : "Save tag"}</button>
+        <button type="button" className="secondary" disabled={!activeSyllabus} onClick={() => {
+          if (!suggest) setLevel(topic ? "subtopic" : chapter ? "topic" : "chapter");
+          setSuggest(!suggest); setError("");
+        }}>{suggest ? "Use existing tag" : "Suggest missing concept"}</button>
+        <button type="button" className="secondary" onClick={onClose}>Cancel</button>
+      </div>
+    </fieldset>
+  </form>;
+}
+
 export default function QuestionBank() {
   const { user } = useAuth();
-  const canView = !!user?.permissions?.exams?.includes("view");
-  const canEdit = canView && !!user?.permissions?.exams?.includes("edit");
+  const teacher = user?.role === "teacher";
+  const canView = !!user?.permissions?.[teacher ? "question_bank" : "exams"]?.includes("view");
+  const canEdit = !teacher && canView && !!user?.permissions?.exams?.includes("edit");
   const canViewSyllabus = !!user?.permissions?.subjects?.includes("view");
   const [catalog, setCatalog] = useState<Catalog | null>(null);
   const [catalogError, setCatalogError] = useState("");
@@ -234,17 +325,22 @@ export default function QuestionBank() {
   const [notice, setNotice] = useState("");
   const [editor, setEditor] = useState<Editor | null>(null);
   const [archiving, setArchiving] = useState<number | null>(null);
-  const nodeData = useNodes(canView ? path.curriculum : 0);
+  const browsePath = teacher ? { ...path, subject: catalog?.subjects[0]?.id ?? 0 } : path;
+  const nodeData = useNodes(canView ? path.curriculum : 0, teacher);
+  const [requestRevision, setRequestRevision] = useState(0);
 
   useEffect(() => {
     if (!canView) return;
     let active = true;
-    Promise.all([api.get<Curriculum[]>("/api/syllabus/curricula"), api.get<Subject[]>("/api/subjects")]).then(
-      ([curricula, subjects]) => { if (active) setCatalog({ curricula, subjects }); },
+    const load = teacher ? api.get<Catalog>(`${taggingApi}/catalog`) :
+      Promise.all([api.get<Curriculum[]>("/api/syllabus/curricula"), api.get<Subject[]>("/api/subjects")])
+        .then(([curricula, subjects]) => ({ curricula, subjects }));
+    load.then(
+      data => { if (active) setCatalog(data); },
       e => { if (active) setCatalogError(errorMessage(e)); },
     );
     return () => { active = false; };
-  }, [canView, catalogAttempt]);
+  }, [canView, catalogAttempt, teacher]);
 
   const params = new URLSearchParams({ status, limit: String(pageSize), offset: String(offset) });
   if (query) params.set("q", query);
@@ -298,7 +394,14 @@ export default function QuestionBank() {
   if (!canView) return <p className="card">You do not have permission to view the Question Bank.</p>;
   const activeSyllabus = catalog?.curricula.some(c => !c.archived);
   return <>
-    <PageTitle icon="exams" subtitle="Write, file, and find reusable multiple-choice questions by syllabus.">Question Bank</PageTitle>
+    <PageTitle icon="exams" subtitle={teacher ? `Tag questions for ${catalog?.subjects[0]?.name ?? user?.teacher_subject_name ?? "your assigned subject"}.` :
+      "Write, file, and find reusable multiple-choice questions by syllabus."}>Question Bank</PageTitle>
+    {(teacher || user?.role === "admin") && <QuestionTagRequests key={user?.id} admin={!teacher} revision={requestRevision}
+      onReviewed={() => {
+        setRequestRevision(value => value + 1);
+        setRevision(value => value + 1);
+        nodeData.retry();
+      }} />}
     <div className="card question-bank-filters">
       <div className="row-actions">
         {canEdit && <button type="button" disabled={!activeSyllabus || !!editor || archiving !== null}
@@ -318,7 +421,8 @@ export default function QuestionBank() {
             }}>Clear filters</button>}
         </div>
       </form>
-      {catalog && <TaxonomyPicker values={path} onChange={next => { setPath(next); setOffset(0); }} catalog={catalog} nodeData={nodeData} browse />}
+      {catalog && <TaxonomyPicker values={browsePath} onChange={next => { setPath(teacher ? { ...next, subject: 0 } : next); setOffset(0); }}
+        catalog={catalog} nodeData={nodeData} browse fixedSubject={teacher} />}
       {!catalog && (catalogError ?
         <div className="row-actions" role="alert"><span className="error">{catalogError}</span><button type="button" className="secondary" onClick={() => {
           setCatalogError(""); setCatalogAttempt(current => current + 1);
@@ -338,6 +442,10 @@ export default function QuestionBank() {
       onClose={() => setEditor(null)} onSaved={message => {
         if (!editor.question) setOffset(0);
         setEditor(null); setRevision(current => current + 1); setNotice(message);
+      }} />}
+    {teacher && editor?.question && catalog && <TeacherTagEditor key={editor.question.id} question={editor.question} catalog={catalog}
+      onClose={() => setEditor(null)} onSaved={message => {
+        setEditor(null); setRevision(value => value + 1); setRequestRevision(value => value + 1); setNotice(message);
       }} />}
     {notice && <p role="status">{notice}</p>}
     {actionError && <p className="error" role="alert">{actionError}</p>}
@@ -365,6 +473,8 @@ export default function QuestionBank() {
             <button type="button" className="secondary" disabled={!!editor || archiving !== null}
               onClick={() => void toggleArchive(question)}>{archiving === question.id ? "Updating…" : question.archived ? "Restore" : "Archive"}</button>
           </div>}
+          {teacher && !question.archived && <button type="button" className="secondary" disabled={!!editor || !catalog}
+            onClick={() => openEditor({ question, path: pathFor(question.taxonomy) })}>Tag question</button>}
         </article>)}
         {page.total > pageSize && <nav className="row-actions" aria-label="Question pages">
           <button type="button" className="secondary" disabled={!offset} onClick={() => setOffset(offset - pageSize)}>Previous</button>

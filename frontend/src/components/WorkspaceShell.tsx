@@ -35,6 +35,7 @@ export default function WorkspaceShell({user,logoSrc,onProfile,onLogout,children
   const location=useLocation(),header=useRef<HTMLElement>(null),main=useRef<HTMLElement>(null);
   const [menu,setMenu]=useState(''),[mobileOpen,setMobileOpen]=useState(false);
   const can=(tab:string,action='view')=>(user.permissions?.[tab]||[]).includes(action);
+  const isTeacher=user.role==='teacher';
   const displayName=user.display_name||user.username;
   const initials=displayName.trim().split(/\s+/).map(part=>part[0]).slice(0,2).join('').toUpperCase();
   useEffect(()=>{setMenu('');setMobileOpen(false);main.current?.scrollTo({top:0});},[location.pathname]);
@@ -63,9 +64,10 @@ export default function WorkspaceShell({user,logoSrc,onProfile,onLogout,children
             <BrandAttribution/>
           </div>
         </div>
-        <div className="workspace-account"><span className="workspace-edition"><i/>Assessment workspace</span><button type="button" className="header-account" aria-label="Open profile" onClick={onProfile}><span className="user-avatar" aria-hidden="true">{initials}</span><span className="account-name">{displayName}<small>{user.role==='admin'?'Administrator':'Staff account'}</small></span><Icon path={iconPaths.chevron} size={13}/></button><button type="button" className="header-signout" aria-label="Sign out" title="Sign out" onClick={onLogout}><NavIcon name="logout"/></button><button type="button" className="mobile-menu" aria-label="Toggle navigation" aria-expanded={mobileOpen} aria-controls="main-navigation" onClick={()=>setMobileOpen(!mobileOpen)}><Icon path={mobileOpen?iconPaths.close:iconPaths.menu}/></button></div>
+        <div className="workspace-account"><span className="workspace-edition"><i/>Assessment workspace</span><button type="button" className="header-account" aria-label="Open profile" onClick={onProfile}><span className="user-avatar" aria-hidden="true">{initials}</span><span className="account-name">{displayName}<small>{user.role==='admin'?'Administrator':isTeacher?'Teacher':'Staff account'}</small></span><Icon path={iconPaths.chevron} size={13}/></button><button type="button" className="header-signout" aria-label="Sign out" title="Sign out" onClick={onLogout}><NavIcon name="logout"/></button><button type="button" className="mobile-menu" aria-label="Toggle navigation" aria-expanded={mobileOpen} aria-controls="main-navigation" onClick={()=>setMobileOpen(!mobileOpen)}><Icon path={mobileOpen?iconPaths.close:iconPaths.menu}/></button></div>
       </div>
       <div className={'workspace-nav-row'+(mobileOpen?' mobile-open':'')}><nav className="workspace-nav" id="main-navigation" aria-label="Main navigation">
+        {isTeacher&&<NavLink to="/question-bank"><NavIcon name="exams"/><span>Question Bank</span></NavLink>}
         {can('dashboard')&&<NavLink to="/" end><NavIcon name="dashboard"/><span>Overview</span></NavLink>}
         {dropdown('Master','syllabus',[{to:'/students',label:'Students',tab:'students'},{to:'/teachers',label:'Teachers',tab:'students'},{to:'/classes',label:'Classes & Sections',tab:'students'},{to:'/subjects',label:'Subjects',tab:'subjects'},{to:'/layouts',label:'OMR Layouts',tab:'layouts'},{to:'/syllabus',label:'Syllabus',tab:'subjects'}])}
         {dropdown('Exams','exams',[{to:'/exams',label:'All exams',tab:'exams'},{to:'/exams/create',label:'Create',tab:'exams',action:'edit'},{to:'/exams/evaluation',label:'Evaluation',tab:'evaluation'},{to:'/exams/templates',label:'Exam templates',tab:'exams'},{to:'/question-bank',label:'Question Bank',tab:'exams'}])}

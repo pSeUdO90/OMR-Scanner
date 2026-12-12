@@ -8,6 +8,8 @@ export type AuthUser = {
   role: string;
   is_active: boolean;
   must_change_password?: boolean;
+  teacher_subject_id?: number | null;
+  teacher_subject_name?: string | null;
   permissions?: Record<string, string[]>;
 };
 

@@ -32,11 +32,21 @@ once on those PCs, keeping the existing data. Database and layout components
 have their own versions.
 
 On the LAN host, keep `Start OMR LAN.bat` and `OMR Port.txt` beside `OMR.exe`.
+In the full Windows installer, check **Enable LAN hosting on this computer**
+only on the main PC. For upgrades, select the existing software folder and
+**Keep existing data**. Setup keeps existing LAN hosting enabled. The other
+PCs only need a browser and access to the same Private network.
 If the batch came from an older release that used port `5180`, replace it
 with the current batch. Upgrades preserve the host's batch and settings
 instead of enabling LAN mode on every computer. After restarting OMR, use
 the URL shown under **Other PCs** in the host's launcher. It includes the
 host's detected IPv4 address and the running port from `OMR Port.txt`.
+
+If an older launcher cannot connect and its bundled Python reports
+`CERTIFICATE_VERIFY_FAILED`, install `2026.005` or later manually once. The
+Windows updater now uses native certificate trust to verify GitHub. If Windows
+still cannot verify the chain, check the system date and have IT check the
+network's certificate configuration.
 
 ### Publish a software update from Windows
 
@@ -64,6 +74,11 @@ Use `& '.\Publish OMR Update.bat' --check` to preview the selection, or
 committed source without committing, tagging, or publishing. Verified
 software-only packages live under `.omr-releases`; temporary build and test
 installations are removed. A new copy of the full setup is not built.
+
+Use `& '.\Publish OMR Update.bat' --full-setup` to build a single offline
+installer from explicitly staged or committed source, without publishing it.
+The installer is written to the project folder and does not include school
+records, scans, or this PC's activation settings.
 
 The batch uses the existing Windows packaging tools on the release PC and the
 Python 3.12 environment with `backend/requirements.txt` installed. On another

@@ -29,3 +29,5 @@
 .question-bank-result p { margin: 0 0 .45rem; overflow-wrap: anywhere; }
 .question-bank-result .row-actions { margin-top: .65rem; }
 .question-bank-prompt, .question-bank-result li { white-space: pre-wrap; overflow-wrap: anywhere; }
+.question-tag-request { border-top: 1px solid var(--border, #dce5eb); padding-block: .85rem; }
+.question-tag-request:first-of-type { margin-top: .85rem; }

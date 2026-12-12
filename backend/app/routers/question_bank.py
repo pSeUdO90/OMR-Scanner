@@ -29,8 +29,20 @@ def require_bank_permission(
     db: Session = Depends(get_db),
 ) -> None:
     action = "view" if request.method in ("GET", "HEAD") else "edit"
+    if user.role == "teacher" and action == "view":
+        teacher_subject(db, user)
+        return
     if not user_can(user, "exams", action, db):
         raise HTTPException(403, f"You do not have permission to {action} the question bank")
+
+
+def teacher_subject(db: Session, user: AppUser) -> Subject:
+    if user.role != "teacher" or not user.is_active or user.must_change_password:
+        raise HTTPException(403, "Use an active teacher account to tag questions.")
+    subject = db.get(Subject, user.teacher_subject_id) if user.teacher_subject_id is not None else None
+    if subject is None:
+        raise HTTPException(403, "Ask an administrator to assign your teaching subject.")
+    return subject
 
 
 router = APIRouter(
@@ -188,7 +200,7 @@ def save_question(db: Session, row: BankQuestion, payload: QuestionIn) -> Questi
     row.search_text = norm("\n".join([row.prompt, *row.options, row.explanation or ""]))
     db.add(row)
     db.flush()
-    result = get_question(row.id, db)
+    result = question_detail(db, row.id)
     db.commit()
     return result
 
@@ -196,6 +208,7 @@ def save_question(db: Session, row: BankQuestion, payload: QuestionIn) -> Questi
 @router.get("", response_model=QuestionPage)
 def list_questions(
     db: Session = Depends(get_db),
+    user: AppUser = Depends(get_current_user),
     curriculum_id: FilterId = None,
     subject_id: FilterId = None,
     chapter_id: FilterId = None,
@@ -208,6 +221,8 @@ def list_questions(
     offset: Annotated[int, Query(ge=0, le=SQLITE_MAX_ID)] = 0,
 ):
     query = question_query()
+    if user.role == "teacher":
+        query = query.where(SyllabusNode.subject_id == teacher_subject(db, user).id)
     for column, value in (
         (SyllabusNode.curriculum_id, curriculum_id),
         (SyllabusNode.subject_id, subject_id),
@@ -229,12 +244,19 @@ def list_questions(
     return QuestionPage(total=total, items=[question_out(item) for item in items])
 
 
-@router.get("/{question_id}", response_model=QuestionOut)
-def get_question(question_id: QuestionId, db: Session = Depends(get_db)) -> QuestionOut:
-    result = db.execute(question_query().where(BankQuestion.id == question_id)).one_or_none()
+def question_detail(db: Session, question_id: int, subject_id: int | None = None) -> QuestionOut:
+    query = question_query().where(BankQuestion.id == question_id)
+    if subject_id is not None:
+        query = query.where(SyllabusNode.subject_id == subject_id)
+    result = db.execute(query).one_or_none()
     if result is None:
         raise HTTPException(404, "Question not found")
     return question_out(result)
+
+
+@router.get("/{question_id}", response_model=QuestionOut)
+def get_question(question_id: QuestionId, db: Session = Depends(get_db), user: AppUser = Depends(get_current_user)):
+    return question_detail(db, question_id, teacher_subject(db, user).id if user.role == "teacher" else None)
 
 
 @router.post("", response_model=QuestionOut, status_code=201)
@@ -262,6 +284,6 @@ def set_archive(question_id: QuestionId, payload: ArchiveIn, db: Session = Depen
     row = existing_question(db, question_id)
     row.archived = payload.archived
     db.flush()
-    result = get_question(question_id, db)
+    result = question_detail(db, question_id)
     db.commit()
     return result
