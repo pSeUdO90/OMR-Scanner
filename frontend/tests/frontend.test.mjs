@@ -9,7 +9,7 @@ import { validateStudioLayout } from "../src/omrStudio/layoutValidation.ts";
 import { runQualityCheck, qualitySummary } from "../src/omrStudio/qualityCheck.ts";
 import { localDateISO } from "../src/dates.ts";
 import { api, getToken, setToken } from "../src/api.ts";
-import { selectionForConcept, conceptOptions, addLinkedConcept } from '../src/conceptSelection';
+import { selectionForConcept, conceptOptions, addLinkedConcept, mappingEquals, withConcepts } from '../src/conceptSelection';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import ConceptPicker from '../src/components/ConceptPicker';
@@ -65,6 +65,27 @@ test('dropdowns contain only children in the chosen subject and chapter',()=>{
   assert.deepEqual(conceptOptions(tagNodes,'topic',1,10,null).map(n=>n.id),[11]);
   assert.deepEqual(conceptOptions(tagNodes,'topic',1,13,null).map(n=>n.id),[14]);
   assert.deepEqual(conceptOptions(tagNodes,'subtopic',1,11,null).map(n=>n.id),[12]);
+});
+
+test('compact exam tagging starts with the question subject and shows four dropdowns without duplicate labels',()=>{
+  const html=renderToStaticMarkup(createElement(ConceptPicker,{nodes:tagNodes,value:[],onChange:()=>{},preferredSubjectId:2,compact:true}));
+  assert.match(html,/concept-picker-compact/);
+  assert.match(html,/<option value="2" selected="">Chemistry/);
+  assert.match(html,/Bonding/);
+  assert.doesNotMatch(html,/Mechanics|concept-picker-hint|concept-chips/);
+  assert.equal((html.match(/<select/g)||[]).length,4);
+});
+
+test('editing one question tag preserves its metadata and does not change other rows',()=>{
+  const saved={question_no:7,concept_ids:[12],primary_concept_id:12,difficulty:'hard',skill:'recall',note:'Keep this'};
+  const updated=withConcepts(saved,[21]);
+  assert.deepEqual(updated,{...saved,concept_ids:[21],primary_concept_id:21});
+  assert.deepEqual(saved.concept_ids,[12]);
+  assert.ok(!mappingEquals(saved,updated));
+  assert.ok(mappingEquals(saved,withConcepts(updated,[12])));
+  assert.ok(!mappingEquals(updated,{...updated,question_no:8}));
+  assert.ok(!mappingEquals(updated,{...updated,note:'Other'}));
+  assert.equal(withConcepts(saved,[12,21]).primary_concept_id,null);
 });
 
 test('archived saved tags remain visible without becoming new tagging choices',()=>{

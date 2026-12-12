@@ -1,4 +1,4 @@
-import type { ConceptNode } from './syllabus';
+import type { ConceptNode, MappingEntry } from './syllabus';
 
 export type ConceptSelection = { subjectId:number; chapterId:number; topicId:number; subtopicId:number };
 
@@ -23,4 +23,17 @@ export function conceptOptions(nodes:ConceptNode[], level:ConceptNode['level'], 
 
 export function addLinkedConcept(ids:number[], id:number):number[] {
   return ids.includes(id)?ids:[...ids,id];
+}
+
+export function withConcepts(entry: MappingEntry, ids: number[]): MappingEntry {
+  const primary = ids.length === 1 ? ids[0] :
+    entry.concept_ids.length > 1 && entry.primary_concept_id !== null && ids.includes(entry.primary_concept_id) ?
+      entry.primary_concept_id : null;
+  return {...entry, concept_ids: ids, primary_concept_id: primary};
+}
+
+export function mappingEquals(a: MappingEntry, b: MappingEntry) {
+  return a.question_no === b.question_no && a.primary_concept_id === b.primary_concept_id &&
+    a.difficulty === b.difficulty && a.skill === b.skill && a.note === b.note &&
+    a.concept_ids.length === b.concept_ids.length && a.concept_ids.every((id, i) => id === b.concept_ids[i]);
 }

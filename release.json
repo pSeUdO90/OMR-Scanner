@@ -1,6 +1,6 @@
 {
   "product": "OMR Software",
   "display_name": "GV OMR App - Designed by SID",
-  "version": "2026.007",
-  "features": "Includes direct multi-page Windows ADF scanning with optional black-and-white compression. Teacher logins open a subject-scoped Question Bank for chapter, topic, and subtopic tagging; administrators can approve missing syllabus entries and apply them to the question."
+  "version": "2026.008",
+  "features": "Simplifies exam question tagging with inline Subject, Chapter, Topic, and Subtopic dropdowns next to each question number."
 }
