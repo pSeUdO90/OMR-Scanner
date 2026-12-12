@@ -3,17 +3,71 @@ from __future__ import annotations
 from copy import deepcopy
 from typing import Any
 
+from .studio_options import DEFAULT_OPTIONS, LETTER_OPTIONS, NUMERIC_OPTIONS
 
-def _q_column(start: int, end: int, x0: float, y0: float, y1: float) -> list[dict[str, Any]]:
+# Timing marks printed down both edges of a generated sheet, as fractions of the
+# page. The generator draws them and the reader uses them to undo skew, so both
+# sides must read these same numbers: when the two disagree, either the
+# correction never runs or it warps the page and misreads every bubble.
+TIMING_MARK_COUNT = 42
+TIMING_MARK_FIRST_Y = 0.03
+TIMING_MARK_PITCH_Y = 0.022
+TIMING_MARK_LEFT_X = 0.018
+TIMING_MARK_RIGHT_X = 0.972
+TIMING_MARK_HALF_W = 10
+TIMING_MARK_HALF_H = 8
+# A4 at the pixel size these layouts are built at. The half-sizes above are in
+# those pixels, so the fractions below are what let the reader scale a mark to
+# whatever resolution a scan arrives at.
+PAGE_WIDTH_PX = 1654
+PAGE_HEIGHT_PX = 2339
+TIMING_MARK_WIDTH_FRAC = 2 * TIMING_MARK_HALF_W / PAGE_WIDTH_PX
+TIMING_MARK_HEIGHT_FRAC = 2 * TIMING_MARK_HALF_H / PAGE_HEIGHT_PX
+# How far in from each page edge to look, as a fraction of the page width. Wide
+# enough that a tilted ladder stays inside the band over the full page height.
+TIMING_MARK_SEARCH_BAND = 0.18
+
+
+def timing_mark_y(index: int) -> float:
+    return TIMING_MARK_FIRST_Y + index * TIMING_MARK_PITCH_Y
+
+
+def timing_mark_quad() -> list[tuple[float, float]]:
+    """Centres of the first and last timing mark on each edge, as TL, TR, BR, BL.
+
+    These are the points the reader matches against, and they sit inset from the
+    page corners, so a warp must map them here and not to the image corners.
+    """
+    top = timing_mark_y(0)
+    bottom = timing_mark_y(TIMING_MARK_COUNT - 1)
+    return [
+        (TIMING_MARK_LEFT_X, top),
+        (TIMING_MARK_RIGHT_X, top),
+        (TIMING_MARK_RIGHT_X, bottom),
+        (TIMING_MARK_LEFT_X, bottom),
+    ]
+
+
+def normalize_layout_options(value: str) -> str:
+    options = (value or DEFAULT_OPTIONS).strip().upper()
+    if options == NUMERIC_OPTIONS:
+        return options
+    if any(ch.isdigit() for ch in options):
+        raise ValueError("Numeric answer options must be exactly 1234.")
+    return "".join(ch for ch in options if ch in LETTER_OPTIONS) or DEFAULT_OPTIONS
+
+
+def _q_column(
+    start: int, end: int, x0: float, y0: float, y1: float, labels: str = "ABCD", option_dx: float = 0.028,
+) -> list[dict[str, Any]]:
     count = end - start + 1
     pitch = (y1 - y0) / max(count - 1, 1)
     questions = []
-    option_dx = 0.028
     radius = 0.0052
     for i, q in enumerate(range(start, end + 1)):
         y = y0 + i * pitch
         options = []
-        for j, letter in enumerate("ABCD"):
+        for j, letter in enumerate(labels):
             options.append(
                 {"label": letter, "x": x0 + 0.035 + j * option_dx, "y": y, "r": radius}
             )
@@ -120,15 +174,18 @@ def custom_grid_layout(
     description: str = "",
     default_maps: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
+    options = normalize_layout_options(options)
     columns = max(1, min(columns, 6))
     total_questions = max(1, min(total_questions, 400))
     per_col = (total_questions + columns - 1) // columns
     questions = []
-    xs = [0.08 + i * (0.84 / columns) for i in range(columns)]
+    column_width = 0.84 / columns
+    xs = [0.08 + i * column_width for i in range(columns)]
+    option_dx = min(0.028, (column_width - 0.035) / max(1, len(options) - 1))
     q = 1
     for col in range(columns):
         end = min(q + per_col - 1, total_questions)
-        questions += _q_column(q, end, xs[col], 0.22, 0.90)
+        questions += _q_column(q, end, xs[col], 0.22, 0.90, labels=options, option_dx=option_dx)
         q = end + 1
         if q > total_questions:
             break
@@ -138,7 +195,7 @@ def custom_grid_layout(
         "description": description or f"Custom layout with {total_questions} questions in {columns} columns.",
         "page_width": 1654,
         "page_height": 2339,
-        "options": options or "ABCD",
+        "options": options,
         "total_questions": total_questions,
         "timing_marks": {"side_margin": 0.045, "min_count": 12},
         "roll": _digit_grid(10, (0.08, 0.05), 0.028, 0.012, 0.0048),
@@ -176,7 +233,7 @@ def predefined_a4_blocks(
     total_questions = max(1, min(int(total_questions), 400))
     columns = max(1, min(int(columns), 6))
     roll_cols = max(4, min(int(roll_cols), 12))
-    options = "".join(ch for ch in (options or "ABCD").upper() if ch in "ABCDEF") or "ABCD"
+    options = normalize_layout_options(options)
     per_col = (total_questions + columns - 1) // columns
     blocks: list[dict[str, Any]] = [
         {"id": "pre-name", "kind": "name", "cols": 22, "rows": 26, "x0": 0.07, "y0": 0.085, "x1": 0.60, "y1": 0.40},
@@ -223,7 +280,7 @@ def a4_design_layout(
     blocks: list[dict[str, Any]] | None = None,
     school_name: str = "GYANA VIKASH ENGLISH MEDIUM SCHOOL, BERHAMPUR",
 ) -> dict[str, Any]:
-    options = "".join(ch for ch in (options or "ABCD").upper() if ch in "ABCDEF") or "ABCD"
+    options = normalize_layout_options(options)
     total_questions = max(1, min(int(total_questions), 400))
     columns = max(1, min(int(columns), 6))
     placed = blocks if blocks is not None else predefined_a4_blocks(
@@ -380,7 +437,7 @@ def questions_from_answer_box(
 ) -> list[dict[str, Any]]:
     start_q = max(1, int(start_q))
     end_q = max(start_q, int(end_q))
-    letters = "".join(ch for ch in (options or "ABCD").upper() if ch in "ABCDEF") or "ABCD"
+    letters = normalize_layout_options(options)
     count = end_q - start_q + 1
     nopt = len(letters)
     row_h = (y1 - y0) / count

@@ -3,20 +3,41 @@ from __future__ import annotations
 import cv2
 import numpy as np
 
-from .layouts import clone_layout
+from .layouts import (
+    TIMING_MARK_COUNT,
+    TIMING_MARK_HALF_H,
+    TIMING_MARK_HALF_W,
+    TIMING_MARK_LEFT_X,
+    TIMING_MARK_RIGHT_X,
+    clone_layout,
+    timing_mark_y,
+)
+from .option_watermark import draw_option_watermark
+from .studio_render import generate_studio_sheet
+
+
+def uses_regenerated_studio_sheet(layout: dict) -> bool:
+    return bool(layout.get("studio") and layout.get("studio_blocks"))
 
 
 def _draw_timing_marks(canvas: np.ndarray, layout: dict) -> None:
     h, w = canvas.shape[:2]
-    count = 42
-    for i in range(count):
-        y = int((0.03 + i * 0.022) * h)
-        for x_frac in (0.018, 0.972):
+    for i in range(TIMING_MARK_COUNT):
+        y = int(timing_mark_y(i) * h)
+        for x_frac in (TIMING_MARK_LEFT_X, TIMING_MARK_RIGHT_X):
             x = int(x_frac * w)
-            cv2.rectangle(canvas, (x - 10, y - 8), (x + 10, y + 8), (20, 20, 20), -1)
+            cv2.rectangle(
+                canvas,
+                (x - TIMING_MARK_HALF_W, y - TIMING_MARK_HALF_H),
+                (x + TIMING_MARK_HALF_W, y + TIMING_MARK_HALF_H),
+                (20, 20, 20),
+                -1,
+            )
 
 
-def _fill_bubble(canvas: np.ndarray, nx: float, ny: float, nr: float, filled: bool, *, draw_empty: bool = True) -> None:
+def _fill_bubble(
+    canvas: np.ndarray, nx: float, ny: float, nr: float, filled: bool, *, draw_empty: bool = True, label: str = "",
+) -> None:
     if not filled and not draw_empty:
         return
     h, w = canvas.shape[:2]
@@ -25,6 +46,13 @@ def _fill_bubble(canvas: np.ndarray, nx: float, ny: float, nr: float, filled: bo
     color = (15, 15, 15) if filled else (170, 90, 200)
     thickness = -1 if filled else 1
     cv2.circle(canvas, (cx, cy), r, color, thickness)
+    if not filled and label:
+        draw_option_watermark(canvas, label, cx, cy, 2 * r)
+
+
+def _draw_answer_bubble(canvas: np.ndarray, option: dict, marked: str) -> None:
+    label = option["label"]
+    _fill_bubble(canvas, option["x"], option["y"], option["r"], label == marked, label=label)
 
 
 def _grid_digits(value: str, cols: int) -> str:
@@ -41,7 +69,7 @@ def _fill_digit_grid(canvas: np.ndarray, grid: dict | None, value: str, *, draw_
     value = _grid_digits(value, cols)
     for bubble in grid.get("bubbles") or []:
         filled = bool(cols) and value[bubble["col"]] == bubble["digit"]
-        _fill_bubble(canvas, bubble["x"], bubble["y"], bubble["r"], filled, draw_empty=draw_empty)
+        _fill_bubble(canvas, bubble["x"], bubble["y"], bubble["r"], filled, draw_empty=draw_empty, label=bubble["digit"])
 
 
 def _put_text(canvas: np.ndarray, text: str, box: dict | None, default: tuple[float, float]) -> None:
@@ -83,6 +111,15 @@ def prefill_on_layout_sample(
     exam_date: str = "",
 ) -> np.ndarray:
     """Fill student fields onto the uploaded OMR layout image/PDF page."""
+    if layout.get("pdf_import"):
+        from .pdf_layout import generate_pdf_layout_sheet
+        canvas=generate_pdf_layout_sheet(layout,roll,test_id=test_id,test_no=test_no,exam_date=exam_date)
+        # Never place legacy fallback text over an imported form's roll grid.
+        if layout.get("name_text"):
+            _put_text(canvas,student_name,layout["name_text"],(0,0))
+        if layout.get("date_text"):
+            _put_text(canvas,str(exam_date or ""),layout["date_text"],(0,0))
+        return canvas
     layout = clone_layout(layout)
     w, h = int(layout["page_width"]), int(layout["page_height"])
     canvas = cv2.resize(sample, (w, h), interpolation=cv2.INTER_CUBIC)
@@ -110,6 +147,14 @@ def generate_designed_sheet(
     exam_date: str = "",
 ) -> np.ndarray:
     """Render a printable A4 OMR from predefined/manual data blocks."""
+    if layout.get("pdf_import"):
+        from .pdf_layout import generate_pdf_layout_sheet
+        return generate_pdf_layout_sheet(layout,roll=roll,answers=answers,test_id=test_id,test_no=test_no,exam_date=exam_date)
+    if uses_regenerated_studio_sheet(layout):
+        return generate_studio_sheet(
+            layout, roll, answers,
+            student_name=student_name, test_id=test_id, test_no=test_no, exam_date=exam_date,
+        )
     layout = clone_layout(layout)
     w, h = int(layout.get("page_width") or 1654), int(layout.get("page_height") or 2339)
     canvas = np.full((h, w, 3), 255, dtype=np.uint8)
@@ -146,7 +191,7 @@ def generate_designed_sheet(
             qy = int(opts[0]["y"] * h + 4)
             cv2.putText(canvas, f"{question['number']:02d}", (max(8, qx), qy), cv2.FONT_HERSHEY_SIMPLEX, 0.28, teal, 1, cv2.LINE_AA)
         for opt in opts:
-            _fill_bubble(canvas, opt["x"], opt["y"], opt["r"], opt["label"] == marked)
+            _draw_answer_bubble(canvas, opt, marked)
     return canvas
 
 
@@ -187,7 +232,7 @@ def _draw_name_block(canvas: np.ndarray, grid: dict, student_name: str) -> None:
     for bubble in grid.get("bubbles") or []:
         col = int(bubble.get("col") or 0)
         filled = col < len(name) and bubble.get("letter") == name[col]
-        _fill_bubble(canvas, bubble["x"], bubble["y"], bubble["r"], filled)
+        _fill_bubble(canvas, bubble["x"], bubble["y"], bubble["r"], filled, label=bubble.get("letter") or "")
     h, w = canvas.shape[:2]
     box = grid.get("box") or {}
     rows = int(grid.get("rows") or 26)
@@ -209,7 +254,7 @@ def generate_sheet(
     test_no: str = "",
     exam_date: str = "",
 ) -> np.ndarray:
-    if layout.get("designed") or layout.get("blocks"):
+    if layout.get("pdf_import") or uses_regenerated_studio_sheet(layout) or layout.get("designed") or layout.get("blocks"):
         return generate_designed_sheet(
             layout,
             roll,
@@ -254,6 +299,6 @@ def generate_sheet(
     for question in layout["questions"]:
         marked = answers.get(int(question["number"]), "")
         for opt in question["options"]:
-            _fill_bubble(canvas, opt["x"], opt["y"], opt["r"], opt["label"] == marked)
+            _draw_answer_bubble(canvas, opt, marked)
 
     return canvas

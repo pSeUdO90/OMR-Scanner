@@ -1,0 +1,145 @@
+.student-scorecard-document {
+  display: block;
+  max-width: 1150px;
+  margin: 0 auto;
+  overflow: visible;
+  overflow-wrap: anywhere;
+}
+
+.scorecard-identity {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 1rem;
+  padding-bottom: 1rem;
+  border-bottom: 1px solid var(--line);
+}
+
+.scorecard-identity h2,
+.scorecard-identity h3 {
+  margin: .25em 0;
+}
+
+.scorecard-identity p {
+  margin: .4em 0;
+}
+
+.scorecard-kicker {
+  color: var(--muted);
+  font-weight: 650;
+}
+
+.scorecard-total {
+  display: grid;
+  padding: .8rem 1rem;
+  border: 1px solid var(--line);
+  border-radius: .7rem;
+}
+
+.scorecard-total strong {
+  font-size: 1.65rem;
+  line-height: 1.15;
+  color: var(--text);
+}
+
+.student-scorecard-document section {
+  margin-top: 1.4rem;
+}
+
+.student-scorecard-document section h3 {
+  margin-bottom: .35rem;
+}
+
+.student-scorecard-document section > p {
+  margin: 0 0 .7rem;
+}
+
+.student-scorecard-document th[scope="row"] {
+  font-size: inherit;
+  text-transform: none;
+  letter-spacing: normal;
+  white-space: normal;
+}
+
+.scorecard-priorities {
+  padding-inline-start: 1.35rem;
+}
+
+.scorecard-priorities li {
+  margin-block: .45rem;
+}
+
+@page student-scorecard {
+  size: A4 portrait;
+  margin: 12mm;
+}
+
+@media print {
+  html:has(.student-scorecard-page),
+  html:has(.student-scorecard-page) body,
+  #root:has(.student-scorecard-page),
+  .shell:has(.student-scorecard-page),
+  .main:has(.student-scorecard-page) {
+    height: auto !important;
+    max-height: none !important;
+    overflow: visible !important;
+  }
+
+  .student-scorecard-page .student-scorecard-document {
+    page: student-scorecard;
+    max-width: none;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    background: white;
+    color: black;
+    box-shadow: none;
+    font: 10pt/1.3 Arial, sans-serif;
+  }
+
+  .student-scorecard-document header {
+    break-inside: avoid;
+  }
+
+  .student-scorecard-document h3 {
+    break-after: avoid;
+  }
+
+  .student-scorecard-document section {
+    margin-top: 11pt;
+  }
+
+  .student-scorecard-document .table-scroll {
+    overflow: visible;
+  }
+
+  .student-scorecard-document table {
+    width: 100%;
+    font-size: 8.5pt;
+    border-collapse: collapse;
+  }
+
+  .student-scorecard-document thead {
+    display: table-header-group;
+  }
+
+  .student-scorecard-document tr,
+  .student-scorecard-document li {
+    break-inside: avoid;
+  }
+
+  .student-scorecard-page .student-scorecard-document :is(p, th, td, strong) {
+    color: black;
+  }
+
+  .student-scorecard-page .student-scorecard-document :is(td, th) {
+    padding: 4pt 5pt;
+    border-bottom: 1px solid #bbb;
+    background: white;
+  }
+
+  .scorecard-questions th[scope="col"]:last-child {
+    width: 39%;
+  }
+}

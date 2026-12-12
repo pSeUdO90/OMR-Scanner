@@ -55,7 +55,31 @@ export default function Layouts() {
       </PageTitle>
       <p className="card">
         <Link className="btn-view" to="/layouts/studio">Open A4 OMR Studio</Link>
-        <span className="muted"> Design, print, export JSON, and save to this list.</span>
+        <Link className="btn-view" style={{ marginLeft: "0.6rem" }} to="/layouts/pdf-import">Import layout from PDF</Link>
+        <label className="btn-view" style={{ marginLeft: "0.6rem", cursor: "pointer" }}>
+          Import OMR JSON
+          <input
+            type="file"
+            accept="application/json,.json"
+            hidden
+            onChange={async (e) => {
+              const file = e.target.files?.[0];
+              e.target.value = "";
+              if (!file) return;
+              setErr("");
+              try {
+                const body = new FormData();
+                body.append("file", file);
+                const created = await api.post("/api/layouts/studio/import", body) as Layout;
+                setMsg(`Imported “${created.name}”.`);
+                load();
+              } catch (error) {
+                setErr(error instanceof Error ? error.message : "Could not import OMR JSON");
+              }
+            }}
+          />
+        </label>
+        <span className="muted"> Design, print, export JSON, import a saved OMR JSON, and save to this list.</span>
       </p>
       {msg && <p>{msg}</p>}
       {err && <p className="error">{err}</p>}
@@ -104,11 +128,13 @@ export default function Layouts() {
               </h3>
               <p className="muted">
                 {layout.total_questions} questions · {layout.options}
-                {layout.is_studio ? " · OMR Studio" : layout.is_builtin ? " · built-in" : " · custom"}
+                {layout.is_pdf_import ? " · PDF import" : layout.is_studio ? " · OMR Studio" : layout.is_builtin ? " · built-in" : " · custom"}
                 {layout.in_use ? " · used in exam" : layout.is_finalized ? " · finalized" : ""}
               </p>
               <div className="actions">
-                {layout.is_studio && !layout.in_use ? (
+                {layout.is_pdf_import ? (
+                  <EditLink to={`/layouts/pdf-import/${layout.id}`}>{layout.in_use ? "Open / save a copy" : "Edit Layout"}</EditLink>
+                ) : layout.is_studio && !layout.in_use ? (
                   <EditLink to={`/layouts/studio/${layout.id}`}>Edit Layout</EditLink>
                 ) : layout.is_studio && layout.in_use ? (
                   <span className="muted">Locked</span>

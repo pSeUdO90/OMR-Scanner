@@ -214,7 +214,11 @@ def classify_sample_image(image, config: dict | None = None) -> tuple[dict, list
     config = dict(config or {})
     if image is None:
         return config, analyze_layout_config(config, None)
-    gray = align_sheet(image, config) if config.get("page_width") else None
+    try:
+        gray = align_sheet(image, config) if config.get("page_width") else None
+    except Exception:
+        # Layout discovery can inspect an unaligned sample. Evaluation cannot.
+        gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY) if image.ndim == 3 else image
     fields: list[dict] = []
     if gray is None:
         return config, analyze_layout_config(config, None)

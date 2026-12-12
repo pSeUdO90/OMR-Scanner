@@ -32,7 +32,14 @@ export function authFileUrl(path: string) {
   return `${path}${sep}token=${encodeURIComponent(token)}`;
 }
 
-const json = async (res: Response) => {
+let unauthorizedHandler: (() => void) | null = null;
+
+/** Lets the auth context drop the signed-in user when the server rejects a token. */
+export function setUnauthorizedHandler(handler: (() => void) | null) {
+  unauthorizedHandler = handler;
+}
+
+const json = async <T,>(res: Response): Promise<T> => {
   const text = await res.text();
   let data: unknown = text;
   try {
@@ -42,6 +49,7 @@ const json = async (res: Response) => {
   }
   if (res.status === 401 && !res.url.includes("/api/auth/login")) {
     clearToken();
+    unauthorizedHandler?.();
   }
   if (!res.ok) {
     const detail = typeof data === "object" && data && "detail" in data ? (data as { detail: unknown }).detail : null;
@@ -51,19 +59,25 @@ const json = async (res: Response) => {
     }
     throw new Error(message);
   }
-  return data;
+  return data as T;
 };
 
 const skipSuccessToast = (path: string) =>
   path.includes("/api/auth/login") ||
   path.includes("/api/auth/logout") ||
   path.includes("/api/auth/me") ||
+  path.endsWith("/sheets/scan") ||
+  path.endsWith("/sheets/scanners") ||
   path.includes("/import/preview");
 
-const toastSuccess = (path: string, fallback: string) => {
+const toastSuccess = (path: string, fallback: string, data?: unknown) => {
   if (skipSuccessToast(path)) return;
   if (path.includes("/reset-password")) {
-    showToast("ok", "Password reset to 123456");
+    const password =
+      typeof data === "object" && data && "password" in data
+        ? String((data as { password: unknown }).password || "")
+        : "";
+    showToast("ok", password ? `Temporary password: ${password}` : "Password reset");
     return;
   }
   if (path.includes("/auth/password")) {
@@ -82,28 +96,40 @@ const headersFor = (body?: unknown) => {
 };
 
 export const api = {
-  get: (path: string) => fetch(path, { headers: headersFor() }).then(json),
-  post: (path: string, body?: unknown) =>
+  get: <T = unknown,>(path: string) => fetch(path, { headers: headersFor() }).then(json<T>),
+  postPdf: async (path: string, body: object, signal?: AbortSignal): Promise<Blob> => {
+    const res = await fetch(path, {
+      method: "POST",
+      headers: { ...headersFor(body), Accept: "application/pdf" },
+      body: JSON.stringify(body),
+      signal,
+    });
+    if (!res.ok) await json(res);
+    const pdf = await res.blob();
+    if (pdf.type !== "application/pdf" || !pdf.size) throw new Error("The server did not return a PDF.");
+    return pdf;
+  },
+  post: <T = unknown,>(path: string, body?: unknown) =>
     fetch(path, {
       method: "POST",
       headers: headersFor(body),
       body: body instanceof FormData ? body : JSON.stringify(body ?? {}),
-    }).then(json).then((data) => {
-      toastSuccess(path, "Task completed");
+    }).then(json<T>).then((data) => {
+      toastSuccess(path, "Task completed", data);
       return data;
     }),
-  put: (path: string, body: unknown) =>
+  put: <T = unknown,>(path: string, body: unknown) =>
     fetch(path, {
       method: "PUT",
       headers: headersFor(body),
       body: body instanceof FormData ? body : JSON.stringify(body),
-    }).then(json).then((data) => {
-      toastSuccess(path, "Task completed");
+    }).then(json<T>).then((data) => {
+      toastSuccess(path, "Task completed", data);
       return data;
     }),
-  del: (path: string) =>
-    fetch(path, { method: "DELETE", headers: headersFor() }).then(json).then((data) => {
-      toastSuccess(path, "Task completed");
+  del: <T = unknown,>(path: string) =>
+    fetch(path, { method: "DELETE", headers: headersFor() }).then(json<T>).then((data) => {
+      toastSuccess(path, "Task completed", data);
       return data;
     }),
 };
@@ -119,6 +145,35 @@ export type Student = {
 };
 
 export type Subject = { id: number; name: string; code: string };
+
+export type StudentOptions = {
+  classes: string[];
+  sections: string[];
+  batches: string[];
+  by_class?:Record<string,{sections:string[];batches?:string[]}>;
+};
+
+export type StudentImportPreview = {
+  existing: (Omit<Student, "id"> & { id: number; current_name: string })[];
+  new: Omit<Student, "id">[];
+  total: number;
+};
+
+export type StudentImportResult = { created: number; updated: number; skipped: number; total: number };
+
+export type AppSettings = {
+  processed_images_dir: string;
+  resolved_dir: string;
+  default_dir: string;
+  tabs: { key: string; label: string }[];
+  actions: string[];
+  roles: string[];
+  role_permissions: Record<string, Record<string, string[]>>;
+  has_custom_logo: boolean;
+  logo_url: string;
+};
+
+export type FolderListing = { path: string; parent: string | null; dirs: string[] };
 
 export type AnalysisField = {
   key: string;
@@ -140,6 +195,7 @@ export type Layout = {
   options: string;
   is_builtin?: boolean;
   is_studio?: boolean;
+  is_pdf_import?: boolean;
   is_finalized?: boolean;
   in_use?: boolean;
   sample_rev?: number;
@@ -165,6 +221,7 @@ export type Exam = {
   layout_id: number;
   layout_name: string;
   total_questions?: number;
+  options?: string;
   status: string;
   subject_maps: { id: number; subject_id: number; start_q: number; end_q: number; subject_name: string }[];
   answer_key: Record<string, string>;

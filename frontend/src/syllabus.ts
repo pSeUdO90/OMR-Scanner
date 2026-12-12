@@ -1,0 +1,7 @@
+export type Curriculum={id:number;name:string;class_name:string;version:string;description:string;archived:boolean};
+export type ConceptNode={id:number;curriculum_id:number;subject_id:number;subject_name:string;parent_id:number|null;level:'chapter'|'topic'|'subtopic';name:string;description:string;archived:boolean;effective_archived:boolean;path:string;ancestors:number[]};
+export type MappingEntry={question_no:number;concept_ids:number[];primary_concept_id:number|null;difficulty:'unspecified'|'easy'|'medium'|'hard';skill:'unspecified'|'recall'|'application'|'analytical';note:string};
+export type MappingDoc={exam_id:number;total_questions:number;curriculum_id:number|null;revision:number;questions:MappingEntry[];mapped:number;linked:number;eligible_questions:number;mapped_eligible:number;grace_questions:number[];subjects:{subject_id:number;name:string;start_q:number;end_q:number;eligible:number;mapped:number}[]};
+export type ImportPreview={rows:number;new_concepts?:number;mapped?:number;linked?:number;valid:boolean;imported:boolean;errors:{row:number;message:string}[];mapping?:MappingDoc};
+export const emptyMapping=(question_no:number):MappingEntry=>({question_no,concept_ids:[],primary_concept_id:null,difficulty:'unspecified',skill:'unspecified',note:''});
+export const curriculumLabel=(c:Curriculum)=>`${c.name}${c.class_name?' · Class '+c.class_name:''} · ${c.version}${c.archived?' (archived)':''}`;

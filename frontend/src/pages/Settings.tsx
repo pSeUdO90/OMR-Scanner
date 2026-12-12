@@ -1,5 +1,5 @@
 import { FormEvent, useEffect, useRef, useState } from "react";
-import { api } from "../api";
+import { api, type AppSettings, type FolderListing } from "../api";
 import { useAuth } from "../auth";
 import { brandingLogoUrl, notifyLogoUpdated } from "../branding";
 import PageTitle from "../components/PageTitle";
@@ -27,7 +27,7 @@ export default function Settings() {
   const admin = user?.role === "admin";
 
   const load = () => {
-    api.get("/api/settings").then((row) => {
+    api.get<AppSettings>("/api/settings").then((row) => {
       setDir(String(row.processed_images_dir || ""));
       setResolved(String(row.resolved_dir || ""));
       setTabs((row.tabs as TabDef[]) || []);
@@ -55,14 +55,14 @@ export default function Settings() {
   const openBrowse = async (path = dir || "E:\\OMR Processed Sheets") => {
     setErr("");
     try {
-      const listing = await api.get(`/api/settings/folders?path=${encodeURIComponent(path)}`);
+      const listing = await api.get<FolderListing>(`/api/settings/folders?path=${encodeURIComponent(path)}`);
       setBrowsePath(String(listing.path || path));
       setBrowseParent(listing.parent == null ? null : String(listing.parent));
       setBrowseDirs((listing.dirs as string[]) || []);
       setBrowseOpen(true);
     } catch (error) {
       try {
-        const listing = await api.get("/api/settings/folders?path=");
+        const listing = await api.get<FolderListing>("/api/settings/folders?path=");
         setBrowsePath(String(listing.path || ""));
         setBrowseParent(listing.parent == null ? null : String(listing.parent));
         setBrowseDirs((listing.dirs as string[]) || []);
@@ -78,7 +78,7 @@ export default function Settings() {
     setErr("");
     setMsg("");
     try {
-      const saved = await api.put("/api/settings", { processed_images_dir: dir });
+      const saved = await api.put<AppSettings>("/api/settings", { processed_images_dir: dir });
       setDir(String(saved.processed_images_dir || dir));
       setResolved(String(saved.resolved_dir || ""));
       setMsg("Processed images folder saved.");
@@ -92,7 +92,7 @@ export default function Settings() {
     setErr("");
     setMsg("");
     try {
-      const saved = await api.put("/api/settings", { role_permissions: matrix });
+      const saved = await api.put<AppSettings>("/api/settings", { role_permissions: matrix });
       setMatrix((saved.role_permissions as RoleMatrix) || matrix);
       setMsg("User role permissions saved.");
     } catch (error) {
@@ -129,7 +129,7 @@ export default function Settings() {
                 const data = new FormData();
                 data.append("file", file);
                 try {
-                  const saved = await api.post("/api/settings/logo", data);
+                  const saved = await api.post<AppSettings>("/api/settings/logo", data);
                   setHasCustomLogo(Boolean(saved.has_custom_logo));
                   setLogoUrl(String(saved.logo_url || brandingLogoUrl()));
                   notifyLogoUpdated();
@@ -152,7 +152,7 @@ export default function Settings() {
                   setErr("");
                   setMsg("");
                   try {
-                    const saved = await api.del("/api/settings/logo");
+                    const saved = await api.del<AppSettings>("/api/settings/logo");
                     setHasCustomLogo(Boolean(saved.has_custom_logo));
                     setLogoUrl(String(saved.logo_url || brandingLogoUrl()));
                     notifyLogoUpdated();

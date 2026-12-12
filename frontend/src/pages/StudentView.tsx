@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { api, Student } from "../api";
 import PageTitle from "../components/PageTitle";
+import StudentPerformance from "../components/StudentInsights";
 
 type Rwl = {
   subject_name: string;
@@ -51,9 +52,10 @@ export default function StudentView() {
   const [student, setStudent] = useState<Student | null>(null);
   const [exams, setExams] = useState<ExamHistory[]>([]);
   const [err, setErr] = useState("");
+  const [view,setView]=useState<'performance'|'tests'>('performance');
 
   useEffect(() => {
-    api.get(`/api/students/${id}/results`)
+    api.get<{ student: Student; exams: ExamHistory[] }>(`/api/students/${id}/results`)
       .then((data) => {
         setStudent(data.student);
         setExams(data.exams || []);
@@ -73,6 +75,9 @@ export default function StudentView() {
       <p className="muted">
         Roll {student.roll_no} · {student.gender} · Class {student.class_name}-{student.section} · {student.session}
       </p>
+      <div className="tabs no-print"><button type="button" className={view==='performance'?'active':''} onClick={()=>setView('performance')}>Combined performance</button><button type="button" className={view==='tests'?'active':''} onClick={()=>setView('tests')}>Individual test results</button></div>
+      {view==='performance'&&<StudentPerformance key={student.id} studentId={student.id}/>}
+      {view==='tests'&&<>
       {exams.length === 0 && <p className="muted">No evaluated exams yet for this student.</p>}
       {exams.map((exam) => (
         <div className="card" key={exam.exam_id}>
@@ -102,6 +107,7 @@ export default function StudentView() {
           ))}
         </div>
       ))}
+      </>}
     </>
   );
 }

@@ -1,6 +1,6 @@
 export async function captureSheetThumbnail(svg: SVGSVGElement): Promise<string> {
   const clone = svg.cloneNode(true) as SVGSVGElement;
-  clone.querySelectorAll(".omr-grid-cell, .omr-block-hit").forEach((node) => node.remove());
+  clone.querySelectorAll(".omr-grid-cell, .omr-block-hit, .omr-grid-mover, .omr-marker-guides").forEach((node) => node.remove());
   clone.setAttribute("width", "840");
   clone.setAttribute("height", "1188");
   const xml = new XMLSerializer().serializeToString(clone);

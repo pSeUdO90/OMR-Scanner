@@ -1,18 +1,22 @@
-import { FormEvent, ReactNode, useEffect, useState } from "react";
-import { Navigate, NavLink, Route, Routes } from "react-router-dom";
+import { FormEvent, ReactNode, Suspense, lazy, useState } from "react";
+import { Navigate, Route, Routes } from "react-router-dom";
 import { api } from "./api";
 import { AuthUser, useAuth } from "./auth";
-import { brandingLogoUrl, LOGO_UPDATED_EVENT } from "./branding";
-import { NavIcon } from "./components/Icons";
+import { APP_NAME, useBrandingLogo } from "./branding";
+import WorkspaceShell, { NAV_ITEMS } from "./components/WorkspaceShell";
 import { showToast } from "./components/ToastProvider";
 import Dashboard from "./pages/Dashboard";
 import Students from "./pages/Students";
 import StudentView from "./pages/StudentView";
+import SyllabusLibrary from "./pages/SyllabusLibrary";
 import Subjects from "./pages/Subjects";
 import Layouts from "./pages/Layouts";
 import OmrStudio from "./pages/OmrStudio";
+import PdfLayoutImport from "./pages/PdfLayoutImport";
 import LayoutDetail from "./pages/LayoutDetail";
 import Exams from "./pages/Exams";
+import Classes from './pages/Classes';
+import ExamTemplates from './pages/ExamTemplates';
 import ExamDetail from "./pages/ExamDetail";
 import Evaluation from "./pages/Evaluation";
 import Reports from "./pages/Reports";
@@ -21,17 +25,9 @@ import Settings from "./pages/Settings";
 import Users from "./pages/Users";
 import Login from "./pages/Login";
 
-const NAV_ITEMS = [
-  { to: "/", tab: "dashboard", label: "Dashboard", icon: "dashboard" as const, end: true },
-  { to: "/students", tab: "students", label: "Students", icon: "students" as const },
-  { to: "/subjects", tab: "subjects", label: "Subjects", icon: "subjects" as const },
-  { to: "/layouts", tab: "layouts", label: "OMR layouts", icon: "layouts" as const },
-  { to: "/exams", tab: "exams", label: "Exams", icon: "exams" as const },
-  { to: "/evaluation", tab: "evaluation", label: "Evaluation", icon: "evaluation" as const },
-  { to: "/reports", tab: "reports", label: "Reports", icon: "reports" as const },
-  { to: "/settings", tab: "settings", label: "Settings", icon: "settings" as const },
-  { to: "/users", tab: "users", label: "Users", icon: "users" as const },
-];
+const Teachers = lazy(() => import("./pages/Teachers"));
+const QuestionBank = lazy(() => import("./pages/QuestionBank"));
+const StudentScorecard = lazy(() => import("./pages/StudentScorecard"));
 
 function can(user: AuthUser, tab: string, action = "view") {
   return (user.permissions?.[tab] || []).includes(action);
@@ -42,72 +38,103 @@ function Guard({ tab, user, children }: { tab: string; user: AuthUser; children:
   return <>{children}</>;
 }
 
+function ForcePasswordChange({ user }: { user: AuthUser }) {
+  const { logout, refresh } = useAuth();
+  const logoSrc=useBrandingLogo();
+  const [currentPassword, setCurrentPassword] = useState("");
+  const [newPassword, setNewPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  const mismatch = Boolean(newPassword && confirmPassword) && newPassword !== confirmPassword;
+  return (
+    <div className="login-screen">
+      <form
+        className="card login-card"
+        onSubmit={async (e: FormEvent) => {
+          e.preventDefault();
+          setErr("");
+          if (newPassword !== confirmPassword) {
+            setErr("New passwords do not match.");
+            return;
+          }
+          setBusy(true);
+          try {
+            await api.put("/api/auth/password", {
+              current_password: currentPassword,
+              new_password: newPassword,
+            });
+            await refresh();
+          } catch (error) {
+            setErr(error instanceof Error ? error.message : "Could not change the password");
+          } finally {
+            setBusy(false);
+          }
+        }}
+      >
+        <img src={logoSrc} alt="Gyana Vikash English Medium School" className="login-logo" />
+        <h1>Choose a new password</h1>
+        <p className="muted">
+          {user.display_name || user.username} is signed in with a temporary password. Set your own password to
+          continue.
+        </p>
+        <label>Temporary password<input type="password" value={currentPassword} onChange={(e) => setCurrentPassword(e.target.value)} autoComplete="current-password" required autoFocus /></label>
+        <label>New password<input type="password" value={newPassword} onChange={(e) => setNewPassword(e.target.value)} autoComplete="new-password" minLength={6} required /></label>
+        <label>Confirm new password<input type="password" value={confirmPassword} onChange={(e) => setConfirmPassword(e.target.value)} autoComplete="new-password" minLength={6} required /></label>
+        {mismatch && <p className="error">New passwords do not match.</p>}
+        {err && <p className="error">{err}</p>}
+        <button type="submit" disabled={busy || mismatch}>{busy ? "Saving…" : "Set Password"}</button>
+        <button type="button" className="secondary" onClick={() => logout()}>Sign Out</button>
+      </form>
+    </div>
+  );
+}
+
 export default function App() {
   const { user, ready, logout } = useAuth();
-  const [logoSrc, setLogoSrc] = useState(brandingLogoUrl());
+  const logoSrc = useBrandingLogo();
   const [profileOpen, setProfileOpen] = useState(false);
   const [currentPassword, setCurrentPassword] = useState("");
   const [newPassword, setNewPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
-  useEffect(() => {
-    const refresh = () => setLogoSrc(brandingLogoUrl());
-    window.addEventListener(LOGO_UPDATED_EVENT, refresh);
-    return () => window.removeEventListener(LOGO_UPDATED_EVENT, refresh);
-  }, []);
   if (!ready) return <div className="login-screen"><p className="muted">Loading…</p></div>;
   if (!user) return <Login />;
-  const home = NAV_ITEMS.find((item) => can(user, item.tab))?.to || "/";
+  if (user.must_change_password) return <ForcePasswordChange user={user} />;
+  const isTeacher = user.role === "teacher";
+  const home = isTeacher ? "/question-bank" :
+    NAV_ITEMS.find((item) => can(user, item.tab))?.to || (can(user,'evaluation')?'/exams/evaluation':'/');
   return (
-    <div className="shell">
-      <nav className="nav">
-        <div className="brand">
-          <img src={logoSrc} alt="Gyana Vikash English Medium School" />
-          <h1>OMR Software</h1>
-        </div>
-        <div className="nav-links">
-          {NAV_ITEMS.filter((item) => can(user, item.tab)).map((item) => (
-            <NavLink key={item.to} to={item.to} end={item.end}>
-              <NavIcon name={item.icon} /> {item.label}
-            </NavLink>
-          ))}
-        </div>
-        <div className="nav-footer">
-          <div className="nav-user-row">
-            <div className="nav-username">{user.display_name || user.username}</div>
-            <button
-              type="button"
-              className="nav-profile-btn"
-              title="Profile"
-              aria-label="Open profile"
-              onClick={() => setProfileOpen(true)}
-            >
-              <NavIcon name="settings" />
-            </button>
-          </div>
-          <button type="button" className="nav-logout" onClick={() => logout()}>
-            <NavIcon name="logout" /> Log Out
-          </button>
-        </div>
-      </nav>
-      <main className="main">
+    <WorkspaceShell user={user} logoSrc={logoSrc} onProfile={() => setProfileOpen(true)} onLogout={() => void logout()}>
+      <Suspense fallback={<p role="status">Loading page…</p>}>
         <Routes>
           <Route path="/" element={can(user, "dashboard") ? <Dashboard /> : <Navigate to={home} replace />} />
           <Route path="/students" element={<Guard tab="students" user={user}><Students /></Guard>} />
+          <Route path="/teachers" element={<Guard tab="students" user={user}><Teachers /></Guard>} />
+          <Route path="/classes" element={<Guard tab="students" user={user}><Classes /></Guard>} />
           <Route path="/students/:id" element={<Guard tab="students" user={user}><StudentView /></Guard>} />
           <Route path="/subjects" element={<Guard tab="subjects" user={user}><Subjects /></Guard>} />
+          <Route path="/syllabus" element={<Guard tab="subjects" user={user}><SyllabusLibrary /></Guard>} />
+          <Route path="/question-bank" element={<Guard tab={isTeacher ? "question_bank" : "exams"} user={user}><QuestionBank /></Guard>} />
           <Route path="/layouts" element={<Guard tab="layouts" user={user}><Layouts /></Guard>} />
+          <Route path="/layouts/pdf-import" element={<Guard tab="layouts" user={user}><PdfLayoutImport /></Guard>} />
+          <Route path="/layouts/pdf-import/:id" element={<Guard tab="layouts" user={user}><PdfLayoutImport /></Guard>} />
           <Route path="/layouts/studio/:id" element={<Guard tab="layouts" user={user}><OmrStudio /></Guard>} />
           <Route path="/layouts/studio" element={<Guard tab="layouts" user={user}><OmrStudio /></Guard>} />
           <Route path="/layouts/:id" element={<Guard tab="layouts" user={user}><LayoutDetail /></Guard>} />
           <Route path="/exams" element={<Guard tab="exams" user={user}><Exams /></Guard>} />
+          <Route path="/exams/create" element={can(user,'exams','edit')?<Exams createOnly/>:<Navigate to="/exams" replace/>} />
+          <Route path="/exams/templates" element={<Guard tab="exams" user={user}><ExamTemplates /></Guard>} />
+          <Route path="/exams/evaluation" element={<Guard tab="evaluation" user={user}><Evaluation /></Guard>} />
           <Route path="/exams/:id" element={<Guard tab="exams" user={user}><ExamDetail /></Guard>} />
           <Route path="/exams/:id/results" element={<Guard tab="reports" user={user}><Results /></Guard>} />
+          <Route path="/exams/:id/scorecards/:sheetId" element={<Guard tab="reports" user={user}><StudentScorecard /></Guard>} />
           <Route path="/evaluation" element={<Guard tab="evaluation" user={user}><Evaluation /></Guard>} />
           <Route path="/reports" element={<Guard tab="reports" user={user}><Reports /></Guard>} />
           <Route path="/settings" element={<Guard tab="settings" user={user}><Settings /></Guard>} />
           <Route path="/users" element={<Guard tab="users" user={user}><Users /></Guard>} />
+          {isTeacher && <Route path="*" element={<Navigate to="/question-bank" replace />} />}
         </Routes>
-      </main>
+      </Suspense>
       {profileOpen && (
         <div className="modal-backdrop" role="dialog" aria-modal="true">
           <form
@@ -141,6 +168,6 @@ export default function App() {
           </form>
         </div>
       )}
-    </div>
+    </WorkspaceShell>
   );
 }

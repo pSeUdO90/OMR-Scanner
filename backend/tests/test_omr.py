@@ -415,7 +415,12 @@ def test_studio_layout_saves_mapping_json():
         "options": "ABCD",
         "config": {"title": "Studio Save Test", "questionCount": 40, "questionColumns": 5, "optionSet": "ABCD", "rollCols": 8},
         "geometry": {"pageWidthMm": 210, "pageHeightMm": 297, "cellMm": 6.5, "gridCols": 32, "gridRows": 45, "bubbleDiameterMm": 4.5},
-        "blocks": [{"id": "mcq-1", "blockId": "mcq_column_1", "dbColumnBinding": "student_responses.q_01_to_40", "blockType": "GRID_MCQ"}],
+        "blocks": [
+            {"id": "mcq-1", "blockId": "mcq_column_1", "dbColumnBinding": "student_responses.q_01_to_20", "blockType": "GRID_MCQ",
+             "label": "Questions 1–20", "col0": 3, "row0": 15, "cols": 5, "rows": 20, "options": "ABCD", "startQ": 1, "endQ": 20},
+            {"id": "mcq-2", "blockId": "mcq_column_2", "dbColumnBinding": "student_responses.q_21_to_40", "blockType": "GRID_MCQ",
+             "label": "Questions 21–40", "col0": 10, "row0": 15, "cols": 5, "rows": 20, "options": "ABCD", "startQ": 21, "endQ": 40},
+        ],
         "mapping": {"documentMetadata": {"pageSize": {"widthMm": 210, "heightMm": 297}}, "dataBlocks": []},
         "thumbnail_base64": thumb,
     }
@@ -506,11 +511,118 @@ def test_studio_layout_saves_mapping_json():
     assert client.delete(f"/api/layouts/{clone_id}").status_code == 200
 
 
+def test_import_omr_json_creates_studio_layout():
+    from uuid import uuid4
+
+    client = TestClient(app)
+    # Unique title so the suffix assertions hold no matter what the database holds.
+    title = f"Imported Snapshot {uuid4().hex[:8]}"
+    snapshot = {
+        "kind": "gyana-omr-studio",
+        "version": 1,
+        "config": {
+            "title": title,
+            "questionCount": 40,
+            "questionColumns": 2,
+            "optionSet": "ABCD",
+            "rollCols": 8,
+            "subjectCols": 3,
+            "seriesCols": 3,
+        },
+        "geometry": {"pageWidthMm": 210, "pageHeightMm": 297, "cellMm": 6.5, "gridCols": 32, "gridRows": 45},
+        "blocks": [
+            {
+                "id": "roll_number_grid",
+                "blockId": "roll_number_grid",
+                "dbColumnBinding": "candidates.roll_number",
+                "blockType": "GRID_DIGIT",
+                "label": "Roll Number",
+                "col0": 3,
+                "row0": 3,
+                "cols": 8,
+                "rows": 10,
+            },
+            {
+                "id": "mcq_column_1",
+                "blockId": "mcq_column_1",
+                "dbColumnBinding": "student_responses.q_01_to_20",
+                "blockType": "GRID_MCQ",
+                "label": "Questions 1–20",
+                "col0": 3,
+                "row0": 15,
+                "cols": 5,
+                "rows": 20,
+                "options": "ABCD",
+                "startQ": 1,
+                "endQ": 20,
+            },
+            {
+                "id": "mcq_column_2", "blockId": "mcq_column_2",
+                "dbColumnBinding": "student_responses.q_21_to_40", "blockType": "GRID_MCQ",
+                "label": "Questions 21–40", "col0": 10, "row0": 15, "cols": 5,
+                "rows": 20, "options": "ABCD", "startQ": 21, "endQ": 40,
+            },
+        ],
+        "mapping": {"documentMetadata": {"pageSize": {"widthMm": 210, "heightMm": 297}}, "dataBlocks": []},
+    }
+    created = client.post(
+        "/api/layouts/studio/import",
+        files={"file": ("layout.json", json.dumps(snapshot), "application/json")},
+    )
+    assert created.status_code == 200, created.text
+    row = created.json()
+    assert row["name"] == title
+    assert row["is_studio"] is True
+    assert row["total_questions"] == 40
+    assert row["studio_blocks"][0]["blockId"] == "roll_number_grid"
+    again = client.post(
+        "/api/layouts/studio/import",
+        files={"file": ("layout.json", json.dumps(snapshot), "application/json")},
+    )
+    assert again.status_code == 200, again.text
+    assert again.json()["name"] == f"{title} import"
+    mapping_only = {
+        "documentMetadata": {
+            "pageSize": {"widthMm": 210, "heightMm": 297},
+            "grid": {"cellMm": 6.5, "columns": 32, "rows": 45, "bubbleDiameterMm": 4.5},
+        },
+        "dataBlocks": [
+            {
+                "blockId": "mcq_column_1",
+                "dbColumnBinding": "student_responses.q_01_to_20",
+                "blockType": "GRID_MCQ",
+                "dimensions": {"rows": 20, "cols": 4, "isColumnMajor": False},
+                "boundsRelative": {"xPct": 15, "yPct": 40, "widthPct": 15, "heightPct": 40},
+                "targets": [],
+            }
+        ],
+    }
+    mapped = client.post(
+        "/api/layouts/studio/import",
+        files={"file": ("map.json", json.dumps(mapping_only), "application/json")},
+    )
+    assert mapped.status_code == 200, mapped.text
+    assert mapped.json()["is_studio"] is True
+    assert mapped.json()["total_questions"] >= 20
+    bad = client.post(
+        "/api/layouts/studio/import",
+        files={"file": ("bad.json", "{not-json", "application/json")},
+    )
+    assert bad.status_code == 400
+    empty = client.post(
+        "/api/layouts/studio/import",
+        files={"file": ("empty.json", json.dumps({"hello": 1}), "application/json")},
+    )
+    assert empty.status_code == 400
+    for layout_id in (row["id"], again.json()["id"], mapped.json()["id"]):
+        assert client.delete(f"/api/layouts/{layout_id}").status_code == 200
+
+
 def test_studio_layout_reads_seven_digit_roll():
     import cv2
     from app.omr.processor import evaluate_image, parse_layout
     from app.omr.studio_render import generate_studio_sheet
-    from app.scoring import _roll_key, find_student_by_roll
+    from app.scoring import find_student_by_roll
 
     config = {
         "studio": True,
@@ -557,6 +669,8 @@ def test_studio_layout_reads_seven_digit_roll():
             },
         ],
     }
+    # Keep all seven roll columns clear of the right timing track.
+    config["studio_blocks"][0]["col0"] = 22
     image = generate_studio_sheet(config)
     layout = parse_layout(json.dumps(config))
     assert layout["roll"]["cols"] == 7
@@ -568,12 +682,12 @@ def test_studio_layout_reads_seven_digit_roll():
             cv2.circle(image, (int(bubble["x"] * w), int(bubble["y"] * h)), radius, (0, 0, 0), -1)
     result = evaluate_image(image, layout)
     assert result["roll"] == "2400101"
-    assert _roll_key("02400101") == _roll_key("2400101")
     with SessionLocal() as db:
         if not db.query(Student).filter(Student.roll_no == "2400101").first():
             db.add(Student(roll_no="2400101", name="Aarav Mishra", gender="M", class_name="12", section="A", session="2026-27"))
             db.commit()
-        found = find_student_by_roll(db, "02400101")
+        assert find_student_by_roll(db, "02400101") is None
+        found = find_student_by_roll(db, "2400101")
         assert found is not None
         assert found.roll_no == "2400101"
 

@@ -1,0 +1,728 @@
+[
+  {
+    "name": "valid",
+    "blocks": [
+      {
+        "id": "questions",
+        "blockId": "questions",
+        "dbColumnBinding": "responses",
+        "label": "Questions",
+        "blockType": "GRID_MCQ",
+        "col0": 3,
+        "row0": 15,
+        "cols": 5,
+        "rows": 2,
+        "options": "ABCD",
+        "startQ": 1,
+        "endQ": 2
+      },
+      {
+        "id": "Roll",
+        "blockId": "Roll",
+        "dbColumnBinding": "Roll",
+        "label": "Roll",
+        "blockType": "GRID_DIGIT",
+        "col0": 3,
+        "row0": 3,
+        "cols": 2,
+        "rows": 10
+      }
+    ],
+    "expected": []
+  },
+  {
+    "name": "adjacent blocks",
+    "blocks": [
+      {
+        "id": "questions",
+        "blockId": "questions",
+        "dbColumnBinding": "responses",
+        "label": "Questions",
+        "blockType": "GRID_MCQ",
+        "col0": 3,
+        "row0": 15,
+        "cols": 5,
+        "rows": 2,
+        "options": "ABCD",
+        "startQ": 1,
+        "endQ": 2
+      },
+      {
+        "id": "Roll",
+        "blockId": "Roll",
+        "dbColumnBinding": "Roll",
+        "label": "Roll",
+        "blockType": "GRID_DIGIT",
+        "col0": 3,
+        "row0": 3,
+        "cols": 2,
+        "rows": 10
+      },
+      {
+        "id": "ID",
+        "blockId": "ID",
+        "dbColumnBinding": "ID",
+        "label": "ID",
+        "blockType": "GRID_DIGIT",
+        "col0": 5,
+        "row0": 3,
+        "cols": 2,
+        "rows": 10
+      }
+    ],
+    "expected": []
+  },
+  {
+    "name": "overlapping bubbles",
+    "blocks": [
+      {
+        "id": "questions",
+        "blockId": "questions",
+        "dbColumnBinding": "responses",
+        "label": "Questions",
+        "blockType": "GRID_MCQ",
+        "col0": 3,
+        "row0": 15,
+        "cols": 5,
+        "rows": 2,
+        "options": "ABCD",
+        "startQ": 1,
+        "endQ": 2
+      },
+      {
+        "id": "Roll",
+        "blockId": "Roll",
+        "dbColumnBinding": "Roll",
+        "label": "Roll",
+        "blockType": "GRID_DIGIT",
+        "col0": 3,
+        "row0": 3,
+        "cols": 2,
+        "rows": 10
+      },
+      {
+        "id": "ID",
+        "blockId": "ID",
+        "dbColumnBinding": "ID",
+        "label": "ID",
+        "blockType": "GRID_DIGIT",
+        "col0": 4,
+        "row0": 3,
+        "cols": 2,
+        "rows": 10
+      }
+    ],
+    "expected": [
+      "block_overlap",
+      "bubble_overlap"
+    ]
+  },
+  {
+    "name": "right timing track",
+    "blocks": [
+      {
+        "id": "questions",
+        "blockId": "questions",
+        "dbColumnBinding": "responses",
+        "label": "Questions",
+        "blockType": "GRID_MCQ",
+        "col0": 3,
+        "row0": 15,
+        "cols": 5,
+        "rows": 2,
+        "options": "ABCD",
+        "startQ": 1,
+        "endQ": 2
+      },
+      {
+        "id": "Roll",
+        "blockId": "Roll",
+        "dbColumnBinding": "Roll",
+        "label": "Roll",
+        "blockType": "GRID_DIGIT",
+        "col0": 29,
+        "row0": 3,
+        "cols": 2,
+        "rows": 10
+      }
+    ],
+    "expected": [
+      "timing_overlap"
+    ]
+  },
+  {
+    "name": "left timing track",
+    "blocks": [
+      {
+        "id": "questions",
+        "blockId": "questions",
+        "dbColumnBinding": "responses",
+        "label": "Questions",
+        "blockType": "GRID_MCQ",
+        "col0": 3,
+        "row0": 15,
+        "cols": 5,
+        "rows": 2,
+        "options": "ABCD",
+        "startQ": 1,
+        "endQ": 2
+      },
+      {
+        "id": "Roll",
+        "blockId": "Roll",
+        "dbColumnBinding": "Roll",
+        "label": "Roll",
+        "blockType": "GRID_DIGIT",
+        "col0": 0,
+        "row0": 4,
+        "cols": 1,
+        "rows": 10
+      }
+    ],
+    "expected": [
+      "timing_overlap"
+    ]
+  },
+  {
+    "name": "printed page overflow",
+    "blocks": [
+      {
+        "id": "questions",
+        "blockId": "questions",
+        "dbColumnBinding": "responses",
+        "label": "Questions",
+        "blockType": "GRID_MCQ",
+        "col0": 3,
+        "row0": 15,
+        "cols": 5,
+        "rows": 2,
+        "options": "ABCD",
+        "startQ": 1,
+        "endQ": 2
+      },
+      {
+        "id": "Roll",
+        "blockId": "Roll",
+        "dbColumnBinding": "Roll",
+        "label": "Roll",
+        "blockType": "GRID_DIGIT",
+        "col0": 31,
+        "row0": 4,
+        "cols": 1,
+        "rows": 10
+      }
+    ],
+    "expected": [
+      "page_overflow"
+    ],
+    "geometry": {
+      "pageWidthMm": 190
+    }
+  },
+  {
+    "name": "corner keepout",
+    "blocks": [
+      {
+        "id": "questions",
+        "blockId": "questions",
+        "dbColumnBinding": "responses",
+        "label": "Questions",
+        "blockType": "GRID_MCQ",
+        "col0": 3,
+        "row0": 15,
+        "cols": 5,
+        "rows": 2,
+        "options": "ABCD",
+        "startQ": 1,
+        "endQ": 2
+      },
+      {
+        "id": "Roll",
+        "blockId": "Roll",
+        "dbColumnBinding": "Roll",
+        "label": "Roll",
+        "blockType": "GRID_DIGIT",
+        "col0": 0,
+        "row0": 0,
+        "cols": 1,
+        "rows": 1
+      }
+    ],
+    "expected": [
+      "fiducial_overlap",
+      "timing_overlap",
+      "timing_fiducial_overlap"
+    ]
+  },
+  {
+    "name": "fractional cell",
+    "blocks": [
+      {
+        "id": "questions",
+        "blockId": "questions",
+        "dbColumnBinding": "responses",
+        "label": "Questions",
+        "blockType": "GRID_MCQ",
+        "col0": 3,
+        "row0": 15,
+        "cols": 5,
+        "rows": 2,
+        "options": "ABCD",
+        "startQ": 1,
+        "endQ": 2
+      },
+      {
+        "id": "Roll",
+        "blockId": "Roll",
+        "dbColumnBinding": "Roll",
+        "label": "Roll",
+        "blockType": "GRID_DIGIT",
+        "col0": 3.5,
+        "row0": 3,
+        "cols": 2,
+        "rows": 10
+      }
+    ],
+    "expected": [
+      "block_geometry"
+    ]
+  },
+  {
+    "name": "negative cell",
+    "blocks": [
+      {
+        "id": "questions",
+        "blockId": "questions",
+        "dbColumnBinding": "responses",
+        "label": "Questions",
+        "blockType": "GRID_MCQ",
+        "col0": 3,
+        "row0": 15,
+        "cols": 5,
+        "rows": 2,
+        "options": "ABCD",
+        "startQ": 1,
+        "endQ": 2
+      },
+      {
+        "id": "Roll",
+        "blockId": "Roll",
+        "dbColumnBinding": "Roll",
+        "label": "Roll",
+        "blockType": "GRID_DIGIT",
+        "col0": -1,
+        "row0": 3,
+        "cols": 2,
+        "rows": 10
+      }
+    ],
+    "expected": [
+      "block_geometry"
+    ]
+  },
+  {
+    "name": "inconsistent question columns",
+    "blocks": [
+      {
+        "id": "questions",
+        "blockId": "questions",
+        "dbColumnBinding": "responses",
+        "label": "Questions",
+        "blockType": "GRID_MCQ",
+        "col0": 3,
+        "row0": 15,
+        "cols": 4,
+        "rows": 2,
+        "options": "ABCD",
+        "startQ": 1,
+        "endQ": 2
+      }
+    ],
+    "expected": [
+      "question_geometry",
+      "question_coverage"
+    ]
+  },
+  {
+    "name": "missing question",
+    "blocks": [
+      {
+        "id": "questions",
+        "blockId": "questions",
+        "dbColumnBinding": "responses",
+        "label": "Questions",
+        "blockType": "GRID_MCQ",
+        "col0": 3,
+        "row0": 15,
+        "cols": 5,
+        "rows": 1,
+        "options": "ABCD",
+        "startQ": 1,
+        "endQ": 1
+      }
+    ],
+    "expected": [
+      "question_coverage"
+    ]
+  },
+  {
+    "name": "duplicate question",
+    "blocks": [
+      {
+        "id": "questions",
+        "blockId": "questions",
+        "dbColumnBinding": "responses",
+        "label": "Questions",
+        "blockType": "GRID_MCQ",
+        "col0": 3,
+        "row0": 15,
+        "cols": 5,
+        "rows": 2,
+        "options": "ABCD",
+        "startQ": 1,
+        "endQ": 2
+      },
+      {
+        "id": "other",
+        "blockId": "other",
+        "dbColumnBinding": "other",
+        "label": "Other",
+        "blockType": "GRID_MCQ",
+        "col0": 10,
+        "row0": 15,
+        "cols": 5,
+        "rows": 2,
+        "options": "ABCD",
+        "startQ": 1,
+        "endQ": 2
+      }
+    ],
+    "expected": [
+      "question_overlap"
+    ]
+  },
+  {
+    "name": "unsynced timing track",
+    "geometry": {
+      "syncTimingToBubbleRows": false
+    },
+    "blocks": [
+      {
+        "id": "questions",
+        "blockId": "questions",
+        "dbColumnBinding": "responses",
+        "label": "Questions",
+        "blockType": "GRID_MCQ",
+        "col0": 3,
+        "row0": 15,
+        "cols": 5,
+        "rows": 2,
+        "options": "ABCD",
+        "startQ": 1,
+        "endQ": 2
+      },
+      {
+        "id": "Roll",
+        "blockId": "Roll",
+        "dbColumnBinding": "Roll",
+        "label": "Roll",
+        "blockType": "GRID_DIGIT",
+        "col0": 29,
+        "row0": 3,
+        "cols": 2,
+        "rows": 10
+      }
+    ],
+    "expected": [
+      "timing_overlap"
+    ]
+  },
+  {
+    "name": "invalid cell size",
+    "geometry": {
+      "cellMm": 0
+    },
+    "blocks": [
+      {
+        "id": "questions",
+        "blockId": "questions",
+        "dbColumnBinding": "responses",
+        "label": "Questions",
+        "blockType": "GRID_MCQ",
+        "col0": 3,
+        "row0": 15,
+        "cols": 5,
+        "rows": 2,
+        "options": "ABCD",
+        "startQ": 1,
+        "endQ": 2
+      }
+    ],
+    "expected": [
+      "geometry"
+    ]
+  },
+  {
+    "name": "large margin centers the grid",
+    "geometry": {
+      "marginLeftMm": 180
+    },
+    "blocks": [
+      {
+        "id": "questions",
+        "blockId": "questions",
+        "dbColumnBinding": "responses",
+        "label": "Questions",
+        "blockType": "GRID_MCQ",
+        "col0": 3,
+        "row0": 15,
+        "cols": 5,
+        "rows": 2,
+        "options": "ABCD",
+        "startQ": 1,
+        "endQ": 2
+      }
+    ],
+    "expected": []
+  },
+  {
+    "name": "corner safety only",
+    "blocks": [
+      {
+        "id": "questions",
+        "blockId": "questions",
+        "dbColumnBinding": "responses",
+        "label": "Questions",
+        "blockType": "GRID_MCQ",
+        "col0": 3,
+        "row0": 15,
+        "cols": 5,
+        "rows": 2,
+        "options": "ABCD",
+        "startQ": 1,
+        "endQ": 2
+      },
+      {
+        "id": "Roll",
+        "blockId": "Roll",
+        "dbColumnBinding": "Roll",
+        "label": "Roll",
+        "blockType": "GRID_DIGIT",
+        "col0": 1,
+        "row0": 1,
+        "cols": 1,
+        "rows": 1
+      }
+    ],
+    "expected": [
+      "fiducial_overlap",
+      "timing_fiducial_overlap",
+      "timing_overlap"
+    ]
+  },
+  {
+    "name": "fractional timing rows",
+    "geometry": {
+      "extraTimingRows": 0.5
+    },
+    "blocks": [
+      {
+        "id": "questions",
+        "blockId": "questions",
+        "dbColumnBinding": "responses",
+        "label": "Questions",
+        "blockType": "GRID_MCQ",
+        "col0": 3,
+        "row0": 15,
+        "cols": 5,
+        "rows": 2,
+        "options": "ABCD",
+        "startQ": 1,
+        "endQ": 2
+      }
+    ],
+    "expected": [
+      "geometry"
+    ]
+  },
+  {
+    "name": "nonnumeric geometry",
+    "geometry": {
+      "cellMm": "invalid"
+    },
+    "blocks": [
+      {
+        "id": "questions",
+        "blockId": "questions",
+        "dbColumnBinding": "responses",
+        "label": "Questions",
+        "blockType": "GRID_MCQ",
+        "col0": 3,
+        "row0": 15,
+        "cols": 5,
+        "rows": 2,
+        "options": "ABCD",
+        "startQ": 1,
+        "endQ": 2
+      }
+    ],
+    "expected": [
+      "geometry"
+    ]
+  },
+  {
+    "name": "missing geometry value",
+    "geometry": {
+      "cellMm": null
+    },
+    "blocks": [
+      {
+        "id": "questions",
+        "blockId": "questions",
+        "dbColumnBinding": "responses",
+        "label": "Questions",
+        "blockType": "GRID_MCQ",
+        "col0": 3,
+        "row0": 15,
+        "cols": 5,
+        "rows": 2,
+        "options": "ABCD",
+        "startQ": 1,
+        "endQ": 2
+      }
+    ],
+    "expected": [
+      "geometry"
+    ]
+  },
+  {
+    "name": "timing marks touch corner despite clear bubbles",
+    "blocks": [
+      {
+        "id": "questions",
+        "blockId": "questions",
+        "dbColumnBinding": "responses",
+        "label": "Questions",
+        "blockType": "GRID_MCQ",
+        "col0": 3,
+        "row0": 0,
+        "cols": 5,
+        "rows": 2,
+        "options": "ABCD",
+        "startQ": 1,
+        "endQ": 2
+      }
+    ],
+    "expected": [
+      "timing_fiducial_overlap"
+    ]
+  },
+  {
+    "name": "invalid grid position",
+    "geometry": {
+      "gridOriginXMm": "12"
+    },
+    "blocks": [
+      {
+        "id": "questions",
+        "blockId": "questions",
+        "dbColumnBinding": "responses",
+        "label": "Questions",
+        "blockType": "GRID_MCQ",
+        "col0": 3,
+        "row0": 15,
+        "cols": 5,
+        "rows": 2,
+        "options": "ABCD",
+        "startQ": 1,
+        "endQ": 2
+      },
+      {
+        "id": "Roll",
+        "blockId": "Roll",
+        "dbColumnBinding": "Roll",
+        "label": "Roll",
+        "blockType": "GRID_DIGIT",
+        "col0": 3,
+        "row0": 3,
+        "cols": 2,
+        "rows": 10
+      }
+    ],
+    "expected": [
+      "geometry"
+    ]
+  },
+  {
+    "name": "negative grid position",
+    "geometry": {
+      "gridOriginYMm": -2
+    },
+    "blocks": [
+      {
+        "id": "questions",
+        "blockId": "questions",
+        "dbColumnBinding": "responses",
+        "label": "Questions",
+        "blockType": "GRID_MCQ",
+        "col0": 3,
+        "row0": 15,
+        "cols": 5,
+        "rows": 2,
+        "options": "ABCD",
+        "startQ": 1,
+        "endQ": 2
+      },
+      {
+        "id": "Roll",
+        "blockId": "Roll",
+        "dbColumnBinding": "Roll",
+        "label": "Roll",
+        "blockType": "GRID_DIGIT",
+        "col0": 3,
+        "row0": 3,
+        "cols": 2,
+        "rows": 10
+      }
+    ],
+    "expected": [
+      "geometry"
+    ]
+  },
+  {
+    "name": "grid extends beyond page",
+    "geometry": {
+      "gridOriginXMm": 100
+    },
+    "blocks": [
+      {
+        "id": "questions",
+        "blockId": "questions",
+        "dbColumnBinding": "responses",
+        "label": "Questions",
+        "blockType": "GRID_MCQ",
+        "col0": 3,
+        "row0": 15,
+        "cols": 5,
+        "rows": 2,
+        "options": "ABCD",
+        "startQ": 1,
+        "endQ": 2
+      },
+      {
+        "id": "Roll",
+        "blockId": "Roll",
+        "dbColumnBinding": "Roll",
+        "label": "Roll",
+        "blockType": "GRID_DIGIT",
+        "col0": 3,
+        "row0": 3,
+        "cols": 2,
+        "rows": 10
+      }
+    ],
+    "expected": [
+      "grid_bounds"
+    ]
+  }
+]

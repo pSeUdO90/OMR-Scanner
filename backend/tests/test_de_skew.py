@@ -162,6 +162,7 @@ def test_process_omr_endpoint(tmp_path: Path):
         seed_reference_data(db)
 
     client = TestClient(app)
+    client.put("/api/settings", json={"processed_images_dir": str(tmp_path / "processed")})
     config = _studio_config()
     config["name"] = "Process OMR Layout"
     with SessionLocal() as db:
@@ -204,6 +205,9 @@ def test_process_omr_endpoint(tmp_path: Path):
         files=[("files", ("scan.png", scan.read_bytes(), "image/png"))],
     )
     assert uploaded.status_code == 200, uploaded.text
+    from app.models import ExamSheet
+    with SessionLocal() as db:
+        original_path=db.get(ExamSheet,uploaded.json()[0]['id']).stored_path
     processed = client.post(f"/api/exams/{exam_id}/process-omr")
     assert processed.status_code == 200, processed.text
     body = processed.json()
@@ -214,6 +218,9 @@ def test_process_omr_endpoint(tmp_path: Path):
     exported = Path(body["results"][0]["exported_path"])
     assert exported.exists()
     assert "Process OMR Exam" in str(exported.parent)
+    with SessionLocal() as db:
+        assert db.get(ExamSheet,uploaded.json()[0]['id']).stored_path==original_path
+    assert Path(original_path).read_bytes()==scan.read_bytes()
     client.delete(f"/api/exams/{exam_id}")
     with SessionLocal() as db:
         row = db.query(OmrLayout).filter(OmrLayout.slug == "process-omr-layout").one_or_none()

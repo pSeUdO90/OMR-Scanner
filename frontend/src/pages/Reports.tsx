@@ -10,7 +10,7 @@ export default function Reports() {
   const exam = exams.find((item) => item.id === examId) || null;
 
   useEffect(() => {
-    api.get("/api/exams").then((rows: Exam[]) => {
+    api.get<Exam[]>("/api/exams").then((rows: Exam[]) => {
       const listed = rows.filter((item) => item.name !== "Process OMR Exam");
       setExams(listed);
       const ready = listed.find((item) => item.status === "evaluated" || item.status === "published") || listed[0];
@@ -54,7 +54,7 @@ export default function Reports() {
                 <Icon path={iconPaths.download} size={16} /> Export RWL Excel
               </a>
               <a className="btn secondary" href={`/api/exams/${exam.id}/results.csv`}>
-                <Icon path={iconPaths.sheet} size={16} /> Export RWL CSV
+                <Icon path={iconPaths.reports} size={16} /> Export RWL CSV
               </a>
               <ViewLink to={`/exams/${exam.id}/results`}>View results</ViewLink>
             </div>

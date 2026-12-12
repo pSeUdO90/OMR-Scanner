@@ -24,7 +24,9 @@ class AppUser(Base):
     password_hash: Mapped[str] = mapped_column(String(255))
     display_name: Mapped[str] = mapped_column(String(160), default="")
     role: Mapped[str] = mapped_column(String(20), default="user")
+    teacher_subject_id: Mapped[int | None] = mapped_column(ForeignKey("subjects.id"))
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+    must_change_password: Mapped[bool] = mapped_column(Boolean, default=False)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.now)
 
     sessions: Mapped[list["UserSession"]] = relationship(back_populates="user", cascade="all, delete-orphan")
@@ -34,7 +36,7 @@ class UserSession(Base):
     __tablename__ = "user_sessions"
 
     token: Mapped[str] = mapped_column(String(80), primary_key=True)
-    user_id: Mapped[int] = mapped_column(ForeignKey("app_users.id"))
+    user_id: Mapped[int] = mapped_column(ForeignKey("app_users.id"), index=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.now)
 
     user: Mapped[AppUser] = relationship(back_populates="sessions")
@@ -100,7 +102,7 @@ class Exam(Base):
     correct_marks: Mapped[float] = mapped_column(Float, default=4.0)
     wrong_marks: Mapped[float] = mapped_column(Float, default=-1.0)
     unattempted_marks: Mapped[float] = mapped_column(Float, default=0.0)
-    layout_id: Mapped[int] = mapped_column(ForeignKey("omr_layouts.id"))
+    layout_id: Mapped[int] = mapped_column(ForeignKey("omr_layouts.id"), index=True)
     answer_key_json: Mapped[str] = mapped_column(Text, default="{}")
     sample_path: Mapped[str] = mapped_column(String(500), default="")
     test_id: Mapped[str] = mapped_column(String(40), default="")
@@ -128,8 +130,8 @@ class ExamSubjectMap(Base):
     __table_args__ = (UniqueConstraint("exam_id", "subject_id"),)
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
-    exam_id: Mapped[int] = mapped_column(ForeignKey("exams.id"))
-    subject_id: Mapped[int] = mapped_column(ForeignKey("subjects.id"))
+    exam_id: Mapped[int] = mapped_column(ForeignKey("exams.id"), index=True)
+    subject_id: Mapped[int] = mapped_column(ForeignKey("subjects.id"), index=True)
     start_q: Mapped[int] = mapped_column(Integer)
     end_q: Mapped[int] = mapped_column(Integer)
 
@@ -141,8 +143,8 @@ class ExamSheet(Base):
     __tablename__ = "exam_sheets"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
-    exam_id: Mapped[int] = mapped_column(ForeignKey("exams.id"))
-    student_id: Mapped[int | None] = mapped_column(ForeignKey("students.id"), nullable=True)
+    exam_id: Mapped[int] = mapped_column(ForeignKey("exams.id"), index=True)
+    student_id: Mapped[int | None] = mapped_column(ForeignKey("students.id"), nullable=True, index=True)
     filename: Mapped[str] = mapped_column(String(255))
     stored_path: Mapped[str] = mapped_column(String(500))
     status: Mapped[str] = mapped_column(String(30), default="uploaded")
@@ -157,6 +159,9 @@ class ExamSheet(Base):
     invalid_count: Mapped[int] = mapped_column(Integer, default=0)
     overlay_path: Mapped[str] = mapped_column(String(500), default="")
     assigned_manually: Mapped[bool] = mapped_column(default=False)
+    # How the page was straightened. Kept so a rescore, which never re-reads the
+    # image, cannot drop a warning raised when the sheet was first read.
+    alignment_json: Mapped[str] = mapped_column(Text, default="{}")
 
     exam: Mapped[Exam] = relationship(back_populates="sheets")
     student: Mapped[Student | None] = relationship(back_populates="sheets")
@@ -169,7 +174,7 @@ class SheetQuestionResult(Base):
     __tablename__ = "sheet_question_results"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
-    sheet_id: Mapped[int] = mapped_column(ForeignKey("exam_sheets.id"))
+    sheet_id: Mapped[int] = mapped_column(ForeignKey("exam_sheets.id"), index=True)
     question_no: Mapped[int] = mapped_column(Integer)
     subject_id: Mapped[int | None] = mapped_column(ForeignKey("subjects.id"), nullable=True)
     marked: Mapped[str] = mapped_column(String(8), default="")

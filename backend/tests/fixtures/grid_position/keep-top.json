@@ -1,0 +1,1568 @@
+{
+  "kind": "gyana-omr-studio",
+  "version": 1,
+  "config": {
+    "title": "Movable grid keep-top",
+    "questionCount": 10,
+    "questionColumns": 1,
+    "optionSet": "ABCD",
+    "rollCols": 8,
+    "subjectCols": 3,
+    "seriesCols": 3
+  },
+  "geometry": {
+    "pageWidthMm": 210,
+    "pageHeightMm": 297,
+    "cellMm": 5.5,
+    "gridCols": 32,
+    "gridRows": 38,
+    "bubbleDiameterMm": 4.5,
+    "bubbleGapMm": 1,
+    "fiducialMm": 8,
+    "fiducialInsetMm": 5,
+    "fiducialKeepoutMm": 5,
+    "timingWidthMm": 5,
+    "timingHeightMm": 2.5,
+    "syncTimingToBubbleRows": true,
+    "extraTimingRows": 0,
+    "marginTopMm": 8,
+    "marginRightMm": 8,
+    "marginBottomMm": 8,
+    "marginLeftMm": 8,
+    "contentCol0": 3,
+    "contentCol1": 28,
+    "contentRow0": 3,
+    "contentRow1": 41,
+    "cellWidthMm": 5.5,
+    "cellHeightMm": 5.736842,
+    "gridOriginXMm": 12,
+    "gridOriginYMm": 32
+  },
+  "blocks": [
+    {
+      "id": "roll",
+      "blockId": "roll_number",
+      "dbColumnBinding": "roll_number",
+      "label": "Roll number",
+      "blockType": "GRID_DIGIT",
+      "col0": 3,
+      "row0": 3,
+      "cols": 8,
+      "rows": 10
+    },
+    {
+      "id": "questions",
+      "blockId": "questions",
+      "dbColumnBinding": "responses",
+      "label": "Questions 1–10",
+      "blockType": "GRID_MCQ",
+      "col0": 18,
+      "row0": 20,
+      "cols": 5,
+      "rows": 10,
+      "options": "ABCD",
+      "startQ": 1,
+      "endQ": 10
+    }
+  ],
+  "mapping": {
+    "documentMetadata": {
+      "pageSize": {
+        "widthMm": 210,
+        "heightMm": 297
+      },
+      "referenceAnchorTopLeft": {
+        "xPct": 2.380952380952381,
+        "yPct": 1.6835016835016834
+      },
+      "grid": {
+        "cellMm": 5.5,
+        "cellWidthMm": 5.5,
+        "cellHeightMm": 5.736842,
+        "originXMm": 12,
+        "originYMm": 32,
+        "columns": 32,
+        "rows": 38,
+        "bubbleDiameterMm": 4.5
+      }
+    },
+    "dataBlocks": [
+      {
+        "blockId": "roll_number",
+        "dbColumnBinding": "roll_number",
+        "blockType": "GRID_DIGIT",
+        "dimensions": {
+          "rows": 10,
+          "cols": 8,
+          "isColumnMajor": true
+        },
+        "boundsRelative": {
+          "xPct": 13.571428571428571,
+          "yPct": 16.569200673400676,
+          "widthPct": 20.952380952380953,
+          "heightPct": 19.31596632996633
+        },
+        "targets": [
+          {
+            "targetId": 1,
+            "gridPosition": {
+              "row": 1,
+              "col": 1
+            },
+            "value": "0",
+            "centerRelative": {
+              "xPct": 14.880952380952381,
+              "yPct": 17.53499898989899
+            }
+          },
+          {
+            "targetId": 2,
+            "gridPosition": {
+              "row": 2,
+              "col": 1
+            },
+            "value": "1",
+            "centerRelative": {
+              "xPct": 14.880952380952381,
+              "yPct": 19.46659562289562
+            }
+          },
+          {
+            "targetId": 3,
+            "gridPosition": {
+              "row": 3,
+              "col": 1
+            },
+            "value": "2",
+            "centerRelative": {
+              "xPct": 14.880952380952381,
+              "yPct": 21.398192255892255
+            }
+          },
+          {
+            "targetId": 4,
+            "gridPosition": {
+              "row": 4,
+              "col": 1
+            },
+            "value": "3",
+            "centerRelative": {
+              "xPct": 14.880952380952381,
+              "yPct": 23.32978888888889
+            }
+          },
+          {
+            "targetId": 5,
+            "gridPosition": {
+              "row": 5,
+              "col": 1
+            },
+            "value": "4",
+            "centerRelative": {
+              "xPct": 14.880952380952381,
+              "yPct": 25.261385521885522
+            }
+          },
+          {
+            "targetId": 6,
+            "gridPosition": {
+              "row": 6,
+              "col": 1
+            },
+            "value": "5",
+            "centerRelative": {
+              "xPct": 14.880952380952381,
+              "yPct": 27.192982154882152
+            }
+          },
+          {
+            "targetId": 7,
+            "gridPosition": {
+              "row": 7,
+              "col": 1
+            },
+            "value": "6",
+            "centerRelative": {
+              "xPct": 14.880952380952381,
+              "yPct": 29.12457878787879
+            }
+          },
+          {
+            "targetId": 8,
+            "gridPosition": {
+              "row": 8,
+              "col": 1
+            },
+            "value": "7",
+            "centerRelative": {
+              "xPct": 14.880952380952381,
+              "yPct": 31.05617542087542
+            }
+          },
+          {
+            "targetId": 9,
+            "gridPosition": {
+              "row": 9,
+              "col": 1
+            },
+            "value": "8",
+            "centerRelative": {
+              "xPct": 14.880952380952381,
+              "yPct": 32.98777205387206
+            }
+          },
+          {
+            "targetId": 10,
+            "gridPosition": {
+              "row": 10,
+              "col": 1
+            },
+            "value": "9",
+            "centerRelative": {
+              "xPct": 14.880952380952381,
+              "yPct": 34.919368686868694
+            }
+          },
+          {
+            "targetId": 11,
+            "gridPosition": {
+              "row": 1,
+              "col": 2
+            },
+            "value": "0",
+            "centerRelative": {
+              "xPct": 17.5,
+              "yPct": 17.53499898989899
+            }
+          },
+          {
+            "targetId": 12,
+            "gridPosition": {
+              "row": 2,
+              "col": 2
+            },
+            "value": "1",
+            "centerRelative": {
+              "xPct": 17.5,
+              "yPct": 19.46659562289562
+            }
+          },
+          {
+            "targetId": 13,
+            "gridPosition": {
+              "row": 3,
+              "col": 2
+            },
+            "value": "2",
+            "centerRelative": {
+              "xPct": 17.5,
+              "yPct": 21.398192255892255
+            }
+          },
+          {
+            "targetId": 14,
+            "gridPosition": {
+              "row": 4,
+              "col": 2
+            },
+            "value": "3",
+            "centerRelative": {
+              "xPct": 17.5,
+              "yPct": 23.32978888888889
+            }
+          },
+          {
+            "targetId": 15,
+            "gridPosition": {
+              "row": 5,
+              "col": 2
+            },
+            "value": "4",
+            "centerRelative": {
+              "xPct": 17.5,
+              "yPct": 25.261385521885522
+            }
+          },
+          {
+            "targetId": 16,
+            "gridPosition": {
+              "row": 6,
+              "col": 2
+            },
+            "value": "5",
+            "centerRelative": {
+              "xPct": 17.5,
+              "yPct": 27.192982154882152
+            }
+          },
+          {
+            "targetId": 17,
+            "gridPosition": {
+              "row": 7,
+              "col": 2
+            },
+            "value": "6",
+            "centerRelative": {
+              "xPct": 17.5,
+              "yPct": 29.12457878787879
+            }
+          },
+          {
+            "targetId": 18,
+            "gridPosition": {
+              "row": 8,
+              "col": 2
+            },
+            "value": "7",
+            "centerRelative": {
+              "xPct": 17.5,
+              "yPct": 31.05617542087542
+            }
+          },
+          {
+            "targetId": 19,
+            "gridPosition": {
+              "row": 9,
+              "col": 2
+            },
+            "value": "8",
+            "centerRelative": {
+              "xPct": 17.5,
+              "yPct": 32.98777205387206
+            }
+          },
+          {
+            "targetId": 20,
+            "gridPosition": {
+              "row": 10,
+              "col": 2
+            },
+            "value": "9",
+            "centerRelative": {
+              "xPct": 17.5,
+              "yPct": 34.919368686868694
+            }
+          },
+          {
+            "targetId": 21,
+            "gridPosition": {
+              "row": 1,
+              "col": 3
+            },
+            "value": "0",
+            "centerRelative": {
+              "xPct": 20.11904761904762,
+              "yPct": 17.53499898989899
+            }
+          },
+          {
+            "targetId": 22,
+            "gridPosition": {
+              "row": 2,
+              "col": 3
+            },
+            "value": "1",
+            "centerRelative": {
+              "xPct": 20.11904761904762,
+              "yPct": 19.46659562289562
+            }
+          },
+          {
+            "targetId": 23,
+            "gridPosition": {
+              "row": 3,
+              "col": 3
+            },
+            "value": "2",
+            "centerRelative": {
+              "xPct": 20.11904761904762,
+              "yPct": 21.398192255892255
+            }
+          },
+          {
+            "targetId": 24,
+            "gridPosition": {
+              "row": 4,
+              "col": 3
+            },
+            "value": "3",
+            "centerRelative": {
+              "xPct": 20.11904761904762,
+              "yPct": 23.32978888888889
+            }
+          },
+          {
+            "targetId": 25,
+            "gridPosition": {
+              "row": 5,
+              "col": 3
+            },
+            "value": "4",
+            "centerRelative": {
+              "xPct": 20.11904761904762,
+              "yPct": 25.261385521885522
+            }
+          },
+          {
+            "targetId": 26,
+            "gridPosition": {
+              "row": 6,
+              "col": 3
+            },
+            "value": "5",
+            "centerRelative": {
+              "xPct": 20.11904761904762,
+              "yPct": 27.192982154882152
+            }
+          },
+          {
+            "targetId": 27,
+            "gridPosition": {
+              "row": 7,
+              "col": 3
+            },
+            "value": "6",
+            "centerRelative": {
+              "xPct": 20.11904761904762,
+              "yPct": 29.12457878787879
+            }
+          },
+          {
+            "targetId": 28,
+            "gridPosition": {
+              "row": 8,
+              "col": 3
+            },
+            "value": "7",
+            "centerRelative": {
+              "xPct": 20.11904761904762,
+              "yPct": 31.05617542087542
+            }
+          },
+          {
+            "targetId": 29,
+            "gridPosition": {
+              "row": 9,
+              "col": 3
+            },
+            "value": "8",
+            "centerRelative": {
+              "xPct": 20.11904761904762,
+              "yPct": 32.98777205387206
+            }
+          },
+          {
+            "targetId": 30,
+            "gridPosition": {
+              "row": 10,
+              "col": 3
+            },
+            "value": "9",
+            "centerRelative": {
+              "xPct": 20.11904761904762,
+              "yPct": 34.919368686868694
+            }
+          },
+          {
+            "targetId": 31,
+            "gridPosition": {
+              "row": 1,
+              "col": 4
+            },
+            "value": "0",
+            "centerRelative": {
+              "xPct": 22.738095238095237,
+              "yPct": 17.53499898989899
+            }
+          },
+          {
+            "targetId": 32,
+            "gridPosition": {
+              "row": 2,
+              "col": 4
+            },
+            "value": "1",
+            "centerRelative": {
+              "xPct": 22.738095238095237,
+              "yPct": 19.46659562289562
+            }
+          },
+          {
+            "targetId": 33,
+            "gridPosition": {
+              "row": 3,
+              "col": 4
+            },
+            "value": "2",
+            "centerRelative": {
+              "xPct": 22.738095238095237,
+              "yPct": 21.398192255892255
+            }
+          },
+          {
+            "targetId": 34,
+            "gridPosition": {
+              "row": 4,
+              "col": 4
+            },
+            "value": "3",
+            "centerRelative": {
+              "xPct": 22.738095238095237,
+              "yPct": 23.32978888888889
+            }
+          },
+          {
+            "targetId": 35,
+            "gridPosition": {
+              "row": 5,
+              "col": 4
+            },
+            "value": "4",
+            "centerRelative": {
+              "xPct": 22.738095238095237,
+              "yPct": 25.261385521885522
+            }
+          },
+          {
+            "targetId": 36,
+            "gridPosition": {
+              "row": 6,
+              "col": 4
+            },
+            "value": "5",
+            "centerRelative": {
+              "xPct": 22.738095238095237,
+              "yPct": 27.192982154882152
+            }
+          },
+          {
+            "targetId": 37,
+            "gridPosition": {
+              "row": 7,
+              "col": 4
+            },
+            "value": "6",
+            "centerRelative": {
+              "xPct": 22.738095238095237,
+              "yPct": 29.12457878787879
+            }
+          },
+          {
+            "targetId": 38,
+            "gridPosition": {
+              "row": 8,
+              "col": 4
+            },
+            "value": "7",
+            "centerRelative": {
+              "xPct": 22.738095238095237,
+              "yPct": 31.05617542087542
+            }
+          },
+          {
+            "targetId": 39,
+            "gridPosition": {
+              "row": 9,
+              "col": 4
+            },
+            "value": "8",
+            "centerRelative": {
+              "xPct": 22.738095238095237,
+              "yPct": 32.98777205387206
+            }
+          },
+          {
+            "targetId": 40,
+            "gridPosition": {
+              "row": 10,
+              "col": 4
+            },
+            "value": "9",
+            "centerRelative": {
+              "xPct": 22.738095238095237,
+              "yPct": 34.919368686868694
+            }
+          },
+          {
+            "targetId": 41,
+            "gridPosition": {
+              "row": 1,
+              "col": 5
+            },
+            "value": "0",
+            "centerRelative": {
+              "xPct": 25.357142857142854,
+              "yPct": 17.53499898989899
+            }
+          },
+          {
+            "targetId": 42,
+            "gridPosition": {
+              "row": 2,
+              "col": 5
+            },
+            "value": "1",
+            "centerRelative": {
+              "xPct": 25.357142857142854,
+              "yPct": 19.46659562289562
+            }
+          },
+          {
+            "targetId": 43,
+            "gridPosition": {
+              "row": 3,
+              "col": 5
+            },
+            "value": "2",
+            "centerRelative": {
+              "xPct": 25.357142857142854,
+              "yPct": 21.398192255892255
+            }
+          },
+          {
+            "targetId": 44,
+            "gridPosition": {
+              "row": 4,
+              "col": 5
+            },
+            "value": "3",
+            "centerRelative": {
+              "xPct": 25.357142857142854,
+              "yPct": 23.32978888888889
+            }
+          },
+          {
+            "targetId": 45,
+            "gridPosition": {
+              "row": 5,
+              "col": 5
+            },
+            "value": "4",
+            "centerRelative": {
+              "xPct": 25.357142857142854,
+              "yPct": 25.261385521885522
+            }
+          },
+          {
+            "targetId": 46,
+            "gridPosition": {
+              "row": 6,
+              "col": 5
+            },
+            "value": "5",
+            "centerRelative": {
+              "xPct": 25.357142857142854,
+              "yPct": 27.192982154882152
+            }
+          },
+          {
+            "targetId": 47,
+            "gridPosition": {
+              "row": 7,
+              "col": 5
+            },
+            "value": "6",
+            "centerRelative": {
+              "xPct": 25.357142857142854,
+              "yPct": 29.12457878787879
+            }
+          },
+          {
+            "targetId": 48,
+            "gridPosition": {
+              "row": 8,
+              "col": 5
+            },
+            "value": "7",
+            "centerRelative": {
+              "xPct": 25.357142857142854,
+              "yPct": 31.05617542087542
+            }
+          },
+          {
+            "targetId": 49,
+            "gridPosition": {
+              "row": 9,
+              "col": 5
+            },
+            "value": "8",
+            "centerRelative": {
+              "xPct": 25.357142857142854,
+              "yPct": 32.98777205387206
+            }
+          },
+          {
+            "targetId": 50,
+            "gridPosition": {
+              "row": 10,
+              "col": 5
+            },
+            "value": "9",
+            "centerRelative": {
+              "xPct": 25.357142857142854,
+              "yPct": 34.919368686868694
+            }
+          },
+          {
+            "targetId": 51,
+            "gridPosition": {
+              "row": 1,
+              "col": 6
+            },
+            "value": "0",
+            "centerRelative": {
+              "xPct": 27.976190476190478,
+              "yPct": 17.53499898989899
+            }
+          },
+          {
+            "targetId": 52,
+            "gridPosition": {
+              "row": 2,
+              "col": 6
+            },
+            "value": "1",
+            "centerRelative": {
+              "xPct": 27.976190476190478,
+              "yPct": 19.46659562289562
+            }
+          },
+          {
+            "targetId": 53,
+            "gridPosition": {
+              "row": 3,
+              "col": 6
+            },
+            "value": "2",
+            "centerRelative": {
+              "xPct": 27.976190476190478,
+              "yPct": 21.398192255892255
+            }
+          },
+          {
+            "targetId": 54,
+            "gridPosition": {
+              "row": 4,
+              "col": 6
+            },
+            "value": "3",
+            "centerRelative": {
+              "xPct": 27.976190476190478,
+              "yPct": 23.32978888888889
+            }
+          },
+          {
+            "targetId": 55,
+            "gridPosition": {
+              "row": 5,
+              "col": 6
+            },
+            "value": "4",
+            "centerRelative": {
+              "xPct": 27.976190476190478,
+              "yPct": 25.261385521885522
+            }
+          },
+          {
+            "targetId": 56,
+            "gridPosition": {
+              "row": 6,
+              "col": 6
+            },
+            "value": "5",
+            "centerRelative": {
+              "xPct": 27.976190476190478,
+              "yPct": 27.192982154882152
+            }
+          },
+          {
+            "targetId": 57,
+            "gridPosition": {
+              "row": 7,
+              "col": 6
+            },
+            "value": "6",
+            "centerRelative": {
+              "xPct": 27.976190476190478,
+              "yPct": 29.12457878787879
+            }
+          },
+          {
+            "targetId": 58,
+            "gridPosition": {
+              "row": 8,
+              "col": 6
+            },
+            "value": "7",
+            "centerRelative": {
+              "xPct": 27.976190476190478,
+              "yPct": 31.05617542087542
+            }
+          },
+          {
+            "targetId": 59,
+            "gridPosition": {
+              "row": 9,
+              "col": 6
+            },
+            "value": "8",
+            "centerRelative": {
+              "xPct": 27.976190476190478,
+              "yPct": 32.98777205387206
+            }
+          },
+          {
+            "targetId": 60,
+            "gridPosition": {
+              "row": 10,
+              "col": 6
+            },
+            "value": "9",
+            "centerRelative": {
+              "xPct": 27.976190476190478,
+              "yPct": 34.919368686868694
+            }
+          },
+          {
+            "targetId": 61,
+            "gridPosition": {
+              "row": 1,
+              "col": 7
+            },
+            "value": "0",
+            "centerRelative": {
+              "xPct": 30.5952380952381,
+              "yPct": 17.53499898989899
+            }
+          },
+          {
+            "targetId": 62,
+            "gridPosition": {
+              "row": 2,
+              "col": 7
+            },
+            "value": "1",
+            "centerRelative": {
+              "xPct": 30.5952380952381,
+              "yPct": 19.46659562289562
+            }
+          },
+          {
+            "targetId": 63,
+            "gridPosition": {
+              "row": 3,
+              "col": 7
+            },
+            "value": "2",
+            "centerRelative": {
+              "xPct": 30.5952380952381,
+              "yPct": 21.398192255892255
+            }
+          },
+          {
+            "targetId": 64,
+            "gridPosition": {
+              "row": 4,
+              "col": 7
+            },
+            "value": "3",
+            "centerRelative": {
+              "xPct": 30.5952380952381,
+              "yPct": 23.32978888888889
+            }
+          },
+          {
+            "targetId": 65,
+            "gridPosition": {
+              "row": 5,
+              "col": 7
+            },
+            "value": "4",
+            "centerRelative": {
+              "xPct": 30.5952380952381,
+              "yPct": 25.261385521885522
+            }
+          },
+          {
+            "targetId": 66,
+            "gridPosition": {
+              "row": 6,
+              "col": 7
+            },
+            "value": "5",
+            "centerRelative": {
+              "xPct": 30.5952380952381,
+              "yPct": 27.192982154882152
+            }
+          },
+          {
+            "targetId": 67,
+            "gridPosition": {
+              "row": 7,
+              "col": 7
+            },
+            "value": "6",
+            "centerRelative": {
+              "xPct": 30.5952380952381,
+              "yPct": 29.12457878787879
+            }
+          },
+          {
+            "targetId": 68,
+            "gridPosition": {
+              "row": 8,
+              "col": 7
+            },
+            "value": "7",
+            "centerRelative": {
+              "xPct": 30.5952380952381,
+              "yPct": 31.05617542087542
+            }
+          },
+          {
+            "targetId": 69,
+            "gridPosition": {
+              "row": 9,
+              "col": 7
+            },
+            "value": "8",
+            "centerRelative": {
+              "xPct": 30.5952380952381,
+              "yPct": 32.98777205387206
+            }
+          },
+          {
+            "targetId": 70,
+            "gridPosition": {
+              "row": 10,
+              "col": 7
+            },
+            "value": "9",
+            "centerRelative": {
+              "xPct": 30.5952380952381,
+              "yPct": 34.919368686868694
+            }
+          },
+          {
+            "targetId": 71,
+            "gridPosition": {
+              "row": 1,
+              "col": 8
+            },
+            "value": "0",
+            "centerRelative": {
+              "xPct": 33.214285714285715,
+              "yPct": 17.53499898989899
+            }
+          },
+          {
+            "targetId": 72,
+            "gridPosition": {
+              "row": 2,
+              "col": 8
+            },
+            "value": "1",
+            "centerRelative": {
+              "xPct": 33.214285714285715,
+              "yPct": 19.46659562289562
+            }
+          },
+          {
+            "targetId": 73,
+            "gridPosition": {
+              "row": 3,
+              "col": 8
+            },
+            "value": "2",
+            "centerRelative": {
+              "xPct": 33.214285714285715,
+              "yPct": 21.398192255892255
+            }
+          },
+          {
+            "targetId": 74,
+            "gridPosition": {
+              "row": 4,
+              "col": 8
+            },
+            "value": "3",
+            "centerRelative": {
+              "xPct": 33.214285714285715,
+              "yPct": 23.32978888888889
+            }
+          },
+          {
+            "targetId": 75,
+            "gridPosition": {
+              "row": 5,
+              "col": 8
+            },
+            "value": "4",
+            "centerRelative": {
+              "xPct": 33.214285714285715,
+              "yPct": 25.261385521885522
+            }
+          },
+          {
+            "targetId": 76,
+            "gridPosition": {
+              "row": 6,
+              "col": 8
+            },
+            "value": "5",
+            "centerRelative": {
+              "xPct": 33.214285714285715,
+              "yPct": 27.192982154882152
+            }
+          },
+          {
+            "targetId": 77,
+            "gridPosition": {
+              "row": 7,
+              "col": 8
+            },
+            "value": "6",
+            "centerRelative": {
+              "xPct": 33.214285714285715,
+              "yPct": 29.12457878787879
+            }
+          },
+          {
+            "targetId": 78,
+            "gridPosition": {
+              "row": 8,
+              "col": 8
+            },
+            "value": "7",
+            "centerRelative": {
+              "xPct": 33.214285714285715,
+              "yPct": 31.05617542087542
+            }
+          },
+          {
+            "targetId": 79,
+            "gridPosition": {
+              "row": 9,
+              "col": 8
+            },
+            "value": "8",
+            "centerRelative": {
+              "xPct": 33.214285714285715,
+              "yPct": 32.98777205387206
+            }
+          },
+          {
+            "targetId": 80,
+            "gridPosition": {
+              "row": 10,
+              "col": 8
+            },
+            "value": "9",
+            "centerRelative": {
+              "xPct": 33.214285714285715,
+              "yPct": 34.919368686868694
+            }
+          }
+        ]
+      },
+      {
+        "blockId": "questions",
+        "dbColumnBinding": "responses",
+        "blockType": "GRID_MCQ",
+        "dimensions": {
+          "rows": 10,
+          "cols": 4,
+          "isColumnMajor": false
+        },
+        "boundsRelative": {
+          "xPct": 52.85714285714286,
+          "yPct": 49.406343434343434,
+          "widthPct": 13.095238095238097,
+          "heightPct": 19.31596632996633
+        },
+        "targets": [
+          {
+            "targetId": 1,
+            "gridPosition": {
+              "row": 1,
+              "col": 1
+            },
+            "value": "A",
+            "centerRelative": {
+              "xPct": 56.785714285714285,
+              "yPct": 50.372141750841756
+            }
+          },
+          {
+            "targetId": 2,
+            "gridPosition": {
+              "row": 1,
+              "col": 2
+            },
+            "value": "B",
+            "centerRelative": {
+              "xPct": 59.404761904761905,
+              "yPct": 50.372141750841756
+            }
+          },
+          {
+            "targetId": 3,
+            "gridPosition": {
+              "row": 1,
+              "col": 3
+            },
+            "value": "C",
+            "centerRelative": {
+              "xPct": 62.023809523809526,
+              "yPct": 50.372141750841756
+            }
+          },
+          {
+            "targetId": 4,
+            "gridPosition": {
+              "row": 1,
+              "col": 4
+            },
+            "value": "D",
+            "centerRelative": {
+              "xPct": 64.64285714285715,
+              "yPct": 50.372141750841756
+            }
+          },
+          {
+            "targetId": 5,
+            "gridPosition": {
+              "row": 2,
+              "col": 1
+            },
+            "value": "A",
+            "centerRelative": {
+              "xPct": 56.785714285714285,
+              "yPct": 52.303738383838386
+            }
+          },
+          {
+            "targetId": 6,
+            "gridPosition": {
+              "row": 2,
+              "col": 2
+            },
+            "value": "B",
+            "centerRelative": {
+              "xPct": 59.404761904761905,
+              "yPct": 52.303738383838386
+            }
+          },
+          {
+            "targetId": 7,
+            "gridPosition": {
+              "row": 2,
+              "col": 3
+            },
+            "value": "C",
+            "centerRelative": {
+              "xPct": 62.023809523809526,
+              "yPct": 52.303738383838386
+            }
+          },
+          {
+            "targetId": 8,
+            "gridPosition": {
+              "row": 2,
+              "col": 4
+            },
+            "value": "D",
+            "centerRelative": {
+              "xPct": 64.64285714285715,
+              "yPct": 52.303738383838386
+            }
+          },
+          {
+            "targetId": 9,
+            "gridPosition": {
+              "row": 3,
+              "col": 1
+            },
+            "value": "A",
+            "centerRelative": {
+              "xPct": 56.785714285714285,
+              "yPct": 54.23533501683503
+            }
+          },
+          {
+            "targetId": 10,
+            "gridPosition": {
+              "row": 3,
+              "col": 2
+            },
+            "value": "B",
+            "centerRelative": {
+              "xPct": 59.404761904761905,
+              "yPct": 54.23533501683503
+            }
+          },
+          {
+            "targetId": 11,
+            "gridPosition": {
+              "row": 3,
+              "col": 3
+            },
+            "value": "C",
+            "centerRelative": {
+              "xPct": 62.023809523809526,
+              "yPct": 54.23533501683503
+            }
+          },
+          {
+            "targetId": 12,
+            "gridPosition": {
+              "row": 3,
+              "col": 4
+            },
+            "value": "D",
+            "centerRelative": {
+              "xPct": 64.64285714285715,
+              "yPct": 54.23533501683503
+            }
+          },
+          {
+            "targetId": 13,
+            "gridPosition": {
+              "row": 4,
+              "col": 1
+            },
+            "value": "A",
+            "centerRelative": {
+              "xPct": 56.785714285714285,
+              "yPct": 56.16693164983167
+            }
+          },
+          {
+            "targetId": 14,
+            "gridPosition": {
+              "row": 4,
+              "col": 2
+            },
+            "value": "B",
+            "centerRelative": {
+              "xPct": 59.404761904761905,
+              "yPct": 56.16693164983167
+            }
+          },
+          {
+            "targetId": 15,
+            "gridPosition": {
+              "row": 4,
+              "col": 3
+            },
+            "value": "C",
+            "centerRelative": {
+              "xPct": 62.023809523809526,
+              "yPct": 56.16693164983167
+            }
+          },
+          {
+            "targetId": 16,
+            "gridPosition": {
+              "row": 4,
+              "col": 4
+            },
+            "value": "D",
+            "centerRelative": {
+              "xPct": 64.64285714285715,
+              "yPct": 56.16693164983167
+            }
+          },
+          {
+            "targetId": 17,
+            "gridPosition": {
+              "row": 5,
+              "col": 1
+            },
+            "value": "A",
+            "centerRelative": {
+              "xPct": 56.785714285714285,
+              "yPct": 58.09852828282829
+            }
+          },
+          {
+            "targetId": 18,
+            "gridPosition": {
+              "row": 5,
+              "col": 2
+            },
+            "value": "B",
+            "centerRelative": {
+              "xPct": 59.404761904761905,
+              "yPct": 58.09852828282829
+            }
+          },
+          {
+            "targetId": 19,
+            "gridPosition": {
+              "row": 5,
+              "col": 3
+            },
+            "value": "C",
+            "centerRelative": {
+              "xPct": 62.023809523809526,
+              "yPct": 58.09852828282829
+            }
+          },
+          {
+            "targetId": 20,
+            "gridPosition": {
+              "row": 5,
+              "col": 4
+            },
+            "value": "D",
+            "centerRelative": {
+              "xPct": 64.64285714285715,
+              "yPct": 58.09852828282829
+            }
+          },
+          {
+            "targetId": 21,
+            "gridPosition": {
+              "row": 6,
+              "col": 1
+            },
+            "value": "A",
+            "centerRelative": {
+              "xPct": 56.785714285714285,
+              "yPct": 60.03012491582492
+            }
+          },
+          {
+            "targetId": 22,
+            "gridPosition": {
+              "row": 6,
+              "col": 2
+            },
+            "value": "B",
+            "centerRelative": {
+              "xPct": 59.404761904761905,
+              "yPct": 60.03012491582492
+            }
+          },
+          {
+            "targetId": 23,
+            "gridPosition": {
+              "row": 6,
+              "col": 3
+            },
+            "value": "C",
+            "centerRelative": {
+              "xPct": 62.023809523809526,
+              "yPct": 60.03012491582492
+            }
+          },
+          {
+            "targetId": 24,
+            "gridPosition": {
+              "row": 6,
+              "col": 4
+            },
+            "value": "D",
+            "centerRelative": {
+              "xPct": 64.64285714285715,
+              "yPct": 60.03012491582492
+            }
+          },
+          {
+            "targetId": 25,
+            "gridPosition": {
+              "row": 7,
+              "col": 1
+            },
+            "value": "A",
+            "centerRelative": {
+              "xPct": 56.785714285714285,
+              "yPct": 61.96172154882156
+            }
+          },
+          {
+            "targetId": 26,
+            "gridPosition": {
+              "row": 7,
+              "col": 2
+            },
+            "value": "B",
+            "centerRelative": {
+              "xPct": 59.404761904761905,
+              "yPct": 61.96172154882156
+            }
+          },
+          {
+            "targetId": 27,
+            "gridPosition": {
+              "row": 7,
+              "col": 3
+            },
+            "value": "C",
+            "centerRelative": {
+              "xPct": 62.023809523809526,
+              "yPct": 61.96172154882156
+            }
+          },
+          {
+            "targetId": 28,
+            "gridPosition": {
+              "row": 7,
+              "col": 4
+            },
+            "value": "D",
+            "centerRelative": {
+              "xPct": 64.64285714285715,
+              "yPct": 61.96172154882156
+            }
+          },
+          {
+            "targetId": 29,
+            "gridPosition": {
+              "row": 8,
+              "col": 1
+            },
+            "value": "A",
+            "centerRelative": {
+              "xPct": 56.785714285714285,
+              "yPct": 63.89331818181818
+            }
+          },
+          {
+            "targetId": 30,
+            "gridPosition": {
+              "row": 8,
+              "col": 2
+            },
+            "value": "B",
+            "centerRelative": {
+              "xPct": 59.404761904761905,
+              "yPct": 63.89331818181818
+            }
+          },
+          {
+            "targetId": 31,
+            "gridPosition": {
+              "row": 8,
+              "col": 3
+            },
+            "value": "C",
+            "centerRelative": {
+              "xPct": 62.023809523809526,
+              "yPct": 63.89331818181818
+            }
+          },
+          {
+            "targetId": 32,
+            "gridPosition": {
+              "row": 8,
+              "col": 4
+            },
+            "value": "D",
+            "centerRelative": {
+              "xPct": 64.64285714285715,
+              "yPct": 63.89331818181818
+            }
+          },
+          {
+            "targetId": 33,
+            "gridPosition": {
+              "row": 9,
+              "col": 1
+            },
+            "value": "A",
+            "centerRelative": {
+              "xPct": 56.785714285714285,
+              "yPct": 65.82491481481482
+            }
+          },
+          {
+            "targetId": 34,
+            "gridPosition": {
+              "row": 9,
+              "col": 2
+            },
+            "value": "B",
+            "centerRelative": {
+              "xPct": 59.404761904761905,
+              "yPct": 65.82491481481482
+            }
+          },
+          {
+            "targetId": 35,
+            "gridPosition": {
+              "row": 9,
+              "col": 3
+            },
+            "value": "C",
+            "centerRelative": {
+              "xPct": 62.023809523809526,
+              "yPct": 65.82491481481482
+            }
+          },
+          {
+            "targetId": 36,
+            "gridPosition": {
+              "row": 9,
+              "col": 4
+            },
+            "value": "D",
+            "centerRelative": {
+              "xPct": 64.64285714285715,
+              "yPct": 65.82491481481482
+            }
+          },
+          {
+            "targetId": 37,
+            "gridPosition": {
+              "row": 10,
+              "col": 1
+            },
+            "value": "A",
+            "centerRelative": {
+              "xPct": 56.785714285714285,
+              "yPct": 67.75651144781146
+            }
+          },
+          {
+            "targetId": 38,
+            "gridPosition": {
+              "row": 10,
+              "col": 2
+            },
+            "value": "B",
+            "centerRelative": {
+              "xPct": 59.404761904761905,
+              "yPct": 67.75651144781146
+            }
+          },
+          {
+            "targetId": 39,
+            "gridPosition": {
+              "row": 10,
+              "col": 3
+            },
+            "value": "C",
+            "centerRelative": {
+              "xPct": 62.023809523809526,
+              "yPct": 67.75651144781146
+            }
+          },
+          {
+            "targetId": 40,
+            "gridPosition": {
+              "row": 10,
+              "col": 4
+            },
+            "value": "D",
+            "centerRelative": {
+              "xPct": 64.64285714285715,
+              "yPct": 67.75651144781146
+            }
+          }
+        ]
+      }
+    ]
+  }
+}

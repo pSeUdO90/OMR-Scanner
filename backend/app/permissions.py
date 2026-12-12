@@ -1,11 +1,14 @@
 from __future__ import annotations
 
 import json
+from fastapi import Depends, HTTPException, Request
 
 from sqlalchemy.orm import Session
 
 from .models import AppSettings, AppUser
 from .settings_store import get_settings
+from .database import get_db
+from .security import get_current_user
 
 APP_TABS = [
     ("dashboard", "Dashboard"),
@@ -82,6 +85,8 @@ def save_role_permissions(db: Session, payload: dict) -> dict[str, dict[str, lis
 
 
 def permissions_for_user(user: AppUser, db: Session) -> dict[str, list[str]]:
+    if user.role == "teacher":
+        return {"question_bank": ["view", "tag"]}
     matrix = load_role_permissions(db)
     role = user.role if user.role in matrix else "user"
     return matrix.get(role) or default_permissions()["user"]
@@ -90,3 +95,43 @@ def permissions_for_user(user: AppUser, db: Session) -> dict[str, list[str]]:
 def user_can(user: AppUser, tab: str, action: str, db: Session) -> bool:
     granted = permissions_for_user(user, db).get(tab) or []
     return action in granted
+
+
+def require_resource_permission(request: Request, user: AppUser = Depends(get_current_user), db: Session = Depends(get_db)) -> None:
+    """Authorize shared resources for the screens that actually use them."""
+    parts = request.url.path.strip('/').split('/')
+    resource = parts[1]
+    action = "view" if request.method in ("GET", "HEAD") else "delete" if request.method == "DELETE" else "edit"
+    tabs = [resource]
+    if resource == "layouts" and request.method == "POST" and parts[2:] == ["studio", "blank-sheet.pdf"]:
+        # A draft PDF renders the supplied snapshot without editing saved layouts.
+        action = "view"
+    if resource == 'classes':
+        tabs = ['students','exams','subjects'] if action == 'view' else ['students']
+    elif resource == 'exam-templates':
+        tabs = ['exams']
+    if resource == "syllabus":
+        tabs = ["subjects", "exams", "reports", "students"] if action == "view" else ["subjects"]
+    if resource == "students" and request.method == "GET" and len(parts) == 2:
+        tabs = ["students", "exams", "evaluation", "dashboard"]
+    elif resource == "subjects" and request.method == "GET":
+        tabs = ["subjects", "exams", "layouts"]
+    elif resource == "layouts" and request.method == "GET":
+        tabs = ["layouts", "exams", "evaluation"]
+    elif resource == "exams":
+        operation = parts[3] if len(parts) > 3 else ""
+        if operation.startswith("results"):
+            tabs = ["reports"]
+        elif operation in ("publish", "audit"):
+            tabs = ["reports"]
+            action = "edit"
+        elif operation == "roster":
+            tabs = ["exams", "evaluation", "reports"] if action == "view" else ["exams", "evaluation"]
+        elif operation in ("sheets", "process-omr", "evaluate", "answer-key", "grace", "reset-omr", "sample-sheet"):
+            tabs = ["evaluation"]
+            if "bulk-delete" in parts or operation == "reset-omr":
+                action = "delete"
+        elif action == "view":
+            tabs = ["exams", "evaluation", "reports", "dashboard"]
+    if not any(user_can(user, tab, action, db) for tab in tabs):
+        raise HTTPException(403, f"You do not have permission to {action} this resource")
