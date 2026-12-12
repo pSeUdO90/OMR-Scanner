@@ -34,8 +34,44 @@ have their own versions.
 On the LAN host, keep `Start OMR LAN.bat` and `OMR Port.txt` beside `OMR.exe`.
 If the batch came from an older release that used port `5180`, replace it
 with the current batch. Upgrades preserve the host's batch and settings
-instead of enabling LAN mode on every computer. After restarting OMR, the
-other computers connect to the host IP and the port in `OMR Port.txt`.
+instead of enabling LAN mode on every computer. After restarting OMR, use
+the URL shown under **Other PCs** in the host's launcher. It includes the
+host's detected IPv4 address and the running port from `OMR Port.txt`.
+
+### Publish a software update from Windows
+
+1. Change `release.json` to the next version and describe the changes in
+   `features`. Stage the files you want to ship, including any new source files
+   and `release.json`. The publisher uses that staged selection; if nothing
+   is staged, it shows the modified tracked files and any new publisher files
+   for review. Other new files must be staged explicitly.
+2. From your signed-in PowerShell, run `& '.\Publish OMR Update.bat'`.
+   Type the displayed version tag
+   to confirm. If GitHub CLI is not signed in, run
+   `gh auth login --hostname github.com --git-protocol https --web` yourself.
+   If Git has no commit author, the batch also asks for a name and email and
+   saves them for this repository only.
+3. The publisher builds and tests an isolated snapshot of the reviewed Git
+   tree. It commits and pushes that exact tree and tag, uploads the update,
+   verifies the assets, and updates only the `software` entry on `main` in the
+   release repository. Running it again after an interrupted publish reuses the
+   verified build; it will not overwrite a different package with the same tag.
+4. On the main PC, use **Check for Updates** to confirm the new version is
+   offered. PCs accessing OMR through that host do not install it separately.
+
+Use `& '.\Publish OMR Update.bat' --check` to preview the selection, or
+`& '.\Publish OMR Update.bat' --build-only` to build explicitly staged or
+committed source without committing, tagging, or publishing. Verified
+software-only packages live under `.omr-releases`; temporary build and test
+installations are removed. A new copy of the full setup is not built.
+
+The batch uses the existing Windows packaging tools on the release PC and the
+Python 3.12 environment with `backend/requirements.txt` installed. On another
+build PC, set `OMR_RELEASE_PYTHON` if needed and use `--toolkit`, `--setup-source`,
+and `--runtime` to point to that PC's Windows compiler inputs and portable
+Python runtime. See `--help` for the options.
+
+### Catalog format
 
 Publish the Windows package and `omr-update.json` together as a stable release
 tagged `v<version>` in the configured repository. Commit the catalog to the

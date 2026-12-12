@@ -47,18 +47,58 @@ def test_invalid_port_is_not_silently_replaced(launcher, tmp_path, value):
         launcher.startup_port(tmp_path)
 
 
+def test_lan_addresses_ignore_unusable_and_duplicate_entries(launcher, monkeypatch):
+    def network_query(args, **kwargs):
+        assert "NetworkCategory -eq Private" in args[-1]
+        assert "-AddressState Preferred" in args[-1]
+        assert kwargs["timeout"] == 5
+        return subprocess.CompletedProcess(args, 0, stdout=(
+            "192.168.10.5\r\n127.0.0.1\r\n192.168.2.18\r\n169.254.1.2\r\n"
+            "192.168.10.5\r\n::1\r\n0.0.0.0\r\n224.0.0.1\r\nnot an address\r\n"
+        ))
+
+    monkeypatch.setattr(launcher.subprocess, "run", network_query)
+    assert launcher.lan_ipv4_addresses() == ("192.168.2.18", "192.168.10.5")
+
+
+def test_failed_address_lookup_keeps_the_local_launcher_available(launcher, monkeypatch, tmp_path):
+    def timed_out(args, **kwargs):
+        raise subprocess.TimeoutExpired(args, kwargs["timeout"])
+
+    monkeypatch.setattr(launcher.subprocess, "run", timed_out)
+    assert launcher.lan_ipv4_addresses() == ()
+    detail = launcher.server_details("http://127.0.0.1:5175/", tmp_path, True, ())
+    assert "No LAN IPv4 address detected" in detail
+    assert detail.startswith("http://127.0.0.1:5175/")
+
+
+def test_local_only_server_does_not_query_or_show_lan_addresses(launcher, monkeypatch, tmp_path):
+    url = "http://127.0.0.1:5175/"
+    monkeypatch.setattr(launcher, "start", lambda port: (url, tmp_path))
+    monkeypatch.setattr(launcher, "state", lambda: {"lan": False})
+    monkeypatch.setattr(launcher, "lan_ipv4_addresses", lambda: pytest.fail("No network lookup in local-only mode"))
+    assert launcher.start_for_window(5175) == (url, tmp_path, False, ())
+    assert "Other PCs" not in launcher.server_details(url, tmp_path, False)
+
+
+def test_lan_links_use_the_running_server_port(launcher, monkeypatch, tmp_path):
+    url = "http://127.0.0.1:5176/"
+    addresses = ("192.168.2.18", "192.168.10.5")
+    monkeypatch.setattr(launcher, "start", lambda port: (url, tmp_path))
+    monkeypatch.setattr(launcher, "state", lambda: {"lan": True})
+    monkeypatch.setattr(launcher, "lan_ipv4_addresses", lambda: addresses)
+    result = launcher.start_for_window(5175)
+    assert result == (url, tmp_path, True, addresses)
+    assert launcher.server_details(*result).splitlines()[-1] == (
+        "Other PCs: http://192.168.2.18:5176/, http://192.168.10.5:5176/"
+    )
+
+
 def test_launcher_starts_and_stops_the_batch_and_its_server(launcher, monkeypatch, tmp_path):
     from app import machine_license
 
-    address = subprocess.check_output([
-        "powershell.exe", "-NoProfile", "-NonInteractive", "-Command",
-        "$ips = @(Get-NetConnectionProfile | Where-Object NetworkCategory -eq Private | "
-        "ForEach-Object { Get-NetIPAddress -InterfaceIndex $_.InterfaceIndex -AddressFamily IPv4 "
-        "-AddressState Preferred -ErrorAction SilentlyContinue } | "
-        "Where-Object { $_.IPAddress -notmatch '^(169\\.254\\.|127\\.)' }); "
-        "if ($ips.Count) { $ips[0].IPAddress }",
-    ], text=True, timeout=20).strip()
-    if not address:
+    addresses = launcher.lan_ipv4_addresses()
+    if not addresses:
         pytest.skip("No active Private network to test LAN startup")
     try:
         subprocess.run([sys.executable, "-I", "-B", "-c", "import uvicorn"],
@@ -91,7 +131,10 @@ def test_launcher_starts_and_stops_the_batch_and_its_server(launcher, monkeypatc
     (program / "OMR Port.txt").write_text(f"{port}\n", encoding="utf-8")
     assert launcher.startup_port(program) == port
     try:
-        assert launcher.start(launcher.startup_port(program)) == (f"http://127.0.0.1:{port}/", data)
+        result = launcher.start_for_window(launcher.startup_port(program))
+        assert result[:3] == (f"http://127.0.0.1:{port}/", data, True)
+        address = addresses[0]
+        assert f"http://{address}:{port}/" in launcher.server_details(*result)
         conn = http.client.HTTPConnection(address, port, timeout=5)
         try:
             conn.request("GET", "/api/health")

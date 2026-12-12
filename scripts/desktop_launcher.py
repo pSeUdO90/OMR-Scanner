@@ -5,6 +5,7 @@ import argparse
 import ctypes
 from ctypes import wintypes
 import hashlib
+import ipaddress
 import json
 import os
 from pathlib import Path
@@ -14,6 +15,7 @@ import subprocess
 import sys
 import threading
 import time
+import urllib.parse
 import urllib.request
 import webbrowser
 
@@ -120,6 +122,46 @@ def lan_enabled(root):
     return (root / LAN_STARTER).is_file()
 
 
+def lan_ipv4_addresses():
+    """List usable addresses on the same Windows Private networks as the LAN batch."""
+    powershell = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32/WindowsPowerShell/v1.0/powershell.exe"
+    command = (
+        "Get-NetConnectionProfile | Where-Object NetworkCategory -eq Private | "
+        "ForEach-Object { Get-NetIPAddress -InterfaceIndex $_.InterfaceIndex -AddressFamily IPv4 "
+        "-AddressState Preferred -ErrorAction SilentlyContinue } | Select-Object -ExpandProperty IPAddress"
+    )
+    try:
+        result = subprocess.run(
+            [str(powershell), "-NoProfile", "-NonInteractive", "-Command", command],
+            check=True, capture_output=True, encoding="ascii", errors="replace", timeout=5,
+            creationflags=0x08000000,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return ()
+    addresses = set()
+    for line in result.stdout.splitlines():
+        try:
+            address = ipaddress.IPv4Address(line.strip())
+        except ValueError:
+            continue
+        if not (address.is_loopback or address.is_link_local or address.is_unspecified
+                or address.is_multicast or address.is_reserved):
+            addresses.add(address)
+    return tuple(str(address) for address in sorted(addresses))
+
+
+def server_details(url, data, shared, addresses=()):
+    detail = f"{url}\nData folder: {data}"
+    if shared:
+        port = urllib.parse.urlsplit(url).port
+        if addresses and port is not None:
+            urls = ", ".join(f"http://{address}:{port}/" for address in addresses)
+            detail += "\nOther PCs: " + urls
+        else:
+            detail += "\nOther PCs: No LAN IPv4 address detected on a Windows Private network."
+    return detail
+
+
 def startup_port(root):
     port_file = root / "OMR Port.txt"
     try:
@@ -135,8 +177,10 @@ def startup_port(root):
     return port
 
 
-def server_command(root, interpreter, port, env):
-    if lan_enabled(root):
+def server_command(root, interpreter, port, env, *, shared=None):
+    if shared is None:
+        shared = lan_enabled(root)
+    if shared:
         env.update(OMR_LAN_PYTHON=str(interpreter), OMR_LAN_PORT=str(port))
         cmd = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32" / "cmd.exe"
         # CALL lets cmd accept the quoted, fixed batch name after /c.
@@ -153,10 +197,11 @@ def start(port):
     if saved:
         return saved["url"], Path(saved["data"])
     data = configured_data_root(ROOT)
+    shared = lan_enabled(ROOT)
     with socket.socket() as test:
         try:
             test.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
-            test.bind(("0.0.0.0" if lan_enabled(ROOT) else "127.0.0.1", port))
+            test.bind(("0.0.0.0" if shared else "127.0.0.1", port))
         except OSError:
             raise ValueError(f"Port {port} is in use. Close the other OMR server before starting this copy.") from None
     sys.path.insert(0, str(ROOT / "scripts"))
@@ -173,10 +218,11 @@ def start(port):
         interpreter = ROOT / "runtime/python.exe"
         if not interpreter.exists():
             interpreter = Path(sys.executable).with_name("python.exe")
-        child = subprocess.Popen(server_command(ROOT, interpreter, port, env), cwd=ROOT, env=env,
+        child = subprocess.Popen(server_command(ROOT, interpreter, port, env, shared=shared), cwd=ROOT, env=env,
                                  stdout=output, stderr=output, creationflags=0x08000000)
     url = f"http://127.0.0.1:{port}/"
-    STATE.write_text(json.dumps({"pid": child.pid, "created": creation(child.pid), "url": url, "data": str(data)}), encoding="utf-8")
+    STATE.write_text(json.dumps({"pid": child.pid, "created": creation(child.pid), "url": url,
+                                 "data": str(data), "lan": shared}), encoding="utf-8")
     for _ in range(300):
         if child.poll() is not None:
             STATE.unlink(missing_ok=True)
@@ -189,6 +235,14 @@ def start(port):
             time.sleep(.1)
     stop()
     raise RuntimeError("OMR startup timed out. Read " + str(log))
+
+
+def start_for_window(port):
+    url, data = start(port)
+    # Older saved states have no LAN flag. New states report how the process
+    # was started, even if the LAN batch is added or removed while it runs.
+    shared = (state() or {}).get("lan", lan_enabled(ROOT))
+    return url, data, shared, lan_ipv4_addresses() if shared else ()
 
 
 def apply_app_icon(window):
@@ -563,7 +617,7 @@ def run_window(port, no_browser):
         approval_controls.pack_forget()
         server_title.set("Starting OMR…")
         server_detail.set("Preparing the local service.")
-        work("boot", lambda: start(port))
+        work("boot", lambda: start_for_window(port))
 
     def open_omr():
         if url and state():
@@ -775,13 +829,9 @@ def run_window(port, no_browser):
                                       else "The selected updates were not installed.")
                     messagebox.showerror("OMR Update", str(value), parent=window)
             elif operation == "boot":
-                url, data = value
-                shared = lan_enabled(ROOT)
+                url, data, shared, addresses = value
                 server_title.set("OMR is running · Local network enabled" if shared else "OMR is running")
-                detail = url + "\nData folder: " + str(data)
-                if shared:
-                    detail += f"\nOther PCs: open http://<this PC's IPv4 address>:{port} on the same network."
-                server_detail.set(detail)
+                server_detail.set(server_details(url, data, shared, addresses))
                 if not no_browser:
                     try:
                         webbrowser.open(url)

@@ -1,6 +1,6 @@
 {
   "product": "OMR Software",
   "display_name": "GV OMR App - Designed by SID",
-  "version": "2026.003",
-  "features": "Windows LAN startup uses the host's OMR Port.txt. The updater supports sequential release versions and preserves existing data and activation settings."
+  "version": "2026.004",
+  "features": "The Windows LAN launcher shows the main computer's IPv4 address and the running OMR port so other PCs know which URL to open."
 }

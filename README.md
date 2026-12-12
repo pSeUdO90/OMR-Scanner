@@ -34,7 +34,7 @@ In another terminal, run `npm.cmd --prefix frontend run dev`.
 
 On the main PC only, put **Start OMR LAN.bat** beside `OMR.exe` (or `Start OMR.cmd`). With the LAN-aware launcher, start OMR normally: the launcher starts the batch automatically and stops it when OMR closes. Both startup methods use the port in `OMR Port.txt`, or `5175` if the file is absent. On older installations, run the batch directly and leave its window open, or install the matching `scripts/desktop_launcher.py` to enable automatic startup. Close any running OMR before switching modes. Remove the batch from the program folder and restart to return to localhost-only mode.
 
-Connect the other computers to the same trusted private network and open `http://<main-PC-IPv4>:<port>` in a browser. Use `ipconfig` on the main PC to find its address. All users work with the main PC's configured data folder; the other two computers do not run the batch. If Windows Firewall blocks access, run this once in Administrator PowerShell from the host's OMR program folder:
+Connect the other computers to the same trusted private network and open the URL shown under **Other PCs** in the main PC's launcher. If more than one address is shown, use the one on the network those PCs share. All users work with the main PC's configured data folder; the other two computers do not run the batch. If Windows Firewall blocks access, run this once in Administrator PowerShell from the host's OMR program folder:
 
 ```powershell
 $port = if (Test-Path -LiteralPath 'OMR Port.txt') { [int](Get-Content -LiteralPath 'OMR Port.txt' -Raw) } else { 5175 }
