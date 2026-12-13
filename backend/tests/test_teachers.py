@@ -124,17 +124,19 @@ def test_teacher_input_validation_and_failed_edit_keeps_record(admin, classes):
 
 def test_exam_teacher_matching_and_reference_helper(admin, classes):
     first, second = classes
-    whole_class = create_teacher(admin, "Whole class", [assignment(first), assignment(first, "A")])
+    whole_class = create_teacher(admin, "Whole class", [assignment(first), assignment(first, "A"), assignment(second, "A")])
     section_a = create_teacher(admin, "A only", [assignment(first, "A")])
     section_b = create_teacher(admin, "B only", [assignment(first, "B")])
-    create_teacher(admin, "Different class A", [assignment(second, "A")])
+    other_a = create_teacher(admin, "Different class A", [assignment(second, "A")])
     inactive = create_teacher(admin, "Inactive section B", [assignment(second, "B"), assignment(first, "A")])
     assert admin.put(f"{TEACHERS}/{inactive['id']}/status", json={"is_active": False}).status_code == 200
     create_teacher(admin, "Unassigned teacher")
 
     with SessionLocal() as db:
-        def ids(class_name, section):
-            ids = [row.id for row in assigned_teachers_for_exam(db, Exam(class_name=class_name, section=section))]
+        def ids(class_name, section, class_names=None):
+            ids = [row.id for row in assigned_teachers_for_exam(
+                db, Exam(class_name=class_name, class_names=class_names, section=section)
+            )]
             assert len(ids) == len(set(ids))
             return set(ids)
 
@@ -145,6 +147,7 @@ def test_exam_teacher_matching_and_reference_helper(admin, classes):
         }
         assert ids(first["name"], "Unregistered section") == {whole_class["id"]}
         assert ids("", "A") == ids("Unregistered class", "A") == set()
+        assert ids("", "A", [first["name"], second["name"]]) == {whole_class["id"], section_a["id"], other_a["id"]}
         assert teacher_assignments_reference(db, first["id"])
         assert teacher_assignments_reference(db, second["id"], second["sections"]["B"])
         assert not teacher_assignments_reference(db, first["id"], second["sections"]["B"])

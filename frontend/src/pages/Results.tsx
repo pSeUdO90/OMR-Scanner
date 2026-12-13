@@ -164,12 +164,13 @@ export default function Results() {
       </div>}
       <div className="card">
         <h3>Rank list</h3>
+        {!data.published && <p className="muted">Student scorecards become available after the results are published.</p>}
         <table>
           <thead>
             <tr>
               <th>Rank</th><th>Roll no</th><th>Name</th><th>R</th><th>W</th><th>L</th><th>Score</th><th>%</th>
               {data.subjects.map((s) => <th key={s.subject_name}>{s.subject_name} R/W/L</th>)}
-              {data.published && <th>Student scorecard</th>}
+              <th>Student scorecard</th>
             </tr>
           </thead>
           <tbody>
@@ -184,7 +185,7 @@ export default function Results() {
                     const sub = bySubject.get(s.subject_name);
                     return <td key={s.subject_name}>{sub ? `${sub.right}/${sub.wrong}/${sub.left}` : "—"}</td>;
                   })}
-                  {data.published && <td><Link to={`/exams/${id}/scorecards/${r.sheet_id}`} aria-label={`Scorecard for ${r.name}`}>Open</Link></td>}
+                  <td>{data.published ? <Link to={`/exams/${id}/scorecards/${r.sheet_id}`} aria-label={`Scorecard for ${r.name}`}>Open</Link> : "Not published"}</td>
                 </tr>
               );
             })}

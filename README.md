@@ -76,10 +76,11 @@ Grayscale PNG storage is the default to preserve faint marks. **Black & white (s
 ### Teacher and student workflows
 
 - **Master → Teachers**: add teachers and assign them to whole classes or individual sections. The exam roster shows the active teachers for its class and sections. Teaching assignments and sign-in permissions are managed separately.
-- **Exams → Exam roster**: save the expected students from the exam’s class, sections, and batch. Confirm genuine absences and review missing, duplicate, or out-of-roster scans before publishing. Until a roster is saved, existing exams keep their previous publish behavior.
+- **Exams → Assignment**: check one or more classes. You can also filter by sections and batch. Leaving all class boxes unchecked means all classes.
+- **Exams → Exam roster**: save the expected students from the exam’s selected classes, sections, and batch. Confirm genuine absences and review missing, duplicate, or out-of-roster scans before publishing. Until a roster is saved, existing exams keep their previous publish behavior.
 - **Evaluation**: review exceptions against the original scan and detected marks, and retry selected scans.
 - **Exams → Question Bank**: maintain reusable multiple-choice questions by syllabus chapter, topic, or subtopic. Keep questions in the bank until you are ready to use them; saving a question does not change any exam or scores.
-- **Results**: staff can open a printable student scorecard after publication. Staff with permission to publish can also review marking and release history.
+- **Results**: **Export RWL Excel** includes a **Rank list summary** worksheet with combined `R/W/L` columns per subject. After publication, the web rank list and Excel summary both link to printable student scorecards. Excel links open the OMR server used to download the workbook and require sign-in with report access. Staff with permission to publish can also review marking and release history.
 
 For deployments using signed Windows device approval, see the [email approval setup](docs/Device-Approval.md).
 

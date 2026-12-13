@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { api, Exam } from "../api";
+import { classAssignmentLabel } from "../academics";
 import { ViewLink } from "../components/ActionButtons";
 import { Icon, iconPaths } from "../components/Icons";
 import PageTitle from "../components/PageTitle";
@@ -44,8 +45,8 @@ export default function Reports() {
             <p className="muted">
               {exam.exam_type}
               {exam.batch ? ` · Batch ${exam.batch}` : ""}
-              {exam.class_name ? ` · Class ${exam.class_name}` : ""}
-              {exam.section ? ` · Section ${exam.section}` : ""}
+              {` · ${classAssignmentLabel(exam)}`}
+              {exam.section ? ` · Sections ${exam.section}` : ""}
               {exam.test_id ? ` · Test ID ${exam.test_id}` : ""}
               {" · "}{exam.evaluated_count}/{exam.sheet_count} sheets scored
             </p>

@@ -1,6 +1,7 @@
 import { FormEvent, useEffect, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { api, Exam, Layout, Student, Subject } from "../api";
+import { classAssignmentLabel } from "../academics";
 import { DeleteButton, EditButton } from "../components/ActionButtons";
 import { useConfirm } from "../components/ConfirmProvider";
 import ExamForm, { ExamFormState, examToForm } from "../components/ExamForm";
@@ -96,8 +97,8 @@ export default function ExamDetail() {
       <PageTitle icon="exams">{exam.name}</PageTitle>
       <p className="muted">
         {exam.exam_type} · {exam.exam_date}
-        {exam.class_name ? ` · Class ${exam.class_name}` : ""}
-        {exam.section ? `-${exam.section}` : ""}
+        {` · ${classAssignmentLabel(exam)}`}
+        {exam.section ? ` · Sections ${exam.section}` : ""}
         {exam.batch ? ` · Batch ${exam.batch}` : ""}
         {exam.test_id ? ` · Test ID ${exam.test_id}` : ""}
         {exam.test_no ? ` · Test No ${exam.test_no}` : ""}

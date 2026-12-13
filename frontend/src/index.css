@@ -695,6 +695,7 @@ th, td { text-align: left; padding: 0.5rem 0.4rem; border-bottom: 1px solid var(
 }
 .exam-form-actions { margin: 0.15rem 0 0; }
 .exam-form-actions button { width: auto; }
+.exam-assignment-field { display: flex; flex-direction: column; gap: 6px; }
 .check-dropdown { position: relative; }
 .check-dropdown-toggle {
   display: flex;
@@ -709,6 +710,8 @@ th, td { text-align: left; padding: 0.5rem 0.4rem; border-bottom: 1px solid var(
   font-weight: 400;
   padding: 0.55rem 0.65rem;
 }
+.check-dropdown-toggle span:first-child { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.check-dropdown-toggle span:last-child { flex: 0 0 auto; margin-left: 0.4rem; }
 .check-dropdown-menu {
   position: absolute;
   z-index: 8;
@@ -731,7 +734,7 @@ th, td { text-align: left; padding: 0.5rem 0.4rem; border-bottom: 1px solid var(
   color: var(--ink);
   padding: 0.2rem 0;
 }
-.check-dropdown-menu input { width: auto; accent-color: #10BBC3; }
+.exam-form .check-dropdown-menu input { width: auto; min-height: 0; accent-color: #10BBC3; }
 .key-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(min(100%, 270px), 1fr));

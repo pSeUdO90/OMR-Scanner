@@ -9,7 +9,7 @@ from fastapi import HTTPException
 from sqlalchemy import ForeignKey, String, Text
 from sqlalchemy.orm import Mapped, Session, mapped_column, relationship
 
-from .academic import key
+from .academic import exam_classes, key
 from .database import Base
 from .models import Exam, ExamSheet
 from .scoring import assigned_students, parse_csv_values
@@ -39,11 +39,14 @@ class ExamRosterMember(Base):
 
 
 def _scope(exam: Exam) -> str:
-    return json.dumps([exam.class_name or "", sorted(set(parse_csv_values(exam.section))), exam.batch or ""])
+    classes = sorted(set(exam_classes(exam)))
+    # Keep the existing snapshot format for zero or one class.
+    class_scope = classes if len(classes) > 1 else (classes or [""])[0]
+    return json.dumps([class_scope, sorted(set(parse_csv_values(exam.section))), exam.batch or ""])
 
 
 def _scoped(exam: Exam) -> bool:
-    return bool(key(exam.class_name) or parse_csv_values(exam.section) or key(exam.batch))
+    return bool(exam_classes(exam) or parse_csv_values(exam.section) or key(exam.batch))
 
 
 def _roster_students(db: Session, exam: Exam):

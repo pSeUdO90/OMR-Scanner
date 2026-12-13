@@ -61,9 +61,9 @@ def test_scanned_upload_process_evaluate_publish_and_export(tmp_path, options):
     config = {"studio": True, "studio_blocks": blocks, "studio_geometry": {}, "total_questions": 20,
               "studio_config": studio_config, "options": options}
     key = {str(q): options[(q - 1) % 4] for q in range(1, 21)}
-    cases = [("77110001", "Perfect", key, 4, (20, 0, 0, 0, 80)),
-             ("77110002", "Mixed", {"1": options[0], "2": options[0], "4": options[0] + options[3]}, -3, (1, 1, 17, 1, 2)),
-             ("77110003", "Blank", {}, 0, (0, 0, 20, 0, 0))]
+    cases = [("07110001", "Perfect", key, 4, (20, 0, 0, 0, 80)),
+             ("07110002", "Mixed", {"1": options[0], "2": options[0], "4": options[0] + options[3]}, -3, (1, 1, 17, 1, 2)),
+             ("07110003", "Blank", {}, 0, (0, 0, 20, 0, 0))]
     student_ids = []
     exam_id = None
     try:
@@ -81,7 +81,14 @@ def test_scanned_upload_process_evaluate_publish_and_export(tmp_path, options):
             response = client.post("/api/students", json={"roll_no": roll, "name": name, "class_name": "12"})
             assert response.status_code == 200, response.text
             student_ids.append(response.json()["id"])
-        exam = client.post("/api/exams", json={"name": uuid4().hex, "exam_date": "2026-11-28", "layout_id": layout_id})
+        subjects = {s["name"]: s["id"] for s in client.get("/api/subjects").json()}
+        exam = client.post("/api/exams", json={
+            "name": uuid4().hex, "exam_date": "2026-11-28", "layout_id": layout_id,
+            "subject_maps": [
+                {"subject_id": subjects["Physics"], "start_q": 1, "end_q": 10},
+                {"subject_id": subjects["Chemistry"], "start_q": 11, "end_q": 20},
+            ],
+        })
         assert exam.status_code == 200, exam.text
         assert exam.json()["options"] == options
         exam_id = exam.json()["id"]
@@ -106,21 +113,39 @@ def test_scanned_upload_process_evaluate_publish_and_export(tmp_path, options):
             assert row["roll_no"] == roll
             assert (row["right"], row["wrong"], row["left"], row["invalid"], row["score"]) == expected
             assert row["max_score"] == 80
+        unpublished = client.get(prefix + "/results.xlsx")
+        assert unpublished.status_code == 200
+        draft_summary = load_workbook(BytesIO(unpublished.content))["Rank list summary"]
+        draft_cells = [row[-1] for row in list(draft_summary.rows)[1:]]
+        assert len(draft_cells) == 3
+        assert all(cell.value == "Not published" and cell.hyperlink is None for cell in draft_cells)
         assert client.post(prefix + "/publish").status_code == 200
         csv_response = client.get(prefix + "/results.csv")
         assert csv_response.status_code == 200
         csv_rows = list(csv.DictReader(StringIO(csv_response.text)))
-        excel_response = client.get(prefix + "/results.xlsx")
+        app_origin = "http://192.0.2.10:5175"
+        excel_response = client.get(app_origin + prefix + "/results.xlsx")
         assert excel_response.status_code == 200
         wb = load_workbook(BytesIO(excel_response.content), data_only=True)
-        assert wb.sheetnames == ["Rank list", "Overall RWL", "Item analysis"]
+        assert wb.sheetnames == ["Rank list", "Overall RWL", "Item analysis", "Rank list summary"]
         excel_rows = list(wb["Rank list"].values)
+        summary = wb["Rank list summary"]
+        summary_rows = list(summary.values)
+        assert summary.freeze_panes == "D2" and summary.auto_filter.ref == "A1:K4"
+        assert summary_rows[0] == ("Rank", "Roll No", "Name", "R", "W", "L", "Score", "%",
+                                   "Physics R/W/L", "Chemistry R/W/L", "Student scorecard")
+        subject_counts = [("10/0/0", "10/0/0"), ("1/1/7", "0/0/10"), ("0/0/10", "0/0/10")]
         for i, (roll, name, _, _, expected) in enumerate(cases):
             assert csv_rows[i]["Roll No"] == roll
             assert float(csv_rows[i]["Score"]) == expected[-1]
             assert int(csv_rows[i]["Invalid"]) == expected[3]
             assert excel_rows[i + 1][1:3] == (roll, name)
             assert excel_rows[i + 1][5:10] == expected
+            assert summary_rows[i + 1] == (i + 1, roll, name, *expected[:3], f"{expected[-1]}/80",
+                                           expected[-1] * 100 / 80, *subject_counts[i], "Open")
+            scorecard_path = f"/exams/{exam_id}/scorecards/{report['results'][i]['sheet_id']}"
+            assert summary[f"K{i + 2}"].hyperlink.target == app_origin + scorecard_path
+            assert client.get("/api" + scorecard_path).status_code == 200
         assert len(list(wb["Item analysis"].values)) == 21
         if options == "1234":
             roll = cases[0][0]

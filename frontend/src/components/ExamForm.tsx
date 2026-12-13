@@ -1,6 +1,6 @@
-import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
+import { FormEvent, useEffect, useId, useMemo, useRef, useState } from "react";
 import { api, Exam, Layout, Student, Subject } from "../api";
-import {sectionChoices,type RegisteredClass} from '../academics';
+import {retainedSections, sectionChoices, selectedClasses, type RegisteredClass} from '../academics';
 import SubjectMapsEditor, { SubjectMapRow } from "./SubjectMapsEditor";
 
 export type ExamFormState = {
@@ -14,7 +14,7 @@ export type ExamFormState = {
   layout_id: number;
   test_id: string;
   test_no: string;
-  class_name: string;
+  class_names: string[];
   section: string;
   batch: string;
 };
@@ -31,7 +31,7 @@ export function examToForm(exam: Exam): ExamFormState {
     layout_id: exam.layout_id,
     test_id: exam.test_id || "",
     test_no: exam.test_no || "",
-    class_name: exam.class_name || "",
+    class_names: selectedClasses(exam),
     section: exam.section || "",
     batch: exam.batch || "",
   };
@@ -41,20 +41,23 @@ function selectedList(value: string) {
   return value.split(",").map((part) => part.trim()).filter(Boolean);
 }
 
-function SectionChecklist({
+function AssignmentChecklist({
+  group,
   options,
   value,
   disabled,
   onChange,
 }: {
+  group: "Classes" | "Sections";
   options: string[];
-  value: string;
+  value: string[];
   disabled: boolean;
-  onChange: (next: string) => void;
+  onChange: (next: string[]) => void;
 }) {
   const [open, setOpen] = useState(false);
   const root = useRef<HTMLDivElement>(null);
-  const selected = selectedList(value);
+  const toggle = useRef<HTMLButtonElement>(null);
+  const id = useId();
   useEffect(() => {
     const close = (event: MouseEvent) => {
       if (root.current && !root.current.contains(event.target as Node)) setOpen(false);
@@ -62,33 +65,47 @@ function SectionChecklist({
     document.addEventListener("mousedown", close);
     return () => document.removeEventListener("mousedown", close);
   }, []);
-  const label = selected.length ? selected.join(", ") : "All sections";
+  const label = value.length ? value.join(", ") : `All ${group.toLowerCase()}`;
+  const visibleOptions = [...new Set([...options, ...value])];
   return (
-    <div className="check-dropdown" ref={root}>
-      <button type="button" className="check-dropdown-toggle" disabled={disabled} onClick={() => setOpen((v) => !v)}>
-        <span>{label}</span>
-        <span aria-hidden="true">▾</span>
-      </button>
-      {open && (
-        <div className="check-dropdown-menu">
-          {options.length === 0 && <p className="muted">Create sections in Classes &amp; Sections first.</p>}
-          {options.map((option) => (
-            <label key={option}>
-              <input
-                type="checkbox"
-                checked={selected.includes(option)}
-                onChange={() => {
-                  const next = selected.includes(option)
-                    ? selected.filter((item) => item !== option)
-                    : [...selected, option];
-                  onChange(next.join(", "));
-                }}
-              />
-              {option}
-            </label>
-          ))}
-        </div>
-      )}
+    <div className="exam-field-md exam-assignment-field">
+      <label htmlFor={id}>{group}</label>
+      <div className="check-dropdown" ref={root} onBlur={(event) => {
+        if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) setOpen(false);
+      }} onKeyDown={(event) => {
+        if (event.key === "Escape" && open) {
+          setOpen(false);
+          toggle.current?.focus();
+          event.stopPropagation();
+        }
+      }}>
+        <button id={id} ref={toggle} type="button" className="check-dropdown-toggle" disabled={disabled}
+          aria-label={`${group}: ${label}`} aria-expanded={open && !disabled}
+          onClick={() => setOpen((v) => !v)}>
+          <span title={label}>{label}</span>
+          <span aria-hidden="true">▾</span>
+        </button>
+        {open && !disabled && (
+          <div className="check-dropdown-menu" role="group" aria-label={group}>
+            {visibleOptions.length === 0 && <p className="muted">No {group.toLowerCase()} available.</p>}
+            {visibleOptions.map((option) => (
+              <label key={option}>
+                <input
+                  type="checkbox"
+                  checked={value.includes(option)}
+                  onChange={() => {
+                    const next = value.includes(option)
+                      ? value.filter((item) => item !== option)
+                      : [...value, option];
+                    onChange(next);
+                  }}
+                />
+                {option}
+              </label>
+            ))}
+          </div>
+        )}
+      </div>
     </div>
   );
 }
@@ -139,7 +156,7 @@ export default function ExamForm({
     [students]
   );
   const classes=registered.map(row=>row.name);
-  const sections=sectionChoices(registered,form.class_name);
+  const sections=sectionChoices(registered,form.class_names);
   return (
     <form className="card exam-form" onSubmit={onSubmit}>
       {locked && <p className="error">This exam has been evaluated. Only the answer key can still be changed.</p>}
@@ -164,25 +181,18 @@ export default function ExamForm({
           {!templateMode&&<><label className="exam-field-sm">Test ID<input value={form.test_id || "0001"} disabled readOnly /></label>
           <label className="exam-field-sm">Test No<input disabled={locked} value={form.test_no} onChange={(e) => setForm({ ...form, test_no: e.target.value })} /></label></>}
           <label className="exam-field-md">Batch
-            <select disabled={locked} value={form.batch} onChange={(e) => setForm({ ...form, batch: e.target.value, class_name: "", section: "" })}>
+            <select disabled={locked} value={form.batch} onChange={(e) => setForm({ ...form, batch: e.target.value })}>
               <option value="">All Batches</option>
               {batches.map((value) => <option key={value} value={value}>{value}</option>)}
             </select>
           </label>
-          <label className="exam-field-sm">Class
-            <select disabled={locked} value={form.class_name} onChange={(e) => setForm({ ...form, class_name: e.target.value, section: "" })}>
-              <option value="">All Classes</option>
-              {classes.map((value) => <option key={value} value={value}>{value}</option>)}
-            </select>
-          </label>
-          <label className="exam-field-md">Section
-            <SectionChecklist
-              options={sections}
-              value={form.section}
-              disabled={locked}
-              onChange={(section) => setForm({ ...form, section })}
-            />
-          </label>
+          <AssignmentChecklist group="Classes" options={classes} value={form.class_names}
+            disabled={locked || Boolean(registryError)} onChange={(class_names) =>
+              setForm({ ...form, class_names, section: retainedSections(form.section, sectionChoices(registered, class_names)) })}
+          />
+          <AssignmentChecklist group="Sections" options={sections} value={selectedList(form.section)}
+            disabled={locked || Boolean(registryError)} onChange={(value) => setForm({ ...form, section: value.join(", ") })}
+          />
         </div>
       </div>
       <div className="form-section exam-marking-section">

@@ -12,7 +12,8 @@ from uuid import uuid4
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, StreamingResponse
 from openpyxl import Workbook
-from openpyxl.styles import Font
+from openpyxl.styles import Font, PatternFill
+from openpyxl.utils import get_column_letter
 from PIL import Image
 from sqlalchemy.orm import Session, joinedload, selectinload
 from starlette.concurrency import run_in_threadpool
@@ -37,7 +38,7 @@ from ..omr.studio_validation import validate_studio_layout
 from ..schemas import AnswerKeyIn, AssignSheetIn, ExamIn, ExamOut, GraceIn, SheetIdsIn, SheetOut, SubjectMapOut
 from ..scoring import assigned_students, bind_sheet_student, build_analytics, grace_questions, parse_question_numbers, rescore_stored_sheets, score_sheet
 from ..syllabus_models import QuestionMapping, ExamSyllabus, MappingAudit, StudyAction, PerformanceAttempt
-from ..academic import lock_for_change, validate_assignment
+from ..academic import exam_classes, lock_for_change, validate_exam_assignment
 from ..security import get_current_user
 from ..models import AppUser
 from pydantic import BaseModel, ConfigDict, Field, StrictBool
@@ -124,6 +125,7 @@ def _exam_out(exam: Exam, *, with_analysis: bool = False) -> ExamOut:
         test_id=getattr(exam, "test_id", "") or "",
         test_no=getattr(exam, "test_no", "") or "",
         class_name=getattr(exam, "class_name", "") or "",
+        class_names=exam_classes(exam),
         section=getattr(exam, "section", "") or "",
         batch=getattr(exam, "batch", "") or "",
         grace_questions=sorted(grace_questions(exam)),
@@ -189,7 +191,7 @@ def get_next_test_id(db: Session = Depends(get_db)):
 
 @router.post("", response_model=ExamOut)
 def create_exam(payload: ExamIn, db: Session = Depends(get_db)):
-    payload.class_name,payload.section=validate_assignment(db,payload.class_name,payload.section,multiple=True)
+    classes, section = validate_exam_assignment(db, payload.class_name, payload.class_names, payload.section)
     layout = db.get(OmrLayout, payload.layout_id)
     if not layout:
         raise HTTPException(400, "Layout not found")
@@ -212,8 +214,9 @@ def create_exam(payload: ExamIn, db: Session = Depends(get_db)):
         answer_key_json=json.dumps(key),
         test_id=allocate_test_id(db),
         test_no=payload.test_no,
-        class_name=payload.class_name,
-        section=payload.section,
+        class_name=classes[0] if classes else "",
+        class_names=classes,
+        section=section,
         batch=payload.batch,
         status="draft",
     )
@@ -297,11 +300,14 @@ def record_exam_attendance(
 
 @router.put("/{exam_id}", response_model=ExamOut)
 def update_exam(exam_id: int, payload: ExamIn, db: Session = Depends(get_db)):
-    payload.class_name,payload.section=validate_assignment(db,payload.class_name,payload.section,multiple=True)
+    lock_for_change(db)
     exam = _load_exam(db, exam_id)
     if exam.status in ("evaluated", "published"):
         raise HTTPException(409, "Exam already evaluated. Only the answer key can be changed.")
-    if not any((payload.class_name, payload.section, payload.batch.strip())) and db.get(ExamRoster, exam_id):
+    classes, section = validate_exam_assignment(
+        db, payload.class_name, payload.class_names, payload.section, previous=exam_classes(exam)
+    )
+    if not any((classes, section, payload.batch.strip())) and db.get(ExamRoster, exam_id):
         raise HTTPException(409, "Keep at least one class, section, or batch on an exam with a saved roster.")
     layout = db.get(OmrLayout, payload.layout_id)
     if not layout:
@@ -326,8 +332,9 @@ def update_exam(exam_id: int, payload: ExamIn, db: Session = Depends(get_db)):
     exam.unattempted_marks = payload.unattempted_marks
     exam.layout_id = payload.layout_id
     exam.test_no = payload.test_no
-    exam.class_name = payload.class_name
-    exam.section = payload.section
+    exam.class_name = classes[0] if classes else ""
+    exam.class_names = classes
+    exam.section = section
     exam.batch = payload.batch
     _replace_subject_maps(db, exam, payload.subject_maps, layout)
     db.commit()
@@ -880,7 +887,7 @@ def exam_results_csv(exam_id: int, db: Session = Depends(get_db)):
 
 
 @router.get("/{exam_id}/results.xlsx")
-def exam_results_xlsx(exam_id: int, db: Session = Depends(get_db)):
+def exam_results_xlsx(exam_id: int, request: Request, db: Session = Depends(get_db)):
     exam = _load_exam(db, exam_id, with_results=True)
     analytics = build_analytics(exam)
     wb = Workbook()
@@ -938,6 +945,37 @@ def exam_results_xlsx(exam_id: int, db: Session = Depends(get_db)):
         cell.font = Font(bold=True)
     for item in analytics["item_analysis"]:
         items.append([item["question_no"], item["correct"], item["right"], item["wrong"], item["left"], item["invalid"], item["difficulty"]])
+
+    summary = wb.create_sheet("Rank list summary")
+    summary.append(["Rank", "Roll No", "Name", "R", "W", "L", "Score", "%",
+                    *[f"{name} R/W/L" for name in subject_names], "Student scorecard"])
+    scorecard_column = summary.max_column
+    app_url = str(request.base_url).rstrip("/")
+    for cell in summary[1]:
+        cell.font = Font(bold=True, color="23465A")
+        cell.fill = PatternFill("solid", fgColor="EAF6F8")
+    for row_index, row in enumerate(analytics["results"], start=2):
+        by_subject = {s["subject_name"]: s for s in row["subjects"]}
+        score = "/".join(str(row[key]).removesuffix(".0") for key in ("score", "max_score"))
+        summary.append([
+            row["rank"], row["roll_no"], row["name"], row["right"], row["wrong"], row["left"],
+            score, row["percentage"],
+            *[f'{sub["right"]}/{sub["wrong"]}/{sub["left"]}' if (sub := by_subject.get(name)) else "—"
+              for name in subject_names],
+            "Open" if analytics["published"] else "Not published",
+        ])
+        # Treat student names and roll numbers as literal text, including leading zeros.
+        for column in (2, 3):
+            summary.cell(row_index, column).data_type = "s"
+        if analytics["published"]:
+            link = summary.cell(row_index, scorecard_column)
+            link.hyperlink = f"{app_url}/exams/{exam_id}/scorecards/{row['sheet_id']}"
+            link.style = "Hyperlink"
+    summary.freeze_panes = "D2"
+    summary.auto_filter.ref = summary.dimensions
+    widths = [9, 15, 30, 7, 7, 7, 14, 10, *[max(13, len(name) + 8) for name in subject_names], 20]
+    for column, width in enumerate(widths, 1):
+        summary.column_dimensions[get_column_letter(column)].width = min(width, 60)
 
     buf = BytesIO()
     wb.save(buf)

@@ -6,6 +6,7 @@ from collections import defaultdict
 from sqlalchemy import insert
 from sqlalchemy.orm import Session
 
+from .academic import exam_classes
 from .models import Exam, ExamSheet, SheetQuestionResult, Student
 from .exam_validation import validate_key, validate_marking
 from .omr.processor import UNREADABLE_DIGIT
@@ -60,8 +61,9 @@ def parse_csv_values(value: str | None) -> list[str]:
 
 def assigned_students(db: Session, exam: Exam) -> list[Student]:
     query = db.query(Student)
-    if exam.class_name:
-        query = query.filter(Student.class_name == exam.class_name)
+    classes = exam_classes(exam)
+    if classes:
+        query = query.filter(Student.class_name.in_(classes))
     sections = parse_csv_values(exam.section)
     if sections:
         query = query.filter(Student.section.in_(sections))

@@ -11,6 +11,7 @@ import StatusBadge from "../components/StatusBadge";
 import ExamCard from "../components/ExamCard";
 import RecordViewToggle, {type RecordView} from "../components/RecordView";
 import { localDateISO } from "../dates";
+import { selectedClasses } from "../academics";
 
 export default function Exams({createOnly=false}:{createOnly?:boolean}) {
   const [view,setView]=useState<RecordView>('cards');
@@ -36,7 +37,7 @@ export default function Exams({createOnly=false}:{createOnly?:boolean}) {
     layout_id: 0,
     test_id: "",
     test_no: "",
-    class_name: "",
+    class_names: [],
     section: "",
     batch: "",
   });
@@ -163,7 +164,7 @@ export default function Exams({createOnly=false}:{createOnly?:boolean}) {
                 <SelectCell checked={selected.has(exam.id)} onChange={(on) => setSelected(toggleId(selected, exam.id, on))} label={`Select ${exam.name}`} />
                 <td><Link to={`/exams/${exam.id}`}>{exam.name}</Link></td>
                 <td>{exam.exam_date}</td>
-                <td>{exam.class_name || "—"}</td>
+                <td>{selectedClasses(exam).join(", ") || "All classes"}</td>
                 <td>{exam.section || "—"}</td>
                 <td>{exam.batch || "—"}</td>
                 <td>{exam.exam_type}</td>

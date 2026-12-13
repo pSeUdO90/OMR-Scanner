@@ -7,7 +7,7 @@ from conftest import TestClient
 from app.main import app
 from app.database import SessionLocal
 from app.models import Exam,Student,AppUser
-from app.academic import seed_existing,AcademicClass,AcademicSection
+from app.academic import seed_existing,AcademicClass,AcademicSection,ExamTemplate
 from app.syllabus_models import SyllabusNode,MappingAudit,ExamSyllabus,StudyAction
 
 def tag():return uuid4().hex[:10]
@@ -61,7 +61,7 @@ def test_templates_reuse_only_configuration_and_do_not_change_exams():
     config['subject_maps']=[{key:row[key] for key in ['subject_id','start_q','end_q']} for row in source['subject_maps']]
     body={'name':'Template '+tag(),'description':'QA settings','config':config}
     result=client.post('/api/exam-templates',json=body);assert result.status_code==200,result.text
-    template=result.json();assert template['config']==config
+    template=result.json();assert template['config']=={**config,'class_names':[known['name']]}
     assert 'answer_key' not in template['config'] and 'test_id' not in template['config'] and 'exam_date' not in template['config']
     target=client.post('/api/exams',json={**template['config'],'name':'New '+tag(),'exam_date':'2026-12-10'})
     assert target.status_code==200,target.text
@@ -71,6 +71,90 @@ def test_templates_reuse_only_configuration_and_do_not_change_exams():
     body['config']['answer_key']={'1':'A'};assert client.post('/api/exam-templates',json=body).status_code==400
     assert client.delete(f'/api/exam-templates/{template["id"]}').status_code==200
     assert client.get(f'/api/exams/{source["id"]}').status_code==200
+
+def test_multi_class_assignment_round_trips_and_filters_the_saved_roster():
+    client = TestClient(app)
+    first, second, outside = [group(client) for _ in range(3)]
+    unique_section = client.post(f"/api/classes/{second['id']}/sections", json={"name": "B"}).json()
+    assert client.post(f"/api/classes/{second['id']}/sections", json={"name": "C"}).status_code == 200
+    unused = group(client)
+    source = exam(client, first)
+    draft = {"name": source["name"], "exam_date": source["exam_date"], "layout_id": source["layout_id"],
+             "class_names": [first["name"].upper(), second["name"], first["name"]], "section": "A, B", "batch": "QA"}
+    for bad in ([first["name"], "Unknown class"], [first["name"]]):
+        assert client.post("/api/exams", json={**draft, "class_names": bad}).status_code == 400
+    created = client.post("/api/exams", json=draft)
+    assert created.status_code == 200, created.text
+    classes = [first["name"], second["name"]]
+    assert created.json()["class_name"] == classes[0]
+    assert created.json()["class_names"] == classes
+    root = f"/api/exams/{created.json()['id']}"
+    assert client.get(root).json()["class_names"] == classes
+    assert client.delete(f"/api/classes/{second['id']}").status_code == 409
+    assert client.delete(f"/api/classes/{second['id']}/sections/{unique_section['id']}").status_code == 409
+    with SessionLocal() as db:
+        seed_existing(db)
+        assert not db.query(AcademicSection).filter_by(class_id=first["id"], name="B").count()
+
+    expected = set()
+    for group_, section, batch, included in [
+        (first, "A", "QA", True), (second, "B", "QA", True), (outside, "A", "QA", False),
+        (second, "B", "Other", False), (second, "C", "QA", False),
+    ]:
+        student = client.post("/api/students", json={
+            "roll_no": tag(), "name": "Roster student", "class_name": group_["name"], "section": section, "session": batch,
+        })
+        assert student.status_code == 200, student.text
+        if included:
+            expected.add(student.json()["id"])
+    snapshot = client.post(f"{root}/roster/capture")
+    assert snapshot.status_code == 200, snapshot.text
+    assert {row["student_id"] for row in snapshot.json()["students"]} == expected
+
+    reversed_classes = classes[::-1]
+    assert client.put(root, json={**draft, "class_names": reversed_classes}).json()["class_names"] == reversed_classes
+    assert not client.get(f"{root}/roster").json()["scope_changed"]
+    legacy = {key: value for key, value in draft.items() if key != "class_names"}
+    assert client.put(root, json={**legacy, "class_name": second["name"]}).json()["class_names"] == reversed_classes
+    assert client.put(root, json={**draft, "class_names": [first["name"], unused["name"]], "section": "A"}).status_code == 200
+    assert client.get(f"{root}/roster").json()["scope_changed"]
+    refreshed = client.post(f"{root}/roster/capture").json()
+    assert not refreshed["scope_changed"] and len(refreshed["students"]) == 1
+
+
+def test_multi_class_template_and_legacy_storage():
+    client = TestClient(app)
+    first, second = group(client), group(client)
+    source = exam(client, first)
+    root = f"/api/exams/{source['id']}"
+    config = {"class_name": first["name"], "section": "A", "layout_id": source["layout_id"]}
+    with SessionLocal() as db:
+        db.get(Exam, source["id"]).class_names = None
+        legacy = ExamTemplate(name=tag(), config_json=json.dumps(config))
+        db.add(legacy)
+        db.commit()
+        template_id = legacy.id
+    assert client.post("/api/students", json={
+        "roll_no": tag(), "name": "Legacy roster student", "class_name": first["name"], "section": "A",
+    }).status_code == 200
+    assert client.post(f"{root}/roster/capture").status_code == 200
+    payload = {**config, "name": source["name"], "exam_date": source["exam_date"]}
+    assert client.put(root, json=payload).json()["class_names"] == [first["name"]]
+    assert not client.get(f"{root}/roster").json()["scope_changed"]
+    templates = client.get("/api/exam-templates").json()
+    assert next(row for row in templates if row["id"] == template_id)["config"]["class_names"] == [first["name"]]
+    classes = [first["name"], second["name"]]
+    updated = client.put(f"/api/exam-templates/{template_id}", json={
+        "name": tag(), "config": {**config, "class_names": classes},
+    })
+    assert updated.status_code == 200, updated.text
+    assert client.delete(f"/api/classes/{second['id']}").status_code == 409
+    copied = client.post("/api/exams", json={**payload, **updated.json()["config"]})
+    assert copied.status_code == 200, copied.text
+    assert copied.json()["class_names"] == classes
+    cleared = client.put(f"/api/exams/{copied.json()['id']}", json={**payload, "class_names": []})
+    assert cleared.status_code == 200 and cleared.json()["class_names"] == [] and cleared.json()["class_name"] == ""
+
 
 def test_unused_syllabus_and_its_tree_can_be_deleted():
     client=TestClient(app);cid=curriculum(client);subject=client.get('/api/subjects').json()[0]['id'];parent=None

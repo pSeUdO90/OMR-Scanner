@@ -7,6 +7,7 @@ from sqlalchemy import (
     Float,
     ForeignKey,
     Integer,
+    JSON,
     String,
     Text,
     UniqueConstraint,
@@ -108,6 +109,7 @@ class Exam(Base):
     test_id: Mapped[str] = mapped_column(String(40), default="")
     test_no: Mapped[str] = mapped_column(String(40), default="")
     class_name: Mapped[str] = mapped_column(String(40), default="")
+    class_names: Mapped[list[str] | None] = mapped_column(JSON(none_as_null=True))
     section: Mapped[str] = mapped_column(String(200), default="")
     batch: Mapped[str] = mapped_column(String(40), default="")
     field_map_json: Mapped[str] = mapped_column(Text, default="{}")

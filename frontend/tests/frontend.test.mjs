@@ -14,7 +14,7 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import ConceptPicker from '../src/components/ConceptPicker';
 import {applyTemplate,templateConfig} from '../src/examTemplates';
-import {sectionChoices} from '../src/academics';
+import {classAssignmentLabel,retainedSections,sectionChoices} from '../src/academics';
 import "./studioTypography.test.mjs";
 import "./studioDecorations.test.mjs";
 import "./studioPlacement.test.mjs";
@@ -35,15 +35,22 @@ test('exam templates retain the new exam identity and never copy answers or date
   const config={exam_type:'NEET Mock',duration_minutes:180,correct_marks:4,wrong_marks:-1,unattempted_marks:0,layout_id:7,class_name:'12',section:'A',batch:'2026-27',subject_maps:[{subject_id:1,start_q:1,end_q:45}],name:'Old exam',exam_date:'2020-01-01',test_id:'0001',answer_key:{1:'A'}};
   const actual=applyTemplate(form,{id:1,name:'NEET template',description:'',config});
   assert.equal(actual.name,form.name);assert.equal(actual.exam_date,form.exam_date);assert.equal(actual.test_id,form.test_id);assert.equal(actual.test_no,form.test_no);
-  assert.equal(actual.layout_id,7);assert.equal(actual.class_name,'12');assert.equal(actual.answer_key,undefined);assert.equal(actual.subject_maps,undefined);
+  assert.equal(actual.layout_id,7);assert.deepEqual(actual.class_names,['12']);assert.equal(actual.answer_key,undefined);assert.equal(actual.subject_maps,undefined);
   const saved=templateConfig(actual,config.subject_maps);
   assert.equal(saved.test_id,undefined);assert.equal(saved.exam_date,undefined);assert.deepEqual(saved.subject_maps,config.subject_maps);
+  assert.deepEqual(saved.class_names,['12']);
+  const multi=applyTemplate(actual,{id:2,name:'Combined',description:'',config:{...config,class_names:['10','12']}});
+  assert.deepEqual(templateConfig(multi,[]).class_names,['10','12']);
+  assert.equal(classAssignmentLabel(multi),'Classes 10, 12');
+  assert.equal(classAssignmentLabel({class_names:[],class_name:'12'}),'All classes');
 });
 
 test('class choices restrict sections to their registered class',()=>{
   const rows=[{id:1,name:'11',sections:[{id:1,name:'A'}]},{id:2,name:'12',sections:[{id:2,name:'B'},{id:3,name:'C'}]}];
   assert.deepEqual(sectionChoices(rows,'11'),['A']);assert.deepEqual(sectionChoices(rows,'12'),['B','C']);
   assert.deepEqual(sectionChoices(rows,''),['A','B','C']);assert.deepEqual(sectionChoices(rows,'unknown'),[]);
+  assert.deepEqual(sectionChoices(rows,['11','12']),['A','B','C']);assert.deepEqual(sectionChoices(rows,[]),['A','B','C']);
+  assert.equal(retainedSections('A, B',sectionChoices(rows,['12'])),'B');
 });
 
 const tagNode=(id,subject,parent,level,name,ancestors=[],archived=false)=>({id,curriculum_id:1,subject_id:subject,

@@ -103,6 +103,7 @@ class ExamIn(BaseModel):
     test_id: str = ""
     test_no: str = ""
     class_name: str = ""
+    class_names: list[str] | None = None
     section: str = ""
     batch: str = ""
     subject_maps: list[SubjectMapIn] = Field(default_factory=list)
@@ -132,6 +133,7 @@ class ExamOut(BaseModel):
     test_id: str = ""
     test_no: str = ""
     class_name: str = ""
+    class_names: list[str] = Field(default_factory=list)
     section: str = ""
     batch: str = ""
     grace_questions: list[int] = Field(default_factory=list)

@@ -3,7 +3,7 @@
 from sqlalchemy import ForeignKey, Index, String, UniqueConstraint, func, or_, select, text
 from sqlalchemy.orm import Mapped, Session, mapped_column, relationship
 
-from .academic import AcademicClass, AcademicSection, key
+from .academic import AcademicClass, AcademicSection, exam_classes, key
 from .database import Base
 from .models import Exam
 
@@ -53,25 +53,23 @@ def teacher_assignments_reference(db: Session, class_id: int, section_id: int | 
 
 
 def assigned_teachers_for_exam(db: Session, exam: Exam) -> list[Teacher]:
-    """Return unique active teachers for a registered exam class.
+    """Return unique active teachers for the selected exam classes.
 
     A blank section means a whole-class exam. Otherwise a teacher must be
     assigned either to the whole class or to a selected section of that class.
     A missing or unregistered class never matches, even if a section is named.
     """
-    class_key = key(exam.class_name)
-    if not class_key:
-        return []
-    class_id = db.scalar(select(AcademicClass.id).where(AcademicClass.name_key == class_key))
-    if class_id is None:
+    class_keys = {key(name) for name in exam_classes(exam)}
+    if not class_keys:
         return []
 
+    classes = select(AcademicClass.id).where(AcademicClass.name_key.in_(class_keys))
     assignment = (
         select(TeacherAssignment.id)
-        .where(TeacherAssignment.teacher_id == Teacher.id, TeacherAssignment.class_id == class_id)
+        .where(TeacherAssignment.teacher_id == Teacher.id, TeacherAssignment.class_id.in_(classes))
     )
     section_keys = {normalized for name in (exam.section or "").split(",") if (normalized := key(name))}
-    sections = select(AcademicSection.id).where(AcademicSection.class_id == class_id)
+    sections = select(AcademicSection.id).where(AcademicSection.class_id == TeacherAssignment.class_id)
     if section_keys:
         sections = sections.where(AcademicSection.name_key.in_(section_keys))
     # Check the section against its class even for legacy/invalid data.
