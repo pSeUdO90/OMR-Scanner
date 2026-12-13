@@ -13,7 +13,7 @@ export type ExamFormState = {
   layout_id: number;
   test_id: string;
   test_no: string;
-  class_name: string;
+  class_names: string[];
   section: string;
   batch: string;
 };
@@ -30,7 +30,7 @@ export function examToForm(exam: Exam): ExamFormState {
     layout_id: exam.layout_id,
     test_id: exam.test_id || "",
     test_no: exam.test_no || "",
-    class_name: exam.class_name || "",
+    class_names: exam.class_names || selectedList(exam.class_name || ""),
     section: exam.section || "",
     batch: exam.batch || "",
   };
@@ -40,20 +40,23 @@ function selectedList(value: string) {
   return value.split(",").map((part) => part.trim()).filter(Boolean);
 }
 
-function SectionChecklist({
+function Checklist({
   options,
-  value,
+  selected,
+  allLabel,
+  emptyNote,
   disabled,
   onChange,
 }: {
   options: string[];
-  value: string;
+  selected: string[];
+  allLabel: string;
+  emptyNote: string;
   disabled: boolean;
-  onChange: (next: string) => void;
+  onChange: (next: string[]) => void;
 }) {
   const [open, setOpen] = useState(false);
   const root = useRef<HTMLDivElement>(null);
-  const selected = selectedList(value);
   useEffect(() => {
     const close = (event: MouseEvent) => {
       if (root.current && !root.current.contains(event.target as Node)) setOpen(false);
@@ -61,7 +64,7 @@ function SectionChecklist({
     document.addEventListener("mousedown", close);
     return () => document.removeEventListener("mousedown", close);
   }, []);
-  const label = selected.length ? selected.join(", ") : "All sections";
+  const label = selected.length ? selected.join(", ") : allLabel;
   return (
     <div className="check-dropdown" ref={root}>
       <button type="button" className="check-dropdown-toggle" disabled={disabled} onClick={() => setOpen((v) => !v)}>
@@ -70,18 +73,19 @@ function SectionChecklist({
       </button>
       {open && (
         <div className="check-dropdown-menu">
-          {options.length === 0 && <p className="muted">No sections in student data.</p>}
+          {options.length === 0 && <p className="muted">{emptyNote}</p>}
           {options.map((option) => (
             <label key={option}>
               <input
                 type="checkbox"
                 checked={selected.includes(option)}
-                onChange={() => {
-                  const next = selected.includes(option)
-                    ? selected.filter((item) => item !== option)
-                    : [...selected, option];
-                  onChange(next.join(", "));
-                }}
+                onChange={() =>
+                  onChange(
+                    selected.includes(option)
+                      ? selected.filter((item) => item !== option)
+                      : [...selected, option]
+                  )
+                }
               />
               {option}
             </label>
@@ -90,6 +94,15 @@ function SectionChecklist({
       )}
     </div>
   );
+}
+
+function sectionsFor(students: Student[], batch: string, classNames: string[]) {
+  const matching = students.filter((s) => {
+    if (batch && s.session !== batch) return false;
+    if (classNames.length && !classNames.includes(s.class_name)) return false;
+    return Boolean(s.section);
+  });
+  return [...new Set(matching.map((s) => s.section))].sort();
 }
 
 export default function ExamForm({
@@ -138,12 +151,8 @@ export default function ExamForm({
     [students, form.batch]
   );
   const sections = useMemo(
-    () => [...new Set(students.filter((s) => {
-      if (form.batch && s.session !== form.batch) return false;
-      if (form.class_name && s.class_name !== form.class_name) return false;
-      return Boolean(s.section);
-    }).map((s) => s.section))].sort(),
-    [students, form.batch, form.class_name]
+    () => sectionsFor(students, form.batch, form.class_names),
+    [students, form.batch, form.class_names]
   );
   return (
     <form className="card exam-form" onSubmit={onSubmit}>
@@ -168,23 +177,36 @@ export default function ExamForm({
           <label className="exam-field-sm">Test ID<input value={form.test_id || "0001"} disabled readOnly /></label>
           <label className="exam-field-sm">Test No<input disabled={locked} value={form.test_no} onChange={(e) => setForm({ ...form, test_no: e.target.value })} /></label>
           <label className="exam-field-md">Batch
-            <select disabled={locked} value={form.batch} onChange={(e) => setForm({ ...form, batch: e.target.value, class_name: "", section: "" })}>
+            <select disabled={locked} value={form.batch} onChange={(e) => setForm({ ...form, batch: e.target.value, class_names: [], section: "" })}>
               <option value="">All Batches</option>
               {batches.map((value) => <option key={value} value={value}>{value}</option>)}
             </select>
           </label>
-          <label className="exam-field-sm">Class
-            <select disabled={locked} value={form.class_name} onChange={(e) => setForm({ ...form, class_name: e.target.value, section: "" })}>
-              <option value="">All Classes</option>
-              {classes.map((value) => <option key={value} value={value}>{value}</option>)}
-            </select>
+          <label className="exam-field-md">Class
+            <Checklist
+              options={classes}
+              selected={form.class_names}
+              allLabel="All Classes"
+              emptyNote="No classes in student data."
+              disabled={locked}
+              onChange={(class_names) => {
+                const stillOffered = sectionsFor(students, form.batch, class_names);
+                setForm({
+                  ...form,
+                  class_names,
+                  section: selectedList(form.section).filter((item) => stillOffered.includes(item)).join(", "),
+                });
+              }}
+            />
           </label>
           <label className="exam-field-md">Section
-            <SectionChecklist
+            <Checklist
               options={sections}
-              value={form.section}
+              selected={selectedList(form.section)}
+              allLabel="All sections"
+              emptyNote="No sections in student data."
               disabled={locked}
-              onChange={(section) => setForm({ ...form, section })}
+              onChange={(next) => setForm({ ...form, section: next.join(", ") })}
             />
           </label>
         </div>

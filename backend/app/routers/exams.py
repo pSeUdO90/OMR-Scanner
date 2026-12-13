@@ -23,7 +23,15 @@ from ..omr.processor import evaluate_image, load_image, parse_layout, save_image
 from ..settings_store import exam_processed_dir
 from ..omr.sample_file import sample_to_image_bytes
 from ..schemas import AnswerKeyIn, AssignSheetIn, ExamIn, ExamOut, GraceIn, SheetIdsIn, SheetOut, SubjectMapOut
-from ..scoring import assigned_students, bind_sheet_student, build_analytics, parse_question_numbers, rescore_stored_sheets, score_sheet
+from ..scoring import (
+    assigned_students,
+    bind_sheet_student,
+    build_analytics,
+    exam_classes,
+    parse_question_numbers,
+    rescore_stored_sheets,
+    score_sheet,
+)
 
 router = APIRouter(prefix="/api/exams", tags=["exams"])
 
@@ -73,6 +81,7 @@ def _exam_out(exam: Exam, *, with_analysis: bool = False) -> ExamOut:
         test_id=getattr(exam, "test_id", "") or "",
         test_no=getattr(exam, "test_no", "") or "",
         class_name=getattr(exam, "class_name", "") or "",
+        class_names=exam_classes(exam),
         section=getattr(exam, "section", "") or "",
         batch=getattr(exam, "batch", "") or "",
         grace_questions=json.loads(getattr(exam, "grace_questions_json", None) or "[]"),

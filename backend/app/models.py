@@ -105,7 +105,7 @@ class Exam(Base):
     sample_path: Mapped[str] = mapped_column(String(500), default="")
     test_id: Mapped[str] = mapped_column(String(40), default="")
     test_no: Mapped[str] = mapped_column(String(40), default="")
-    class_name: Mapped[str] = mapped_column(String(40), default="")
+    class_name: Mapped[str] = mapped_column(String(200), default="")
     section: Mapped[str] = mapped_column(String(200), default="")
     batch: Mapped[str] = mapped_column(String(40), default="")
     field_map_json: Mapped[str] = mapped_column(Text, default="{}")

@@ -27,7 +27,7 @@ export default function Exams() {
     layout_id: 0,
     test_id: "",
     test_no: "",
-    class_name: "",
+    class_names: [],
     section: "",
     batch: "",
   });
@@ -76,7 +76,7 @@ export default function Exams() {
 
   return (
     <>
-      <PageTitle icon="exams" subtitle="Assign batch first, then class and one or more sections from the student list. Test ID is generated automatically.">
+      <PageTitle icon="exams" subtitle="Assign batch first, then one or more classes and sections from the student list. Test ID is generated automatically.">
         Create exam
       </PageTitle>
       <ExamForm

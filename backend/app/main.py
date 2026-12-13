@@ -36,7 +36,7 @@ def _ensure_columns() -> None:
         if cols and "grace_questions_json" not in cols:
             conn.execute(text("ALTER TABLE exams ADD COLUMN grace_questions_json TEXT DEFAULT '[]'"))
         if cols and "class_name" not in cols:
-            conn.execute(text("ALTER TABLE exams ADD COLUMN class_name VARCHAR(40) DEFAULT ''"))
+            conn.execute(text("ALTER TABLE exams ADD COLUMN class_name VARCHAR(200) DEFAULT ''"))
         if cols and "section" not in cols:
             conn.execute(text("ALTER TABLE exams ADD COLUMN section VARCHAR(20) DEFAULT ''"))
         if cols and "batch" not in cols:
