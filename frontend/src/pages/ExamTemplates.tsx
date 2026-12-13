@@ -11,7 +11,7 @@ import PageTitle from '../components/PageTitle';
 import {useConfirm} from '../components/ConfirmProvider';
 import {Icon,iconPaths} from '../components/Icons';
 
-const blank=():ExamFormState=>({name:'',exam_date:localDateISO(),exam_type:'NEET Mock',duration_minutes:180,correct_marks:4,wrong_marks:-1,unattempted_marks:0,layout_id:0,test_id:'',test_no:'',class_names:[],section:'',batch:''});
+const blank=():ExamFormState=>({name:'',exam_date:localDateISO(),exam_type:'NEET Mock',duration_minutes:180,correct_marks:4,wrong_marks:-1,unattempted_marks:0,layout_id:0,test_id:'',test_id_override:null,test_no:'',class_names:[],section:'',batch:''});
 export default function ExamTemplates(){
   const {user}=useAuth(),confirm=useConfirm(),editable=(user?.permissions?.exams||[]).includes('edit'),deletable=(user?.permissions?.exams||[]).includes('delete');
   const [rows,setRows]=useState<ExamTemplate[]>([]),[exams,setExams]=useState<Exam[]>([]),[layouts,setLayouts]=useState<Layout[]>([]),[subjects,setSubjects]=useState<Subject[]>([]),[students,setStudents]=useState<Student[]>([]);

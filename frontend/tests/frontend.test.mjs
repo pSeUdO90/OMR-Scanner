@@ -13,6 +13,7 @@ import { selectionForConcept, conceptOptions, addLinkedConcept, mappingEquals, w
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import ConceptPicker from '../src/components/ConceptPicker';
+import ExamForm, {examToForm} from '../src/components/ExamForm';
 import {applyTemplate,templateConfig} from '../src/examTemplates';
 import {classAssignmentLabel,retainedSections,sectionChoices} from '../src/academics';
 import "./studioTypography.test.mjs";
@@ -31,18 +32,36 @@ test("Quality Check rejects mixing lettered and numbered question blocks", () =>
 });
 
 test('exam templates retain the new exam identity and never copy answers or dates',()=>{
-  const form={name:'New exam',exam_date:'2026-12-10',test_id:'0099',test_no:'T2'};
+  const form={name:'New exam',exam_date:'2026-12-10',test_id:'0099',test_id_override:'0077',test_no:'T2'};
   const config={exam_type:'NEET Mock',duration_minutes:180,correct_marks:4,wrong_marks:-1,unattempted_marks:0,layout_id:7,class_name:'12',section:'A',batch:'2026-27',subject_maps:[{subject_id:1,start_q:1,end_q:45}],name:'Old exam',exam_date:'2020-01-01',test_id:'0001',answer_key:{1:'A'}};
   const actual=applyTemplate(form,{id:1,name:'NEET template',description:'',config});
   assert.equal(actual.name,form.name);assert.equal(actual.exam_date,form.exam_date);assert.equal(actual.test_id,form.test_id);assert.equal(actual.test_no,form.test_no);
   assert.equal(actual.layout_id,7);assert.deepEqual(actual.class_names,['12']);assert.equal(actual.answer_key,undefined);assert.equal(actual.subject_maps,undefined);
   const saved=templateConfig(actual,config.subject_maps);
   assert.equal(saved.test_id,undefined);assert.equal(saved.exam_date,undefined);assert.deepEqual(saved.subject_maps,config.subject_maps);
+  assert.equal(actual.test_id_override,'0077');assert.equal(saved.test_id_override,undefined);
   assert.deepEqual(saved.class_names,['12']);
   const multi=applyTemplate(actual,{id:2,name:'Combined',description:'',config:{...config,class_names:['10','12']}});
   assert.deepEqual(templateConfig(multi,[]).class_names,['10','12']);
   assert.equal(classAssignmentLabel(multi),'Classes 10, 12');
   assert.equal(classAssignmentLabel({class_names:[],class_name:'12'}),'All classes');
+});
+
+test('Test ID is locked until opted in and is absent from template forms',()=>{
+  const form=examToForm({name:'Draft',test_id:'0012'});
+  const noop=()=>{};
+  const render=(props={})=>renderToStaticMarkup(createElement(ExamForm,{
+    form, setForm:noop, maps:[], setMaps:noop, layouts:[], subjects:[], onSubmit:noop, ...props,
+  }));
+  const idInput=(html)=>html.match(/<input[^>]*inputMode="numeric"[^>]*>/)?.[0] ?? '';
+  assert.equal(form.test_id_override,null);
+  assert.match(idInput(render()),/disabled=""[^>]*value="0012"/);
+  const editing=render({form:{...form,test_id_override:'0077'}});
+  assert.match(editing,/type="checkbox" checked=""/);
+  assert.match(idInput(editing),/value="0077"/);
+  assert.doesNotMatch(idInput(editing),/disabled/);
+  assert.match(idInput(render({locked:true})),/disabled/);
+  assert.doesNotMatch(render({templateMode:true}),/Edit Test ID/);
 });
 
 test('class choices restrict sections to their registered class',()=>{

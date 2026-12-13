@@ -1,6 +1,6 @@
 {
   "product": "OMR Software",
   "display_name": "GV OMR App - Designed by SID",
-  "version": "2026.010",
-  "features": "Adds multi-class exam assignments and a compact RWL Excel rank-list worksheet with links to published student scorecards."
+  "version": "2026.011",
+  "features": "Adds an Edit Test ID checkbox for new and draft exams, and lets staff with edit permission rename subjects and change their codes without breaking existing links."
 }

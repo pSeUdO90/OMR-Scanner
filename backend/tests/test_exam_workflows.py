@@ -6,7 +6,7 @@ from openpyxl import Workbook
 from conftest import TestClient
 from app.main import app
 from app.database import SessionLocal
-from app.models import Exam,Student,AppUser
+from app.models import Exam,OmrLayout,Student,AppUser
 from app.academic import seed_existing,AcademicClass,AcademicSection,ExamTemplate
 from app.syllabus_models import SyllabusNode,MappingAudit,ExamSyllabus,StudyAction
 
@@ -18,13 +18,105 @@ def group(client):
 def curriculum(client):
     result=client.post('/api/syllabus/curricula',json={'name':'Unused '+tag(),'class_name':'11','version':'QA'});assert result.status_code==200,result.text
     return result.json()['id']
-def exam(client,group=None):
+def exam(client,group=None,*,extra_blocks=()):
     blocks=json.loads((Path(__file__).resolve().parents[2]/'frontend/tests/layout-cases.json').read_text(encoding='utf-8'))[0]['blocks']
-    layout=client.post('/api/layouts/studio',json={'name':'Workflow sheet '+tag(),'total_questions':2,'options':'ABCD','blocks':blocks}).json()
+    result=client.post('/api/layouts/studio',json={'name':'Workflow sheet '+tag(),'total_questions':2,'options':'ABCD','blocks':[*blocks,*extra_blocks]})
+    assert result.status_code==200,result.text
+    layout=result.json()
     result=client.post('/api/exams',json={'name':'Workflow '+tag(),'exam_date':'2026-12-09','layout_id':layout['id'],
         'class_name':group['name'] if group else '', 'section':'A' if group else ''})
     assert result.status_code==200,result.text
     return result.json()
+
+def test_test_id_override_is_opt_in_checked_and_saved():
+    client = TestClient(app)
+    source = exam(client)
+    payload = {"name": source["name"], "exam_date": source["exam_date"], "layout_id": source["layout_id"],
+               "test_no": "Separate test number", "test_id": "Ignored legacy preview"}
+    root = f"/api/exams/{source['id']}"
+    expected = client.get("/api/exams/next-test-id").json()["test_id"]
+    automatic = client.post("/api/exams", json=payload)
+    assert automatic.status_code == 200 and automatic.json()["test_id"] == expected
+
+    custom = "00" + client.get("/api/exams/next-test-id").json()["test_id"]
+    another = "00" + str(int(custom) + 1)
+    manual = client.post("/api/exams", json={**payload, "test_id_override": custom})
+    assert manual.status_code == 200 and manual.json()["test_id"] == custom, manual.text
+    manual_root = f"/api/exams/{manual.json()['id']}"
+    try:
+        assert client.get(manual_root).json()["test_id"] == custom
+        assert client.put(root, json={**payload, "test_id_override": custom.lstrip("0")}).status_code == 409
+        assert client.post("/api/exams", json={**payload, "test_id_override": custom}).status_code == 409
+        for invalid in ("", "T-001", "1" * 41):
+            assert client.put(root, json={**payload, "test_id_override": invalid}).status_code == 400
+        updated = client.put(root, json={**payload, "test_id_override": another})
+        assert updated.status_code == 200, updated.text
+        assert (updated.json()["id"], updated.json()["test_id"], updated.json()["test_no"]) == (
+            source["id"], another, payload["test_no"],
+        )
+        assert client.put(root, json={**payload, "test_id_override": another}).status_code == 200
+        assert client.put(root, json=payload).json()["test_id"] == another
+        with SessionLocal() as db:
+            db.get(Exam, source["id"]).status = "evaluated"
+            db.commit()
+        assert client.put(root, json={**payload, "test_id_override": source["test_id"]}).status_code == 409
+        assert client.get(root).json()["test_id"] == another
+    finally:
+        for path in (root, manual_root, f"/api/exams/{automatic.json()['id']}"):
+            client.delete(path)
+
+
+def test_custom_test_id_must_fit_the_layout_grid():
+    client = TestClient(app)
+    source = exam(client, extra_blocks=[dict(id="test_id", blockId="test_id", label="Test ID",
+                  dbColumnBinding="exams.test_id", blockType="GRID_DIGIT", col0=8, row0=3, cols=4, rows=10)])
+    payload = {"name": tag(), "exam_date": "2026-12-10", "layout_id": source["layout_id"],
+               "test_id_override": "12345678901234567890"}
+    result = client.post("/api/exams", json=payload)
+    assert result.status_code == 400
+    assert "Test ID block" in result.json()["detail"]
+
+
+def test_edit_subject_preserves_exam_syllabus_and_layout_defaults():
+    client = TestClient(app)
+    original = client.post("/api/subjects", json={"name": "Original " + tag(), "code": "OLD"}).json()
+    existing = client.post("/api/subjects", json={"name": "Other " + tag()}).json()
+    path = f"/api/subjects/{original['id']}"
+    source = exam(client)
+    layout_id = source["layout_id"]
+    layout_path = f"/api/layouts/{layout_id}"
+    cid = curriculum(client)
+    chapter = client.post(f"/api/syllabus/curricula/{cid}/nodes", json={
+        "subject_id": original["id"], "name": "Chapter one",
+    })
+    assert chapter.status_code == 200, chapter.text
+    with SessionLocal() as db:
+        layout = db.get(OmrLayout, layout_id)
+        config = json.loads(layout.config_json)
+        config["default_maps"] = [{"subject": original["name"], "code": "OLD", "start_q": 1, "end_q": 2}]
+        layout.config_json = json.dumps(config)
+        db.commit()
+    payload = {"name": source["name"], "exam_date": source["exam_date"], "layout_id": layout_id}
+    old_exam = client.post("/api/exams", json=payload).json()
+    assert old_exam["subject_maps"][0]["subject_id"] == original["id"]
+    assert client.put(path, json={"name": existing["name"].upper()}).status_code == 400
+    assert client.put(path, json={"name": " "}).status_code == 400
+    assert client.put("/api/subjects/999999", json={"name": "Unused"}).status_code == 404
+
+    renamed = "Renamed " + tag()
+    result = client.put(path, json={"name": f" {renamed} ", "code": " NEW "})
+    assert result.status_code == 200, result.text
+    assert result.json() == {"id": original["id"], "name": renamed, "code": "NEW"}
+    assert client.get(layout_path).json()["preview"]["default_maps"] == [
+        {"subject": renamed, "code": "NEW", "start_q": 1, "end_q": 2}
+    ]
+    for row in (client.get(f"/api/exams/{old_exam['id']}").json(), client.post("/api/exams", json=payload).json()):
+        (mapping,) = row["subject_maps"]
+        assert (mapping["subject_id"], mapping["subject_name"]) == (original["id"], renamed)
+    with SessionLocal() as db:
+        assert db.get(SyllabusNode, chapter.json()["id"]).subject_id == original["id"]
+    assert client.delete(path).status_code == 409
+
 
 def test_registry_rejects_unknown_classes_and_wrong_sections():
     client=TestClient(app);one=group(client);two=group(client)

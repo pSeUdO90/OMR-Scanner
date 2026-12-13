@@ -13,6 +13,7 @@ export type ExamFormState = {
   unattempted_marks: number;
   layout_id: number;
   test_id: string;
+  test_id_override: string | null;
   test_no: string;
   class_names: string[];
   section: string;
@@ -30,6 +31,7 @@ export function examToForm(exam: Exam): ExamFormState {
     unattempted_marks: exam.unattempted_marks,
     layout_id: exam.layout_id,
     test_id: exam.test_id || "",
+    test_id_override: null,
     test_no: exam.test_no || "",
     class_names: selectedClasses(exam),
     section: exam.section || "",
@@ -157,6 +159,7 @@ export default function ExamForm({
   );
   const classes=registered.map(row=>row.name);
   const sections=sectionChoices(registered,form.class_names);
+  const editTestId = form.test_id_override !== null;
   return (
     <form className="card exam-form" onSubmit={onSubmit}>
       {locked && <p className="error">This exam has been evaluated. Only the answer key can still be changed.</p>}
@@ -177,9 +180,23 @@ export default function ExamForm({
       <div className="exam-split-row">
       <div className="form-section">
         <h3>Assignment</h3>
-        <div className="row">
-          {!templateMode&&<><label className="exam-field-sm">Test ID<input value={form.test_id || "0001"} disabled readOnly /></label>
-          <label className="exam-field-sm">Test No<input disabled={locked} value={form.test_no} onChange={(e) => setForm({ ...form, test_no: e.target.value })} /></label></>}
+        <div className="row exam-assignment-row">
+          {!templateMode && <>
+            <div className="exam-field-sm exam-assignment-field">
+              <label>Test ID
+                <input value={form.test_id_override ?? form.test_id} disabled={locked || !editTestId}
+                  inputMode="numeric" pattern="[0-9]{1,40}" maxLength={40} required={editTestId}
+                  title="Enter digits only, including any leading zeroes." placeholder="—"
+                  onChange={(event) => setForm({ ...form, test_id_override: event.target.value })} />
+              </label>
+              <label className="exam-test-id-toggle">
+                <input type="checkbox" checked={editTestId} disabled={locked}
+                  onChange={(event) => setForm({ ...form, test_id_override: event.target.checked ? form.test_id : null })} />
+                Edit Test ID
+              </label>
+            </div>
+            <label className="exam-field-sm">Test No<input disabled={locked} value={form.test_no} onChange={(e) => setForm({ ...form, test_no: e.target.value })} /></label>
+          </>}
           <label className="exam-field-md">Batch
             <select disabled={locked} value={form.batch} onChange={(e) => setForm({ ...form, batch: e.target.value })}>
               <option value="">All Batches</option>

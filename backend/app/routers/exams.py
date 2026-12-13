@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import csv
 import json
+import re
 import shutil
 import tempfile
 from contextlib import ExitStack
@@ -33,7 +34,7 @@ from ..settings_store import exam_processed_dir
 from ..windows_scanner import ScannerError, capture_feeder, list_scanners
 from ..omr.sample_file import sample_to_image_bytes, pdf_page_images
 from ..omr.a4_pdf import sheets_bgr_to_pdf
-from ..omr.studio_render import generate_studio_sheet
+from ..omr.studio_render import _digit_role, generate_studio_sheet
 from ..omr.studio_validation import validate_studio_layout
 from ..schemas import AnswerKeyIn, AssignSheetIn, ExamIn, ExamOut, GraceIn, SheetIdsIn, SheetOut, SubjectMapOut
 from ..scoring import assigned_students, bind_sheet_student, build_analytics, grace_questions, parse_question_numbers, rescore_stored_sheets, score_sheet
@@ -87,6 +88,33 @@ def allocate_test_id(db: Session) -> str:
         if digits:
             highest = max(highest, int(digits))
     return f"{highest + 1:04d}"
+
+
+def validate_custom_test_id(db: Session, value: str, layout: OmrLayout, *, exam: Exam | None = None) -> str:
+    value = value.strip()
+    if not re.fullmatch(r"[0-9]{1,40}", value):
+        raise HTTPException(400, "Enter a Test ID containing 1 to 40 digits.")
+    if exam is not None and value == exam.test_id and layout.id == exam.layout_id:
+        return value
+    config = json.loads(layout.config_json)
+    if uses_regenerated_studio_sheet(config):
+        sizes = [
+            int(block["cols"]) for block in config.get("studio_blocks", [])
+            if block.get("blockType") == "GRID_DIGIT" and _digit_role(block) == "test_id"
+        ]
+    else:
+        grid = config.get("test_id") or {}
+        sizes = [int(grid["cols"])] if grid.get("cols") else []
+    if sizes and len(value) > min(sizes):
+        raise HTTPException(400, f"The selected layout’s Test ID block has only {min(sizes)} columns.")
+    # Treat equivalent zero-padded IDs as duplicates, but keep the entered text.
+    existing = db.query(Exam.test_id)
+    if exam is not None:
+        existing = existing.filter(Exam.id != exam.id)
+    digits = value.lstrip("0")
+    if any(saved and saved.isascii() and saved.isdecimal() and saved.lstrip("0") == digits for (saved,) in existing):
+        raise HTTPException(409, "That Test ID is already in use.")
+    return value
 
 
 def _exam_out(exam: Exam, *, with_analysis: bool = False) -> ExamOut:
@@ -202,6 +230,10 @@ def create_exam(payload: ExamIn, db: Session = Depends(get_db)):
         key = validate_key(payload.answer_key, layout)
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
+    test_id = (
+        allocate_test_id(db) if payload.test_id_override is None
+        else validate_custom_test_id(db, payload.test_id_override, layout)
+    )
     exam = Exam(
         name=payload.name,
         exam_date=payload.exam_date,
@@ -212,7 +244,7 @@ def create_exam(payload: ExamIn, db: Session = Depends(get_db)):
         unattempted_marks=payload.unattempted_marks,
         layout_id=payload.layout_id,
         answer_key_json=json.dumps(key),
-        test_id=allocate_test_id(db),
+        test_id=test_id,
         test_no=payload.test_no,
         class_name=classes[0] if classes else "",
         class_names=classes,
@@ -323,6 +355,9 @@ def update_exam(exam_id: int, payload: ExamIn, db: Session = Depends(get_db)):
         validate_key(json.loads(exam.answer_key_json or "{}"), layout, grace_questions(exam))
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
+    test_id = exam.test_id
+    if payload.test_id_override is not None:
+        test_id = validate_custom_test_id(db, payload.test_id_override, layout, exam=exam)
     exam.name = payload.name
     exam.exam_date = payload.exam_date
     exam.exam_type = payload.exam_type
@@ -330,6 +365,7 @@ def update_exam(exam_id: int, payload: ExamIn, db: Session = Depends(get_db)):
     exam.correct_marks = payload.correct_marks
     exam.wrong_marks = payload.wrong_marks
     exam.unattempted_marks = payload.unattempted_marks
+    exam.test_id = test_id
     exam.layout_id = payload.layout_id
     exam.test_no = payload.test_no
     exam.class_name = classes[0] if classes else ""

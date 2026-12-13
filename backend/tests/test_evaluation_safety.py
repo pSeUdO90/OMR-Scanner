@@ -314,6 +314,7 @@ def test_backend_enforces_view_edit_delete_permissions(api_exam):
             assert raw.post(path, json=payload).status_code == 403
         for path in (prefix, '/api/students/999999', '/api/subjects/999999', '/api/layouts/999999'):
             assert raw.delete(path).status_code == 403
+        assert raw.put('/api/subjects/999999', json={'name': 'Forbidden'}).status_code == 403
         assert raw.put(prefix+'/answer-key', json={'key_string': 'AE'}).status_code == 403
         assert raw.post(prefix+'/sheets/bulk-delete', json={'ids': []}).status_code == 403
         assert raw.post(prefix+'/publish').status_code == 403

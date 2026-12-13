@@ -36,6 +36,7 @@ export default function Exams({createOnly=false}:{createOnly?:boolean}) {
     unattempted_marks: 0,
     layout_id: 0,
     test_id: "",
+    test_id_override: null,
     test_no: "",
     class_names: [],
     section: "",
@@ -82,7 +83,7 @@ export default function Exams({createOnly=false}:{createOnly?:boolean}) {
       const created=await api.post<Exam>("/api/exams", { ...form, subject_maps: maps, answer_key: {} });
       if(createOnly){navigate(`/exams/${created.id}`);return;}
       const nextId = await api.get<{ test_id: string }>("/api/exams/next-test-id");
-      setForm((f) => ({ ...f, name: "", test_id: nextId.test_id }));
+      setForm((f) => ({ ...f, name: "", test_id: nextId.test_id, test_id_override: null }));
       setExams(await api.get<Exam[]>("/api/exams"));
     } catch (error) {
       setErr(error instanceof Error ? error.message : "Could not create exam");
@@ -91,7 +92,7 @@ export default function Exams({createOnly=false}:{createOnly?:boolean}) {
 
   return (
     <>
-      <PageTitle icon="exams" subtitle="Choose registered classes and sections. Reuse a template to save setup time; Test IDs are generated automatically.">
+      <PageTitle icon="exams" subtitle="Choose registered classes and sections. Reuse a template to save setup time. Test IDs are automatic unless you choose to edit them.">
         {createOnly?'Create exam':'Exams'}
       </PageTitle>
       {!createOnly&&<p className="row-actions"><Link className="btn" to="/exams/create">Create exam</Link><Link className="btn secondary" to="/exams/templates">Exam templates</Link></p>}

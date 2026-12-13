@@ -101,6 +101,7 @@ class ExamIn(BaseModel):
     unattempted_marks: float = 0.0
     layout_id: int
     test_id: str = ""
+    test_id_override: str | None = None
     test_no: str = ""
     class_name: str = ""
     class_names: list[str] | None = None

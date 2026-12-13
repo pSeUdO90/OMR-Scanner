@@ -44,9 +44,9 @@ New-NetFirewallRule -DisplayName "OMR LAN $port" -Direction Inbound -Action Allo
 ## Workflow
 
 1. **Students** — add rows or upload an XLSX (`Roll No`, `Student Name`, `Gender`, `Class`, `Section`, `Session`).
-2. **Subjects** — maintain Physics / Chemistry / Biology (or your own).
+2. **Subjects** — add your subjects or choose **Edit** to change a name or code. Existing exam and syllabus links are kept.
 3. **Layouts** — create or import and save an OMR layout; keep bubbles clear of timing tracks and corner markers.
-4. **Exams** — name, date, type, duration, marking scheme (`+4/-1/0` by default), layout, and start–end question map per subject.
+4. **Exams** — name, date, type, duration, marking scheme (`+4/-1/0` by default), layout, and start–end question map per subject. In **Assignment**, check **Edit Test ID** to set a custom numeric ID for a new or draft exam.
 5. **Answer key** — choose answers using the layout's options, or import a string such as `ABCD` or `1234`, or a `question,answer` CSV.
 6. **Upload** scanned sheets, capture a stack with **Scan from Feeder**, or generate a sample filled sheet.
 7. **Evaluate** — timing-mark alignment, roll read, bubble fill, match to the student list.

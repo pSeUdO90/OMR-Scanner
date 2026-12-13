@@ -695,7 +695,10 @@ th, td { text-align: left; padding: 0.5rem 0.4rem; border-bottom: 1px solid var(
 }
 .exam-form-actions { margin: 0.15rem 0 0; }
 .exam-form-actions button { width: auto; }
+.exam-assignment-row { align-items: flex-start; }
 .exam-assignment-field { display: flex; flex-direction: column; gap: 6px; }
+.exam-form label.exam-test-id-toggle { flex-direction: row; align-items: center; min-width: 0; gap: 0.4rem; }
+.exam-form .exam-test-id-toggle input { width: auto; min-height: 0; margin: 0; }
 .check-dropdown { position: relative; }
 .check-dropdown-toggle {
   display: flex;
