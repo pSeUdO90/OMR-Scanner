@@ -174,6 +174,7 @@ export type Exam = {
   test_id?: string;
   test_no?: string;
   class_name?: string;
+  class_names?: string[];
   section?: string;
   batch?: string;
   grace_questions?: number[];

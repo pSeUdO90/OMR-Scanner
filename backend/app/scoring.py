@@ -6,6 +6,7 @@ from collections import defaultdict
 from sqlalchemy import insert
 from sqlalchemy.orm import Session
 
+from .cohort import parse_csv_values
 from .models import Exam, ExamSheet, SheetQuestionResult, Student
 
 
@@ -40,14 +41,15 @@ def grace_questions(exam: Exam) -> set[int]:
     return set(parse_question_numbers(json.loads(getattr(exam, "grace_questions_json", None) or "[]")))
 
 
-def parse_csv_values(value: str | None) -> list[str]:
-    return [part.strip() for part in (value or "").replace(";", ",").split(",") if part.strip()]
+def exam_classes(exam: Exam) -> list[str]:
+    return parse_csv_values(getattr(exam, "class_name", ""))
 
 
 def assigned_students(db: Session, exam: Exam) -> list[Student]:
     query = db.query(Student)
-    if exam.class_name:
-        query = query.filter(Student.class_name == exam.class_name)
+    classes = exam_classes(exam)
+    if classes:
+        query = query.filter(Student.class_name.in_(classes))
     sections = parse_csv_values(exam.section)
     if sections:
         query = query.filter(Student.section.in_(sections))

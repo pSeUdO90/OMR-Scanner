@@ -95,7 +95,7 @@ export default function ExamDetail() {
       <p className="muted">
         {exam.exam_type} · {exam.exam_date}
         {exam.class_name ? ` · Class ${exam.class_name}` : ""}
-        {exam.section ? `-${exam.section}` : ""}
+        {exam.section ? ` · Section ${exam.section}` : ""}
         {exam.batch ? ` · Batch ${exam.batch}` : ""}
         {exam.test_id ? ` · Test ID ${exam.test_id}` : ""}
         {exam.test_no ? ` · Test No ${exam.test_no}` : ""}

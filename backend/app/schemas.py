@@ -1,6 +1,8 @@
 from datetime import date, datetime
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
+
+from .cohort import MAX_COHORT_CHARS, join_csv_values, normalize_cohort_values
 
 
 class StudentIn(BaseModel):
@@ -102,10 +104,21 @@ class ExamIn(BaseModel):
     test_id: str = ""
     test_no: str = ""
     class_name: str = ""
+    class_names: list[str] = Field(default_factory=list)
     section: str = ""
     batch: str = ""
     subject_maps: list[SubjectMapIn] = Field(default_factory=list)
     answer_key: dict[str, str] = Field(default_factory=dict)
+
+    @model_validator(mode="after")
+    def _normalize_classes(self):
+        classes = normalize_cohort_values(self.class_names, self.class_name)
+        joined = join_csv_values(classes)
+        if len(joined) > MAX_COHORT_CHARS:
+            raise ValueError(f"Select fewer classes: the class list cannot exceed {MAX_COHORT_CHARS} characters")
+        self.class_names = classes
+        self.class_name = joined
+        return self
 
 
 class ExamOut(BaseModel):
@@ -130,6 +143,7 @@ class ExamOut(BaseModel):
     test_id: str = ""
     test_no: str = ""
     class_name: str = ""
+    class_names: list[str] = Field(default_factory=list)
     section: str = ""
     batch: str = ""
     grace_questions: list[int] = Field(default_factory=list)
