@@ -96,7 +96,7 @@ export default function Results() {
   const check = data.roster_check;
   return (
     <>
-      <PageTitle icon="results" subtitle="Right, Wrong, Left (unattempted). Invalid means more than one bubble was filled.">
+      <PageTitle icon="results" subtitle="Right, Wrong, Left (unattempted). Invalid responses receive the same marks as wrong answers.">
         RWL analysis — {data.exam_name}
       </PageTitle>
       {data.excluded_sheets > 0 && <p className="error">{data.excluded_sheets} sheet(s) excluded from rankings. Resolve failed, unmatched, unevaluated, or duplicate sheets before publishing.</p>}
@@ -164,6 +164,7 @@ export default function Results() {
       </div>}
       <div className="card">
         <h3>Rank list</h3>
+        <p className="muted">W includes invalid responses. The detailed analysis counts them separately.</p>
         {!data.published && <p className="muted">Student scorecards become available after the results are published.</p>}
         <table>
           <thead>
@@ -179,11 +180,11 @@ export default function Results() {
               return (
                 <tr key={r.roll_no + r.rank}>
                   <td>{r.rank}</td><td>{r.roll_no}</td><td>{r.name}</td>
-                  <td>{r.right}</td><td>{r.wrong}</td><td>{r.left}</td>
+                  <td>{r.right}</td><td>{r.wrong + r.invalid}</td><td>{r.left}</td>
                   <td>{r.score}/{r.max_score}</td><td>{r.percentage}</td>
                   {data.subjects.map((s) => {
                     const sub = bySubject.get(s.subject_name);
-                    return <td key={s.subject_name}>{sub ? `${sub.right}/${sub.wrong}/${sub.left}` : "—"}</td>;
+                    return <td key={s.subject_name}>{sub ? `${sub.right}/${sub.wrong + sub.invalid}/${sub.left}` : "—"}</td>;
                   })}
                   <td>{data.published ? <Link to={`/exams/${id}/scorecards/${r.sheet_id}`} aria-label={`Scorecard for ${r.name}`}>Open</Link> : "Not published"}</td>
                 </tr>

@@ -1,0 +1,25 @@
+# OMR revision history
+
+| Version | Feature updates |
+|---|---|
+| **2026.011** | Added **Edit Test ID** for new and draft exams. Added **Edit** on the Subjects page to change names and codes without breaking existing exam or syllabus links. Redesigned the RWL Excel rank-list summary with padded counts, bold wrong counts and marks, and a separate print-ready **Result sheet**. Invalid responses receive the wrong-answer penalty and count under **W** in compact rank lists; detailed reports still list them separately. |
+| **2026.010** | Added **Student scorecard** links to the Excel rank-list summary for published results. The web rank list now explains when scorecards are unavailable. Includes the 2026.009 changes. |
+| **2026.009** | Added multi-class checkboxes to exam assignments and templates. Added a **Rank list summary** tab to RWL Excel exports, with one combined R/W/L column per subject. Intermediate local build. |
+| **2026.008** | Put **Subject, Chapter, Topic, and Subtopic** dropdowns side by side next to each question number in the exam tagging screen. |
+| **2026.007** | Included direct multi-page feeder scanning with optional black-and-white compression. Added subject-scoped teacher logins, question tagging, and admin approval for suggested syllabus entries. |
+| **2026.006** | Full offline Windows installer with an **Enable LAN hosting** option for the main PC. Included the LAN address display and GitHub certificate fix. |
+| **2026.005** | Fixed GitHub update checks on affected Windows PCs by using Windows’ native certificate validation. |
+| **2026.004** | Showed the main PC’s IP address and port under **Other PCs**. Added the batch workflow for publishing Windows updates. |
+| **2026.003** | Made LAN startup use `OMR Port.txt`. Shipped updater support for sequential version numbers while preserving existing data and activation settings. |
+| **2026.002** | Switched to the `YYYY.NNN` version format and verified LAN startup using the configured port. Local build. |
+| **2026.001** | Proposed starting number; no separate build found. |
+
+## Earlier date-based builds
+
+- **2026.12.12.1–.2** — Added automatic LAN startup from the Windows launcher, then made it read `OMR Port.txt`. Superseded by 2026.002.
+- **2026.12.11.3** — Added multi-page Windows feeder scanning, optional black-and-white compression, and multi-page PDF uploads.
+- **2026.12.11.2** — Refreshed the Windows launcher, showed the version beside **Designed by SID**, and let users choose Software, Database Schema, or Layout Templates updates independently.
+- **2026.12.11.1** — Improved OMR Studio with adjustable frame spacing, print-ready PDFs, and numeric answer options.
+- **2026.12.10.3** — Windows installer with a MAC identification fix and a step-by-step installation progress display.
+
+The [Windows update channel](https://github.com/pSeUdO90/omr-software-releases/releases) lists published Windows packages. This revision history also includes local and intermediate builds.

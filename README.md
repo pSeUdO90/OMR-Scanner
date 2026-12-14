@@ -80,13 +80,13 @@ Grayscale PNG storage is the default to preserve faint marks. **Black & white (s
 - **Exams → Exam roster**: save the expected students from the exam’s selected classes, sections, and batch. Confirm genuine absences and review missing, duplicate, or out-of-roster scans before publishing. Until a roster is saved, existing exams keep their previous publish behavior.
 - **Evaluation**: review exceptions against the original scan and detected marks, and retry selected scans.
 - **Exams → Question Bank**: maintain reusable multiple-choice questions by syllabus chapter, topic, or subtopic. Keep questions in the bank until you are ready to use them; saving a question does not change any exam or scores.
-- **Results**: **Export RWL Excel** includes a **Rank list summary** worksheet with combined `R/W/L` columns per subject. After publication, the web rank list and Excel summary both link to printable student scorecards. Excel links open the OMR server used to download the workbook and require sign-in with report access. Staff with permission to publish can also review marking and release history.
+- **Results**: **Export RWL Excel** opens on **Rank list summary**, with padded `R / W / L` counts, subject marks, and totals. The **Result sheet** tab is formatted for printing, with marks, maximums, and ranks. Compact rank lists include invalid responses in **W**; detailed reports list them separately. After publication, the web rank list and Excel summary both link to printable student scorecards. Excel links open the OMR server used to download the workbook and require sign-in with report access. Staff with permission to publish can also review marking and release history.
 
 For deployments using signed Windows device approval, see the [email approval setup](docs/Device-Approval.md).
 
 ## Evaluation safeguards
 
-- Two marked options are invalid even when one mark is darker.
+- Two marked options are invalid even when one mark is darker. Invalid responses receive the same marks as wrong answers.
 - Unreadable roll positions display `?`. Automatic assignment requires an exact roll match, including leading zeros; use manual assignment when needed.
 - Draft answer keys may be partial. Evaluation and rescoring require an answer or an explicit grace decision for every question. Grace questions count toward the maximum score.
 - Malformed keys, invalid options, out-of-range questions, overlapping subject ranges, and invalid marking schemes are rejected.

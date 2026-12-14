@@ -13,8 +13,7 @@ from uuid import uuid4
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, StreamingResponse
 from openpyxl import Workbook
-from openpyxl.styles import Font, PatternFill
-from openpyxl.utils import get_column_letter
+from openpyxl.styles import Font
 from PIL import Image
 from sqlalchemy.orm import Session, joinedload, selectinload
 from starlette.concurrency import run_in_threadpool
@@ -23,6 +22,7 @@ from ..database import UPLOAD_DIR, get_db
 from ..permissions import require_resource_permission
 from ..exam_audit import ExamAuditEvent, record_exam_change
 from ..exam_diagnostics import build_topic_diagnostics
+from ..exam_result_sheets import add_formatted_result_sheets
 from ..exam_roster import ExamRoster, capture_roster, require_reconciled_roster, roster_view, set_absence
 from ..exam_validation import parse_key_text, validate_key, validate_marking, validate_subject_maps
 from ..models import Exam, ExamSheet, ExamSubjectMap, OmrLayout, SheetQuestionResult, Student, Subject
@@ -982,36 +982,7 @@ def exam_results_xlsx(exam_id: int, request: Request, db: Session = Depends(get_
     for item in analytics["item_analysis"]:
         items.append([item["question_no"], item["correct"], item["right"], item["wrong"], item["left"], item["invalid"], item["difficulty"]])
 
-    summary = wb.create_sheet("Rank list summary")
-    summary.append(["Rank", "Roll No", "Name", "R", "W", "L", "Score", "%",
-                    *[f"{name} R/W/L" for name in subject_names], "Student scorecard"])
-    scorecard_column = summary.max_column
-    app_url = str(request.base_url).rstrip("/")
-    for cell in summary[1]:
-        cell.font = Font(bold=True, color="23465A")
-        cell.fill = PatternFill("solid", fgColor="EAF6F8")
-    for row_index, row in enumerate(analytics["results"], start=2):
-        by_subject = {s["subject_name"]: s for s in row["subjects"]}
-        score = "/".join(str(row[key]).removesuffix(".0") for key in ("score", "max_score"))
-        summary.append([
-            row["rank"], row["roll_no"], row["name"], row["right"], row["wrong"], row["left"],
-            score, row["percentage"],
-            *[f'{sub["right"]}/{sub["wrong"]}/{sub["left"]}' if (sub := by_subject.get(name)) else "—"
-              for name in subject_names],
-            "Open" if analytics["published"] else "Not published",
-        ])
-        # Treat student names and roll numbers as literal text, including leading zeros.
-        for column in (2, 3):
-            summary.cell(row_index, column).data_type = "s"
-        if analytics["published"]:
-            link = summary.cell(row_index, scorecard_column)
-            link.hyperlink = f"{app_url}/exams/{exam_id}/scorecards/{row['sheet_id']}"
-            link.style = "Hyperlink"
-    summary.freeze_panes = "D2"
-    summary.auto_filter.ref = summary.dimensions
-    widths = [9, 15, 30, 7, 7, 7, 14, 10, *[max(13, len(name) + 8) for name in subject_names], 20]
-    for column, width in enumerate(widths, 1):
-        summary.column_dimensions[get_column_letter(column)].width = min(width, 60)
+    add_formatted_result_sheets(wb, exam, analytics, str(request.base_url).rstrip("/"))
 
     buf = BytesIO()
     wb.save(buf)

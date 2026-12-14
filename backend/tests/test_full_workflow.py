@@ -78,7 +78,7 @@ def test_scanned_upload_process_evaluate_publish_and_export(tmp_path, options):
             center = blank[y - 5:y + 6, x - 5:x + 6, 0]
             assert 145 < center.min() < 235  # The watermark survived JPEG but is above the fill cutoff.
         for roll, name, *_ in cases:
-            response = client.post("/api/students", json={"roll_no": roll, "name": name, "class_name": "12"})
+            response = client.post("/api/students", json={"roll_no": roll, "name": name, "class_name": "12", "section": "A"})
             assert response.status_code == 200, response.text
             student_ids.append(response.json()["id"])
         subjects = {s["name"]: s["id"] for s in client.get("/api/subjects").json()}
@@ -126,25 +126,40 @@ def test_scanned_upload_process_evaluate_publish_and_export(tmp_path, options):
         app_origin = "http://192.0.2.10:5175"
         excel_response = client.get(app_origin + prefix + "/results.xlsx")
         assert excel_response.status_code == 200
-        wb = load_workbook(BytesIO(excel_response.content), data_only=True)
-        assert wb.sheetnames == ["Rank list", "Overall RWL", "Item analysis", "Rank list summary"]
+        wb = load_workbook(BytesIO(excel_response.content), data_only=True, rich_text=True)
+        assert wb.sheetnames == ["Rank list", "Overall RWL", "Item analysis", "Rank list summary", "Result sheet"]
         excel_rows = list(wb["Rank list"].values)
         summary = wb["Rank list summary"]
         summary_rows = list(summary.values)
-        assert summary.freeze_panes == "D2" and summary.auto_filter.ref == "A1:K4"
-        assert summary_rows[0] == ("Rank", "Roll No", "Name", "R", "W", "L", "Score", "%",
-                                   "Physics R/W/L", "Chemistry R/W/L", "Student scorecard")
-        subject_counts = [("10/0/0", "10/0/0"), ("1/1/7", "0/0/10"), ("0/0/10", "0/0/10")]
+        assert wb.active == summary
+        assert summary.freeze_panes == "D2" and summary.auto_filter.ref == "A1:O4"
+        assert summary_rows[0] == ("Rank", "Roll No", "Name", "Class", "Section", "Score", "R", "W", "L", "TOT",
+                                   "PHY - R/W/L", "PHY", "CHE - R/W/L", "CHE", "Student scorecard")
+        subject_counts = [("10 / 00 / 00", "10 / 00 / 00"), ("01 / 02 / 07", "00 / 00 / 10"),
+                          ("00 / 00 / 10", "00 / 00 / 10")]
+        subject_marks = [(40, 40), (2, 0), (0, 0)]
+        result_sheet = wb["Result sheet"]
+        assert result_sheet["A1"].value == "GYANA VIKASH ENTRANCE DIVISION"
+        assert result_sheet["A2"].value == f"{exam.json()['name'].upper()} : 28.11.2026 RESULT"
+        assert set(str(rng) for rng in result_sheet.merged_cells.ranges) == {"A1:F1", "A2:F2"}
+        assert list(result_sheet.values)[2] == ("Roll No", "Name", "PHY\n40", "CHE\n40", "TOTAL\n80", "RANK")
         for i, (roll, name, _, _, expected) in enumerate(cases):
             assert csv_rows[i]["Roll No"] == roll
             assert float(csv_rows[i]["Score"]) == expected[-1]
             assert int(csv_rows[i]["Invalid"]) == expected[3]
             assert excel_rows[i + 1][1:3] == (roll, name)
             assert excel_rows[i + 1][5:10] == expected
-            assert summary_rows[i + 1] == (i + 1, roll, name, *expected[:3], f"{expected[-1]}/80",
-                                           expected[-1] * 100 / 80, *subject_counts[i], "Open")
+            compact = summary_rows[i + 1]
+            right, wrong, left, invalid, score = expected
+            assert compact[:10] == (i + 1, roll, name, "12", "A", f"{score}/80", right, wrong + invalid, left, score)
+            for counts, expected_counts in zip((compact[10], compact[12]), subject_counts[i]):
+                assert str(counts) == expected_counts
+                assert counts[1].font.b and counts[1].text == expected_counts.split(" / ")[1]
+            assert (compact[11], compact[13]) == subject_marks[i]
+            assert all(summary.cell(i + 2, col).font.bold for col in (8, 10, 12, 14))
+            assert list(result_sheet.values)[i + 3] == (roll, name, *subject_marks[i], score, i + 1)
             scorecard_path = f"/exams/{exam_id}/scorecards/{report['results'][i]['sheet_id']}"
-            assert summary[f"K{i + 2}"].hyperlink.target == app_origin + scorecard_path
+            assert summary[f"O{i + 2}"].hyperlink.target == app_origin + scorecard_path
             assert client.get("/api" + scorecard_path).status_code == 200
         assert len(list(wb["Item analysis"].values)) == 21
         if options == "1234":
