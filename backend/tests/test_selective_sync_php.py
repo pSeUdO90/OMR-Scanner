@@ -197,12 +197,22 @@ def test_online_tags_round_trip_to_gvomr(relay, monkeypatch):
         requests.append(payload["action"])
         return publish(payload)
     settings = {"url": "https://omr.jeeneetprep.in/publish.php", "publish_secret": secret}
-    monkeypatch.setattr(online_tagging, "read_config", lambda: settings)
+    test_settings = {"url": "https://omrtest.jeeneetprep.in/publish.php", "publish_secret": secret}
+    monkeypatch.setattr(online_tagging, "read_config", lambda site="production": test_settings if site=="test" else settings)
     monkeypatch.setattr(online_tagging, "request_tags", transport)
 
     submit({"question_no": 1, "concept_ids": [c], "primary_concept_id": c},
            {"question_no": 2, "concept_ids": [a], "primary_concept_id": a})
     before_host = state_path.read_bytes()
+    before_local = desktop.get(qmapping).json()
+    before_status = desktop.get(pull + "/status").json()
+    preview = desktop.post("/api/online-tagging/test/preview", json={})
+    assert preview.status_code == 200, preview.text
+    assert preview.json() == {"records": 1, "tagged": 2, "suggestions": 0}
+    assert desktop.get(qmapping).json() == before_local
+    assert state_path.read_bytes() == before_host
+    assert desktop.get(pull + "/status").json() == before_status
+    requests.clear()
     # This is the same entry point as the unattended two-minute check.
     assert online_tag_pull.pull_once()["applied"] == 1
     assert state_path.read_bytes() == before_host

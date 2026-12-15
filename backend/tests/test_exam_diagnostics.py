@@ -49,5 +49,7 @@ def test_class_diagnostics_use_primary_topics_and_exclude_grace_questions():
     assert response.status_code == 200
     expected, = response.json()["topic_diagnostics"]
     assert expected["path"].endswith("Chapter → Topic → Detail")
+    assert expected["chapter_topic"] == "Chapter › Topic › Detail"
+    assert expected["subject"].startswith("Diagnostic ")
     assert expected["questions"] == [1, 2]
     assert (expected["wrong"], expected["left"], expected["responses"]) == (1, 1, 2)

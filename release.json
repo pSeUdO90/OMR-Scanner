@@ -1,6 +1,6 @@
 {
   "product": "OMR Software",
   "display_name": "GV OMR App - Designed by SID",
-  "version": "2026.016",
-  "features": "• Settings → Sync: send Exams, Syllabus and Teachers to Hostinger independently without replacing unselected data or existing online tags.\n• GVOMR checks for teacher tags every two minutes while the server is running. Use Pull online tags now for an immediate check.\n• Valid tags fill unmapped questions. Conflicts and teacher suggestions for missing chapters, topics or subtopics go to Exam → Syllabus mapping → Online tag review.\n• Exam setup: class and section lists are sorted naturally and saved selections stay visible."
+  "version": "2026.017",
+  "features": "• Live/Test online tagging: Settings → Sync can switch between omr.jeeneetprep.in and omrtest.jeeneetprep.in with separate secrets; Test preview never writes working exam mappings.\n• Results analysis: subject accuracy bars; chapter–topics left and wrong by the class, ranked with question links and a subject filter.\n• Student scorecard: accuracy bars near the score; Left/Wrong topic lists with short Chapter › Topic labels; Shared Evidence explained.\n• Exam cards show teacher tagging progress; Question tagging status uses a clean table."
 }

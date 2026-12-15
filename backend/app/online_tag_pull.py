@@ -158,10 +158,48 @@ def pull_status():
     with SessionLocal() as db:
         pending = db.query(OnlineTagReview).filter_by(state="review").count()
     return {
-        "enabled": bool(config.get("publish_secret")) and config.get("auto_pull", True),
+        "enabled": connection.configured(config) and config.get("auto_pull", True),
         "interval_seconds": INTERVAL, "running": _pull_lock.locked(),
         "last_result": _last_result, "last_error": _last_error, "pending": pending,
     }
+
+
+def fetch_index(client, config):
+    index = connection.request_tags(client, config, {"action": "tag_revision_index"}).get("index")
+    if not isinstance(index, dict) or any(
+        not re.fullmatch(r"[1-9]\d*:[1-9]\d*", key)
+        or not isinstance(version, str) or not re.fullmatch(r"[a-f0-9]{64}", version)
+        for key, version in index.items()
+    ):
+        raise HTTPException(502, "Hostinger returned an invalid tag index.")
+    return index
+
+
+def fetch_record(client, config, exam_id, curriculum_id):
+    body = connection.request_tags(client, config, {
+        "action": "pull_tag_record", "exam_id": exam_id, "syllabus_id": curriculum_id,
+    }).get("record")
+    return Snapshot.model_validate(body) if body is not None else None
+
+
+def preview_test_tags():
+    """Run the same read protocol against test without touching the working database."""
+    config = connection.read_config("test")
+    if not connection.configured(config, "test"):
+        raise HTTPException(400, "Configure the test connection in Settings → Sync first.")
+    records = tagged = suggestions = 0
+    try:
+        with httpx.Client(timeout=20, follow_redirects=False, verify=truststore.SSLContext(ssl.PROTOCOL_TLS_CLIENT)) as client:
+            for key in fetch_index(client, config):
+                record = fetch_record(client, config, *map(int, key.split(":")))
+                if record is None:
+                    continue
+                records += 1
+                tagged += sum(bool(question.concept_ids) for question in record.questions)
+                suggestions += sum(bool(question.suggestion) for question in record.questions)
+    except ValidationError:
+        raise HTTPException(502, "Hostinger returned invalid question tags.") from None
+    return {"records": records, "tagged": tagged, "suggestions": suggestions}
 
 
 def pull_once(user_id=None, *, stop=None):
@@ -170,20 +208,14 @@ def pull_once(user_id=None, *, stop=None):
         raise HTTPException(409, "An online tag pull is already running.")
     try:
         config = connection.read_config()
-        if not re.fullmatch(connection.URL_PATTERN, config.get("url", "")) or not config.get("publish_secret"):
+        if not connection.configured(config):
             if stop is not None:
                 return
             raise HTTPException(400, "Configure the online connection in Settings → Sync first.")
         if stop is not None and not config.get("auto_pull", True):
             return
         with httpx.Client(timeout=20, follow_redirects=False, verify=truststore.SSLContext(ssl.PROTOCOL_TLS_CLIENT)) as client:
-            index = connection.request_tags(client, config, {"action": "tag_revision_index"}).get("index")
-            if not isinstance(index, dict) or any(
-                not re.fullmatch(r"[1-9]\d*:[1-9]\d*", key)
-                or not isinstance(version, str) or not re.fullmatch(r"[a-f0-9]{64}", version)
-                for key, version in index.items()
-            ):
-                raise HTTPException(502, "Hostinger returned an invalid tag index.")
+            index = fetch_index(client, config)
             with SessionLocal() as db:
                 exams = {exam_id for exam_id, in db.query(Exam.id)}
                 known = {(r.exam_id, r.curriculum_id): r.version for r in db.query(OnlineTagSnapshot)}
@@ -194,13 +226,11 @@ def pull_once(user_id=None, *, stop=None):
                 exam_id, curriculum_id = map(int, key.split(":"))
                 if exam_id not in exams or known.get((exam_id, curriculum_id)) == version:
                     continue
-                body = connection.request_tags(client, config, {
-                    "action": "pull_tag_record", "exam_id": exam_id, "syllabus_id": curriculum_id,
-                }).get("record")
-                if body is None:  # Record removed since the index read; never erase local mappings.
+                snapshot = fetch_record(client, config, exam_id, curriculum_id)
+                if snapshot is None:  # Record removed since the index read; never erase local mappings.
                     continue
                 with SessionLocal() as db:
-                    applied += reconcile(db, exam_id, curriculum_id, Snapshot.model_validate(body), user_id)
+                    applied += reconcile(db, exam_id, curriculum_id, snapshot, user_id)
         _last_result = {"at": datetime.now(timezone.utc).isoformat(), "applied": applied}
         _last_error = None
         return _last_result

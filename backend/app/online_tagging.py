@@ -1,6 +1,7 @@
 """Authenticated connection to the online question-tagging site."""
 import base64,hashlib,hmac,json,os,re,tempfile,time
 from pathlib import Path
+from typing import Literal
 import httpx,ssl,truststore
 from fastapi import HTTPException
 from .exam_teachers import assigned_teachers
@@ -11,28 +12,55 @@ from .syllabus_models import Curriculum,ExamSyllabus
 from .syllabus_service import catalog
 
 CONFIG_PATH=STORAGE_ROOT/'private'/'online-tagging.json'
-URL_PATTERN=r'https://omr\.jeeneetprep\.in/publish\.php'
+Site = Literal['production', 'test']
+SITE_URLS = {
+    'production': 'https://omr.jeeneetprep.in',
+    'test': 'https://omrtest.jeeneetprep.in',
+}
 SYNC_COMPONENTS=('exams','syllabus','teachers')
 
-def read_config():
-    try:return json.loads(CONFIG_PATH.read_text(encoding='utf-8'))
+def config_path(site: Site):
+    return CONFIG_PATH if site == 'production' else CONFIG_PATH.with_name('online-tagging-test.json')
+
+def publish_url(site: Site):
+    return SITE_URLS[site] + '/publish.php'
+
+def read_config(site: Site='production'):
+    try:
+        config = json.loads(config_path(site).read_text(encoding='utf-8'))
+        if not isinstance(config, dict):
+            raise ValueError('Invalid online tagging configuration')
+        return config
     except FileNotFoundError:return {}
     except (OSError,ValueError):raise HTTPException(503,'Online tagging configuration could not be read.') from None
 
 def save_config(url,secret,auto_pull=None):
-    if not re.fullmatch(URL_PATTERN,url):raise HTTPException(400,'Use https://omr.jeeneetprep.in/publish.php.')
-    previous=read_config();secret=secret or previous.get('publish_secret','')
+    site = next((name for name in SITE_URLS if publish_url(name) == url), None)
+    if site is None:
+        raise HTTPException(400,'Choose the live or test tagging website in Settings → Sync.')
+    previous=read_config() if site == 'production' else read_config('test')
+    secret=secret or previous.get('publish_secret','')
     if len(secret)<32:raise HTTPException(400,'The private publishing secret must contain at least 32 characters.')
-    CONFIG_PATH.parent.mkdir(parents=True,exist_ok=True)
-    fd,name=tempfile.mkstemp(dir=CONFIG_PATH.parent,prefix='online-tagging-',suffix='.tmp')
+    other=read_config('test') if site == 'production' else read_config()
+    if secret == other.get('publish_secret'):
+        raise HTTPException(400,'Use different publishing secrets for the live and test sites.')
+    path=config_path(site)
+    path.parent.mkdir(parents=True,exist_ok=True)
+    fd,name=tempfile.mkstemp(dir=path.parent,prefix='online-tagging-',suffix='.tmp')
     try:
         config={'url':url,'publish_secret':secret}
-        if auto_pull is not None or 'auto_pull' in previous:
+        if site == 'test':
+            config['auto_pull']=False
+        elif auto_pull is not None or 'auto_pull' in previous:
             config['auto_pull']=previous.get('auto_pull',True) if auto_pull is None else auto_pull
         with os.fdopen(fd,'w',encoding='utf-8') as file:json.dump(config,file)
-        os.chmod(name,0o600);os.replace(name,CONFIG_PATH)
+        os.chmod(name,0o600);os.replace(name,path)
     finally:
         if Path(name).exists():Path(name).unlink()
+
+def configured(config, site: Site='production'):
+    secret=config.get('publish_secret')
+    return config.get('url') == publish_url(site) and isinstance(secret,str) and len(secret)>=32
 
 def build_catalog(db, *, include_exams=True, include_syllabus=True):
     curricula=db.query(Curriculum).filter(Curriculum.archived.is_(False)).order_by(Curriculum.id).all()
@@ -79,11 +107,11 @@ def sign(payload,secret,timestamp=None):
     timestamp=int(time.time()) if timestamp is None else timestamp
     return {'timestamp':timestamp,'payload':encoded,'signature':hmac.new(secret.encode(),f'{timestamp}.{encoded}'.encode(),hashlib.sha256).hexdigest()}
 
-def push_catalog(db, components=SYNC_COMPONENTS):
+def push_catalog(db, components=SYNC_COMPONENTS, site: Site='production'):
     if not components or len(set(components))!=len(components) or set(components)-set(SYNC_COMPONENTS):
         raise HTTPException(400,'Choose one or more distinct components to sync.')
-    config=read_config()
-    if not re.fullmatch(URL_PATTERN,config.get('url','')) or len(config.get('publish_secret',''))<32:
+    config=read_config() if site == 'production' else read_config('test')
+    if not configured(config,site):
         raise HTTPException(400,'Configure the publishing URL and private publishing secret in Settings → Sync first.')
     selected=[component for component in SYNC_COMPONENTS if component in components]
     payload={'action':'publish_components','components':selected}
@@ -118,7 +146,7 @@ def push_catalog(db, components=SYNC_COMPONENTS):
 
 def fetch_tagging_status():
     config=read_config()
-    if not re.fullmatch(URL_PATTERN,config.get('url','')):raise HTTPException(503,'Online connection not configured.')
+    if not configured(config):raise HTTPException(503,'Online connection not configured.')
     try:
         with httpx.Client(timeout=25,follow_redirects=False,verify=truststore.SSLContext(ssl.PROTOCOL_TLS_CLIENT)) as client:
             response=client.post(config['url'],json=sign({'action':'tagging_status'},config['publish_secret']))

@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useState } from "react";
+import { Fragment, useEffect, useMemo, useState } from "react";
 import { Link, Navigate, useParams, useLocation } from "react-router-dom";
 import { api } from "../api";
 import { useAuth } from "../auth";
@@ -17,6 +17,15 @@ type Rwl = ReportCounts & {
   total: number;
 };
 
+type TopicDiagnostic = ReportCounts & {
+  concept_id: number;
+  path: string;
+  subject?: string;
+  chapter_topic?: string;
+  responses: number;
+  questions: number[];
+};
+
 type Analytics = {
   exam_name: string;
   marking_scheme?: MarkingScheme;
@@ -32,9 +41,7 @@ type Analytics = {
     expected: number; ready: number; absent: number; missing_scan: number;
     ready_to_publish: boolean; scope_changed: boolean;
   };
-  topic_diagnostics?: (ReportCounts & {
-    concept_id: number; path: string; responses: number; questions: number[];
-  })[];
+  topic_diagnostics?: TopicDiagnostic[];
   results: (ReportCounts & {
     sheet_id: number;
     rank: number;
@@ -51,6 +58,114 @@ type Analytics = {
 };
 
 const subjectKey = (s: Rwl) => `${s.subject_id ?? s.subject_name}:${s.start_q ?? ""}-${s.end_q ?? ""}`;
+
+function topicSubject(topic: TopicDiagnostic) {
+  return topic.subject || topic.path.split(/\s*[→>]\s*/)[0] || "Unassigned";
+}
+
+function topicLabel(topic: TopicDiagnostic) {
+  return topic.chapter_topic || topic.path;
+}
+
+function AccuracyBars({ rows }: { rows: { name: string; accuracy: number | null }[] }) {
+  return (
+    <div className="accuracy-bars" role="list">
+      {rows.map((row) => {
+        const value = row.accuracy == null ? 0 : Math.max(0, Math.min(100, row.accuracy));
+        return (
+          <div className="accuracy-bar-row" role="listitem" key={row.name}>
+            <span className="accuracy-bar-label">{row.name}</span>
+            <div className="accuracy-bar-track" aria-hidden="true">
+              <div className="accuracy-bar-fill" style={{ width: `${value}%` }} />
+            </div>
+            <strong className="accuracy-bar-value">{row.accuracy == null ? "—" : `${row.accuracy}%`}</strong>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+function TopicOutcomeTable({
+  topics,
+  countKey,
+  subjectFilter,
+}: {
+  topics: TopicDiagnostic[];
+  countKey: "left" | "wrong";
+  subjectFilter: string;
+}) {
+  const rows = topics
+    .filter((topic) => topic[countKey] > 0)
+    .filter((topic) => !subjectFilter || topicSubject(topic) === subjectFilter)
+    .sort((a, b) => b[countKey] - a[countKey] || b.questions.length - a.questions.length
+      || topicLabel(a).localeCompare(topicLabel(b), undefined, { sensitivity: "base" }));
+  if (!rows.length) return <p className="muted">No matching topics for this filter.</p>;
+  return (
+    <div className="table-scroll">
+      <table>
+        <thead>
+          <tr>
+            <th>Subject</th>
+            <th>Chapter–Topic</th>
+            <th>Questions</th>
+            <th>{countKey === "left" ? "Skipped" : "Wrong"}</th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((topic) => (
+            <tr key={`${countKey}-${topic.concept_id}`}>
+              <td>{topicSubject(topic)}</td>
+              <td>{topicLabel(topic)}</td>
+              <td>{topic.questions.map((q) => <a key={q} href={`#item-q${q}`}>Q{q} </a>)}</td>
+              <td>{topic[countKey]}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+function TopicReviewSections({ topics, appeared, advanced }: { topics: TopicDiagnostic[]; appeared: number; advanced: boolean }) {
+  const [subjectFilter, setSubjectFilter] = useState("");
+  const subjects = useMemo(
+    () => [...new Set(topics.map(topicSubject))].sort((a, b) => a.localeCompare(b, undefined, { sensitivity: "base" })),
+    [topics],
+  );
+  const leftCount = topics.filter((topic) => topic.left > 0).length;
+  const wrongCount = topics.filter((topic) => topic.wrong > 0).length;
+  const filter = (
+    <label className="topic-subject-filter">
+      Subject
+      <select value={subjectFilter} onChange={(event) => setSubjectFilter(event.target.value)}>
+        <option value="">All subjects</option>
+        {subjects.map((name) => <option key={name} value={name}>{name}</option>)}
+      </select>
+    </label>
+  );
+  return (
+    <>
+      <details className="card" open>
+        <summary>Chapter–topics left by students</summary>
+        <p className="muted">Skipped answers across {appeared} eligible students, highest first. Grace questions are excluded.</p>
+        {filter}
+        <TopicOutcomeTable topics={topics} countKey="left" subjectFilter={subjectFilter} />
+        <p className="muted">{leftCount} topic{leftCount === 1 ? "" : "s"} with skips.</p>
+      </details>
+      <details className="card" open>
+        <summary>Chapter–topics marked wrong by students</summary>
+        <p className="muted">
+          Wrong answers across {appeared} eligible students, highest first.
+          {advanced ? " Partial credit is listed in item analysis, not here." : ""} Grace questions are excluded.
+        </p>
+        {filter}
+        <TopicOutcomeTable topics={topics} countKey="wrong" subjectFilter={subjectFilter} />
+        <p className="muted">{wrongCount} topic{wrongCount === 1 ? "" : "s"} with wrong answers.</p>
+      </details>
+    </>
+  );
+}
 
 function PublicationHistory({ examId }: { examId: string }) {
   const [events, setEvents] = useState<{ id: number; actor: string; at: string; details: string }[] | null>(null);
@@ -119,6 +234,13 @@ export function ExamResultsPanel({examId,embedded=false}:{examId:string;embedded
           </div>
         ))}
       </div>
+      {!!data.subjects.length && (
+        <details className="card" open>
+          <summary>Subject-wise accuracy</summary>
+          <p className="muted">Valid-answer accuracy from 0% to 100% for each subject on this test.</p>
+          <AccuracyBars rows={data.subjects.map((s) => ({ name: s.subject_name, accuracy: s.accuracy }))} />
+        </details>
+      )}
       <div className="card">
         {check && (
           <div>
@@ -144,19 +266,9 @@ export function ExamResultsPanel({examId,embedded=false}:{examId:string;embedded
         {err && <p className="error">{err}</p>}
       </div>
       {id && user?.permissions?.reports?.includes("edit") && <PublicationHistory key={id} examId={id}/>}
-      {!!data.topic_diagnostics?.length && <div className="card">
-        <h3>Topics to review with the class</h3>
-        <p className="muted">Based on {advanced ? "wrong, partially correct and skipped answers" : "wrong and skipped answers"} across {data.appeared} eligible students. Check the linked question numbers before deciding to reteach. Grace questions are excluded.</p>
-        <div className="table-scroll"><table>
-          <thead><tr><th>Topic</th><th>Questions</th><th>Responses</th><th>Wrong</th><th>Skipped</th><th>Invalid</th>{advanced && <th>Partial</th>}</tr></thead>
-          <tbody>{data.topic_diagnostics.map((topic) => <tr key={topic.concept_id}>
-            <td>{topic.path}</td>
-            <td>{topic.questions.map(q => <a key={q} href={`#item-q${q}`}>Q{q} </a>)}</td>
-            <td>{topic.responses}</td><td>{topic.wrong}</td><td>{topic.left}</td><td>{topic.invalid}</td>
-            {advanced && <td>{topic.partial ?? 0}</td>}
-          </tr>)}</tbody>
-        </table></div>
-      </div>}
+      {!!data.topic_diagnostics?.length && (
+        <TopicReviewSections topics={data.topic_diagnostics} appeared={data.appeared} advanced={advanced} />
+      )}
       <div className="card">
         <h3>Rank list</h3>
         <p className="muted">W includes invalid responses. The detailed analysis counts them separately.{advanced && " R/W/L excludes partially correct responses; see the adjacent Partial counts."}</p>

@@ -39,6 +39,44 @@ def test_publishing_secret_stays_private_and_blank_keeps_saved_value(tmp_path,mo
     assert client.put('/api/online-tagging/config',json={'url':'http://evil.example/','publish_secret':secret}).status_code==400
     assert RawClient(app).post('/api/online-tagging/push',json={}).status_code==401
 
+
+def test_test_site_has_separate_settings_secret_and_endpoint(tmp_path,monkeypatch):
+    import httpx
+    monkeypatch.setattr(service,'CONFIG_PATH',tmp_path/'private/config.json')
+    client=TestClient(app)
+    endpoint='/api/online-tagging'
+    prod={'url':service.publish_url('production'),'publish_secret':'p'*64,'auto_pull':True}
+    test={'url':service.publish_url('test'),'publish_secret':'t'*64,'auto_pull':True}
+    assert client.put(endpoint+'/config',json=prod).status_code==200
+    assert client.put(endpoint+'/config',json=test).status_code==400
+    assert client.put(endpoint+'/test/config',json=prod).status_code==400
+    assert client.put(endpoint+'/test/config',json={**test,'publish_secret':''}).status_code==400
+    assert client.put(endpoint+'/test/config',json={**test,'publish_secret':prod['publish_secret']}).status_code==400
+    assert client.put(endpoint+'/test/config',json=test).status_code==200
+    assert client.put(endpoint+'/test/config',json={**test,'publish_secret':''}).status_code==200
+    assert service.read_config()==prod
+    assert service.read_config('test')=={**test,'auto_pull':False}
+    for path in ('/config','/test/config'):
+        read=client.get(endpoint+path)
+        assert read.json()['configured'] and all(secret not in read.text for secret in ('p'*64,'t'*64))
+
+    sent=[]
+    class Remote:
+        def __init__(self,**kwargs):assert kwargs['follow_redirects'] is False
+        def __enter__(self):return self
+        def __exit__(self,*args):pass
+        def post(self,url,json):
+            sent.append((url,json))
+            return httpx.Response(200,json={'ok':True,'components':['exams'],'version':'online','exams':1},
+                                  request=httpx.Request('POST',url))
+    monkeypatch.setattr(service.httpx,'Client',Remote)
+    assert client.post(endpoint+'/test/sync',json={'components':['exams']}).status_code==200
+    assert client.post(endpoint+'/sync',json={'components':['exams']}).status_code==200
+    assert [url for url,_ in sent]==[test['url'],prod['url']]
+    for (_,envelope),settings in zip(sent,[test,prod]):
+        assert envelope['signature']==hmac.new(settings['publish_secret'].encode(),
+            f"{envelope['timestamp']}.{envelope['payload']}".encode(),hashlib.sha256).hexdigest()
+
 def test_signature_matches_relay_protocol():
     body=service.sign({'action':'publish_catalog','catalog':{'name':'Unicode Physics Î”'}},'s'*64,timestamp=123)
     assert json.loads(base64.b64decode(body['payload']))['catalog']['name']=='Unicode Physics Î”'

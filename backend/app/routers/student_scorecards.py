@@ -15,6 +15,7 @@ from ..marking import question_award, rules_for
 from ..models import AppUser, Exam, ExamSheet, OmrLayout, SheetQuestionResult, Student, Subject
 from ..permissions import user_can
 from ..profile_models import CohortSnapshot
+from ..exam_diagnostics import chapter_topic_label
 from ..scoring import grace_questions
 from ..security import get_current_user
 from ..syllabus_models import ExamSyllabus
@@ -68,6 +69,8 @@ class SubjectBreakdown(ScoreBreakdown):
 class Concept(BaseModel):
     id: int
     path: str
+    subject_name: str = ""
+    chapter_topic: str = ""
 
 
 class Question(BaseModel):
@@ -93,6 +96,11 @@ class RevisionPriority(Concept):
     direct_questions: int
 
 
+class TopicOutcomeRow(Concept):
+    questions: list[int]
+    count: int
+
+
 class StudentScorecard(BaseModel):
     exam: ExamIdentity
     student: StudentIdentity
@@ -103,6 +111,8 @@ class StudentScorecard(BaseModel):
     questions: list[Question]
     mapped_questions: int
     topics: list[TopicEvidence]
+    topics_left: list[TopicOutcomeRow]
+    topics_wrong: list[TopicOutcomeRow]
     revision_priorities: list[RevisionPriority]
 
 
@@ -142,17 +152,39 @@ def _concepts_for_exam(db: Session, exam_id: int) -> tuple[dict[int, list[int]],
     if not links_by_question:
         return {}, {}, set()
     nodes = catalog(db, assignment.curriculum_id)
-    concepts = {node["id"]: Concept(id=node["id"], path=node["path"]) for node in nodes}
+    by_id = {node["id"]: node for node in nodes}
+    concepts = {}
+    for node in nodes:
+        names = [by_id[ancestor]["name"] for ancestor in node["ancestors"] if ancestor in by_id] + [node["name"]]
+        concepts[node["id"]] = Concept(
+            id=node["id"],
+            path=node["path"],
+            subject_name=node["subject_name"],
+            chapter_topic=chapter_topic_label(names),
+        )
     active = {node["id"] for node in nodes if not node["effective_archived"]}
     return links_by_question, concepts, active
 
 
 def _revision_key(priority: RevisionPriority) -> tuple:
     return (-len(priority.wrong_questions), -len(priority.blank_questions),
-            -len(priority.partial_questions or []), priority.path, priority.id)
+            -len(priority.partial_questions or []), priority.chapter_topic.casefold(), priority.id)
 
 
-def _topic_report(questions: list[Question], active: set[int], *, advanced: bool) -> tuple[list[TopicEvidence], list[RevisionPriority]]:
+def _outcome_row(concept: Concept, questions: list[int]) -> TopicOutcomeRow:
+    return TopicOutcomeRow(
+        id=concept.id,
+        path=concept.path,
+        subject_name=concept.subject_name,
+        chapter_topic=concept.chapter_topic,
+        questions=questions,
+        count=len(questions),
+    )
+
+
+def _topic_report(
+    questions: list[Question], active: set[int], *, advanced: bool,
+) -> tuple[list[TopicEvidence], list[TopicOutcomeRow], list[TopicOutcomeRow], list[RevisionPriority]]:
     direct = defaultdict(list)
     linked = defaultdict(list)
     included = {}
@@ -163,29 +195,39 @@ def _topic_report(questions: list[Question], active: set[int], *, advanced: bool
             included[concept.id] = concept
             (linked if q.evidence_type == "linked" else direct)[concept.id].append(q)
 
-    evidence, priorities = [], []
-    for concept in sorted(included.values(), key=lambda c: (c.path.casefold(), c.id)):
+    evidence, left_rows, wrong_rows, priorities = [], [], [], []
+    for concept in sorted(included.values(), key=lambda c: (c.chapter_topic.casefold(), c.id)):
         own = direct[concept.id]
         evidence.append(TopicEvidence(
             id=concept.id,
             path=concept.path,
+            subject_name=concept.subject_name,
+            chapter_topic=concept.chapter_topic,
             direct=Evidence(**_counts(own, advanced=advanced)),
             linked=Evidence(**_counts(linked[concept.id], advanced=advanced)),
         ))
         wrong = [q.question_no for q in own if q.outcome == "wrong"]
         blank = [q.question_no for q in own if q.outcome == "blank"]
         partial = [q.question_no for q in own if q.outcome == "partial"]
+        if concept.id in active and blank:
+            left_rows.append(_outcome_row(concept, blank))
+        if concept.id in active and wrong:
+            wrong_rows.append(_outcome_row(concept, wrong))
         # A shared or invalid answer never singles out a concept for revision.
         if concept.id in active and (wrong or blank or partial):
             priorities.append(RevisionPriority(
                 id=concept.id,
                 path=concept.path,
+                subject_name=concept.subject_name,
+                chapter_topic=concept.chapter_topic,
                 wrong_questions=wrong,
                 blank_questions=blank,
                 direct_questions=len(own),
                 **({"partial_questions": partial} if advanced else {}),
             ))
-    return evidence, sorted(priorities, key=_revision_key)[:5]
+    left_rows.sort(key=lambda row: (-row.count, -len(row.questions), row.chapter_topic.casefold()))
+    wrong_rows.sort(key=lambda row: (-row.count, -len(row.questions), row.chapter_topic.casefold()))
+    return evidence, left_rows, wrong_rows, sorted(priorities, key=_revision_key)[:5]
 
 
 @router.get("/{exam_id}/scorecards/{sheet_id}", response_model=StudentScorecard, response_model_exclude_unset=True)
@@ -287,7 +329,7 @@ def get_student_scorecard(
         questions.append(question)
         subjects.setdefault((row.subject_id, subject_name), []).append(question)
 
-    topic_rows, priorities = _topic_report(questions, active, advanced=advanced)
+    topic_rows, topics_left, topics_wrong, priorities = _topic_report(questions, active, advanced=advanced)
     enrolment = snapshot or student
     percentage = sheet.raw_score / sheet.max_score * 100 if sheet.max_score else None
     response.headers["Cache-Control"] = "private, no-store"
@@ -315,5 +357,7 @@ def get_student_scorecard(
         questions=questions,
         mapped_questions=sum(bool(q.concepts) for q in questions),
         topics=topic_rows,
+        topics_left=topics_left,
+        topics_wrong=topics_wrong,
         revision_priorities=priorities,
     )

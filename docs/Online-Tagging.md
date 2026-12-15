@@ -22,6 +22,12 @@ With the connection configured, the GVOMR server checks Hostinger for teacher ta
 
 GVOMR imports valid tags only into unmapped questions. Existing local mappings, notes, difficulty and skill are preserved; later changes to an imported question are not applied automatically. In **Exam → Syllabus mapping → Online tag review**, compare conflicting selections and choose whether to use the online tags or keep the local ones. For a missing syllabus entry submitted via **More → Suggest a missing chapter, topic or subtopic**, add it in the Syllabus library if approved, map the question, then close the review. No suggestion creates a syllabus entry by itself. Retried pulls don't duplicate mappings or reopen unchanged reviews. Internet outages don't affect saved online submissions; later checks retry the pull.
 
+## Test website
+
+The same website files run at [omrtest.jeeneetprep.in](https://omrtest.jeeneetprep.in) in a separate Hostinger website. Its `omr-private` directory, publishing secret, teacher logins, and tag records are independent of the live website. Do not copy the live `omr-private` directory to the test site.
+
+In **Settings → Sync → Online tagging subdomain**, choose **Live** or **Test**. The choice is kept in the current browser session. **Sync selected** and **Open form** use the chosen site. Test mode starts with no categories selected, so you explicitly choose what to send. **Preview test tags** reads test submissions without importing them into the working database. Selecting Test does not pause or redirect the Live automatic pull. Each website uses its own secret in **Connection settings**.
+
 Keep off-site backups of the complete omr-private folder. Replacing public website files for updates must preserve omr-private. The generated state.previous.json is a recovery copy, not a substitute for backups.
 
 Verification: the isolated PHP integration covers selective publication and the round trip from a teacher's online submission to local mapping and admin review, without touching live data.

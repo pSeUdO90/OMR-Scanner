@@ -141,7 +141,7 @@ def test_published_scorecard_contains_only_its_sheet_and_separates_grace_from_ev
     data = response.json()
     assert set(data) == {
         "exam", "student", "sheet_id", "overall", "percentage", "subjects", "questions",
-        "mapped_questions", "topics", "revision_priorities",
+        "mapped_questions", "topics", "topics_left", "topics_wrong", "revision_priorities",
     }
     assert data["exam"] == {"id": f["exam"], "name": "Scorecard Practice", "exam_date": "2026-12-08", "exam_type": "Mock"}
     assert data["student"]["name"] == "Scorecard Pupil"
@@ -180,6 +180,19 @@ def test_published_scorecard_contains_only_its_sheet_and_separates_grace_from_ev
     assert [(p["id"], p["wrong_questions"], p["blank_questions"], p["direct_questions"]) for p in priorities] == [
         (f["forces"], [2], [], 2), (f["motion"], [], [3], 1),
     ]
+    assert topics[f["forces"]]["subject_name"] and topics[f["forces"]]["chapter_topic"]
+    assert data["topics_wrong"] == [{
+        "id": f["forces"], "path": topics[f["forces"]]["path"],
+        "subject_name": topics[f["forces"]]["subject_name"],
+        "chapter_topic": topics[f["forces"]]["chapter_topic"],
+        "questions": [2], "count": 1,
+    }]
+    assert data["topics_left"] == [{
+        "id": f["motion"], "path": topics[f["motion"]]["path"],
+        "subject_name": topics[f["motion"]]["subject_name"],
+        "chapter_topic": topics[f["motion"]]["chapter_topic"],
+        "questions": [3], "count": 1,
+    }]
     for private in ("Peer Must Not Appear", "Different Exam Must Not Appear", "Internal teacher note", "private-pupil.png"):
         assert private not in response.text
 

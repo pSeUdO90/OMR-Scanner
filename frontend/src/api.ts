@@ -284,8 +284,18 @@ export type Layout = {
   preview?: { default_maps: { subject: string; start_q: number; end_q: number }[] };
 };
 
+export type TaggingStatusRow = {
+  teacher_id: number;
+  teacher_name: string;
+  subject: string;
+  total: number;
+  tagged: number;
+  status: string;
+};
+
 export type Exam = {
   teacher_ids?: number[];
+  tagging_status?: TaggingStatusRow[];
   syllabus_id?: number | null;
   id: number;
   name: string;

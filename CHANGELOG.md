@@ -2,6 +2,7 @@
 
 | Version | Feature updates |
 |---|---|
+| **2026.017** | Live/Test online tagging subdomain in Settings → Sync. Class Results and student scorecards show subject accuracy bars plus ranked Left/Wrong chapter–topic lists with short labels and subject filters. Exam cards and the Question tagging table show teacher progress. See the [complete v2026.017 release notes](docs/Release-2026.017.md). |
 | **2026.016** | Settings → Sync lets admins publish Exams, Syllabus, and Teachers independently. GVOMR pulls teacher tags every two minutes, fills unmapped questions, and queues conflicts and missing syllabus entries for review. Class and section selectors are sorted and retain saved choices. See the [complete v2026.016 release notes](docs/Release-2026.016.md). |
 | **2026.015** | Cumulative changes since v2026.011: version notes in the update popup and Settings → Update History; inline syllabus Class, Unit and Branch editing; upload and evaluation progress; IIT-JEE ADV scoring; student reports and old exam marks; teacher profiles and exam allotments; Hostinger tagging; Linux deployment preparation and a Windows LAN startup fix. See the [complete v2026.015 release notes](docs/Release-2026.015.md). |
 | **2026.014** | Development milestone for student reports and previous-test imports; included in v2026.015. |

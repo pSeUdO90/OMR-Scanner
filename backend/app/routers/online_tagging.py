@@ -1,4 +1,4 @@
-from fastapi import APIRouter,Depends
+from fastapi import APIRouter,Depends,HTTPException
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel,ConfigDict,Field,StrictInt
 from sqlalchemy.orm import Session
@@ -28,15 +28,34 @@ class ReviewIn(BaseModel):
     fingerprint:str=Field(pattern=r'^[a-f0-9]{64}$')
     expected_revision:StrictInt=Field(ge=0)
 
+def _configuration(site:service.Site):
+    config=service.read_config() if site=='production' else service.read_config('test')
+    return {'url':service.publish_url(site),'configured':service.configured(config,site),
+            'auto_pull':site=='production' and config.get('auto_pull',True),'site_url':service.SITE_URLS[site]}
+
+
 @router.get('/config')
 def configuration():
-    config=service.read_config()
-    return {'url':config.get('url',''),'configured':bool(config.get('publish_secret')),
-            'auto_pull':config.get('auto_pull',True),'site_url':'https://omr.jeeneetprep.in'}
+    return _configuration('production')
 
 @router.put('/config')
 def save_configuration(payload:ConfigIn):
+    if payload.url!=service.publish_url('production'):
+        raise HTTPException(400,'Use the live tagging site URL for this connection.')
     service.save_config(payload.url,payload.publish_secret,payload.auto_pull)
+    return {'ok':True}
+
+
+@router.get('/test/config')
+def test_configuration():
+    return _configuration('test')
+
+
+@router.put('/test/config')
+def save_test_configuration(payload:ConfigIn):
+    if payload.url!=service.publish_url('test'):
+        raise HTTPException(400,'Use the test tagging site URL for this connection.')
+    service.save_config(payload.url,payload.publish_secret,False)
     return {'ok':True}
 
 @router.get('/catalog')
@@ -51,6 +70,17 @@ def push(db:Session=Depends(get_db)):
 def sync(payload:PushIn,db:Session=Depends(get_db)):
     # A distinct route keeps newer browsers from doing a full push against an older backend.
     return service.push_catalog(db,payload.components)
+
+
+@router.post('/test/sync')
+def test_sync(payload:PushIn,db:Session=Depends(get_db)):
+    # A separate route prevents older servers from mistaking a test sync for a live one.
+    return service.push_catalog(db,payload.components,'test')
+
+
+@router.post('/test/preview')
+def preview_test_tags():
+    return online_tag_pull.preview_test_tags()
 
 
 @router.get('/pull/status')
