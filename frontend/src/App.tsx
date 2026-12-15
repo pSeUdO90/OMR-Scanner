@@ -20,7 +20,6 @@ import Classes from './pages/Classes';
 import ExamTemplates from './pages/ExamTemplates';
 import ExamDetail from "./pages/ExamDetail";
 import Evaluation from "./pages/Evaluation";
-import Reports from "./pages/Reports";
 import Results from "./pages/Results";
 import Settings from "./pages/Settings";
 import Users from "./pages/Users";
@@ -33,6 +32,7 @@ const StudentScorecard = lazy(() => import("./pages/StudentScorecard"));
 const BulkScorecardPrint = lazy(() => import("./pages/BulkScorecardPrint"));
 const UpdateHistory = lazy(() => import("./pages/UpdateHistory"));
 const Sync = lazy(() => import("./pages/Sync"));
+const Analytics = lazy(() => import("./pages/Analytics"));
 
 function can(user: AuthUser, tab: string, action = "view") {
   return (user.permissions?.[tab] || []).includes(action);
@@ -142,7 +142,8 @@ export default function App() {
           <Route path="/exams/:id/scorecards/bulk-print" element={<Guard tab="reports" user={user}><BulkScorecardPrint /></Guard>} />
           <Route path="/exams/:id/scorecards/:sheetId" element={<Guard tab="reports" user={user}><StudentScorecard /></Guard>} />
           <Route path="/evaluation" element={<Guard tab="evaluation" user={user}><Evaluation /></Guard>} />
-          <Route path="/reports" element={<Guard tab="reports" user={user}><Reports /></Guard>} />
+          <Route path="/reports" element={<Navigate to="/analytics/reports" replace />} />
+          <Route path="/analytics/*" element={<Guard tab="reports" user={user}><Analytics /></Guard>} />
           <Route path="/settings" element={<Guard tab="settings" user={user}><Settings /></Guard>} />
           <Route path="/settings/update-history" element={<Guard tab="settings" user={user}><UpdateHistory /></Guard>} />
           <Route path="/settings/sync" element={user.role === "admin" ? <Guard tab="settings" user={user}><Sync /></Guard> : <Navigate to="/settings" replace />} />

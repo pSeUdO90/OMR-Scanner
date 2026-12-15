@@ -1,0 +1,233 @@
+.analytics-hub {
+  display: grid;
+  gap: 1.25rem;
+}
+
+.analytics-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 14px;
+}
+
+.analytics-tile {
+  display: grid;
+  gap: 6px;
+  padding: 16px 18px;
+  border: 1px solid var(--line, #d8e3e8);
+  border-radius: 12px;
+  background: #fff;
+  text-decoration: none;
+  color: inherit;
+}
+
+.analytics-tile:hover {
+  border-color: #9fc4c0;
+  background: #f7fbfa;
+}
+
+.analytics-tile strong {
+  font-size: .92rem;
+  color: #183653;
+}
+
+.analytics-tile span {
+  font-size: .74rem;
+  color: #6d8491;
+  line-height: 1.4;
+}
+
+.analytics-report {
+  --navy: #183653;
+  --green: #16856B;
+  --amber: #D99A27;
+  --red: #C84949;
+  --purple: #8055A5;
+  max-width: 900px;
+  margin: 0 auto;
+  color: var(--navy);
+  font: 9.5pt/1.35 Arial, sans-serif;
+}
+
+.analytics-report h1 {
+  margin: 0;
+  font-size: 25pt;
+  font-weight: 800;
+}
+
+.analytics-report .official-score {
+  font-size: 24pt;
+  font-weight: 800;
+  color: var(--navy);
+}
+
+.analytics-report h2 {
+  margin: 0 0 .4rem;
+  font-size: 13pt;
+  font-weight: 750;
+}
+
+.analytics-report h3 {
+  margin: .8rem 0 .35rem;
+  font-size: 11pt;
+  font-weight: 700;
+}
+
+.analytics-page {
+  break-after: page;
+  padding: 2mm 0 4mm;
+}
+
+.analytics-page:last-child {
+  break-after: auto;
+}
+
+.analytics-header {
+  display: flex;
+  justify-content: space-between;
+  gap: 1rem;
+  align-items: flex-start;
+  border-bottom: 1px solid #c9d6dc;
+  padding-bottom: .7rem;
+  margin-bottom: .8rem;
+}
+
+.analytics-kpis,
+.analytics-cards,
+.category-summary {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  margin: .55rem 0 .8rem;
+}
+
+.analytics-kpis div,
+.category-summary div {
+  background: #e8eef3;
+  padding: 8px 10px;
+}
+
+.analytics-kpis span,
+.category-summary span,
+.recover-card small {
+  display: block;
+  color: #6d8491;
+  font-size: 8pt;
+}
+
+.analytics-kpis strong {
+  display: block;
+  font-size: 16pt;
+  line-height: 1.15;
+}
+
+.analytics-kpis em,
+.category-summary strong {
+  font-style: normal;
+  font-size: 8.5pt;
+}
+
+.analytics-cards {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+.recover-card,
+.priority-card {
+  background: #f4f7fa;
+  padding: 8px 10px;
+}
+
+.priority-card {
+  border-left: 3px solid var(--amber);
+}
+
+.priority-card.both { background: #f6f1fa; border-left-color: var(--purple); }
+.priority-card.wrong { background: #fbeded; border-left-color: var(--red); }
+.priority-card.skip { background: #fbf6ea; }
+
+.recover-card strong,
+.priority-card strong {
+  display: block;
+  font-size: 13pt;
+}
+
+.count-bar {
+  display: flex;
+  height: 14px;
+  overflow: hidden;
+  color: #fff;
+  font-size: 7.5pt;
+  font-weight: 700;
+  margin: 3px 0;
+}
+
+.count-bar span {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 0;
+}
+
+.count-bar.slim { height: 8px; }
+
+.glance-title {
+  margin: 0;
+  text-align: right;
+  font-size: 13pt;
+}
+
+.analytics-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 8.5pt;
+}
+
+.analytics-table th,
+.analytics-table td {
+  border-bottom: 1px solid #d5dee3;
+  padding: 4px 6px;
+  text-align: left;
+  vertical-align: top;
+}
+
+.analytics-table th {
+  background: #e7eef2;
+  color: #183653;
+  font-size: 8pt;
+  font-weight: 700;
+}
+
+.flag-both { color: var(--purple); font-weight: 700; }
+.flag-skip { color: var(--amber); font-weight: 700; }
+.flag-wrong { color: var(--red); font-weight: 700; }
+.flag-strength { color: var(--green); font-weight: 700; }
+
+.analytics-footer {
+  margin-top: 1rem;
+  font-size: 8pt;
+  color: #6d8491;
+}
+
+.analytics-limitations {
+  margin-top: .6rem;
+  padding: 8px 10px;
+  background: #fff8e8;
+  border: 1px solid #f0d9a0;
+  border-radius: 8px;
+  font-size: 8.5pt;
+}
+
+@media print {
+  .no-print { display: none !important; }
+  .analytics-report {
+    max-width: none;
+    color: #000;
+  }
+  .analytics-page {
+    page: analytics-a4;
+  }
+}
+
+@page analytics-a4 {
+  size: A4 portrait;
+  margin: 10mm;
+}

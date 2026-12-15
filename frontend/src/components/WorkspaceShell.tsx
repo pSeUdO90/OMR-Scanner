@@ -16,7 +16,7 @@ export const NAV_ITEMS = [
   {to:'/layouts',tab:'layouts',label:'OMR layouts',icon:'layouts' as const},
   {to:'/exams/history',tab:'students',label:'Old exams & marks',icon:'exams' as const},
   {to:'/exams',tab:'exams',label:'Exams',icon:'exams' as const},
-  {to:'/reports',tab:'reports',label:'Reports',icon:'reports' as const},
+  {to:'/analytics',tab:'reports',label:'Analytics',icon:'reports' as const},
   {to:'/settings',tab:'settings',label:'Settings',icon:'settings' as const},
   {to:'/users',tab:'users',label:'Users',icon:'users' as const},
 ];
@@ -31,6 +31,15 @@ function sectionName(path:string){
   if(path.startsWith('/layouts/studio'))return 'A4 OMR Studio';
   if(path.startsWith('/layouts/pdf-import'))return 'PDF layout import';
   if(/^\/layouts\/\d+/.test(path))return 'Layout details';
+  if(path.startsWith('/analytics/settings'))return 'Analytics Settings';
+  if(path.startsWith('/analytics/print'))return 'Analytics Report';
+  if(path.startsWith('/analytics/reports'))return 'Reports';
+  if(path.startsWith('/analytics/students'))return 'Student Analytics';
+  if(path.startsWith('/analytics/cumulative'))return 'Cumulative Analytics';
+  if(path.startsWith('/analytics/academic'))return 'Academic Analytics';
+  if(path.startsWith('/analytics/interventions'))return 'Interventions';
+  if(path.startsWith('/analytics/generate'))return 'Generate Diagnostic';
+  if(path.startsWith('/analytics'))return 'Analytics';
   if(path==='/settings/update-history')return 'Update History';
   if(path==='/settings/sync')return 'Sync';
   return NAV_ITEMS.find(item=>item.to===path)?.label||'Workspace';
@@ -75,7 +84,16 @@ export default function WorkspaceShell({user,logoSrc,onProfile,onLogout,children
         {can('dashboard')&&<NavLink to="/" end><NavIcon name="dashboard"/><span>Overview</span></NavLink>}
         {dropdown('Master','syllabus',[{to:'/students',label:'Students',tab:'students'},{to:'/teachers',label:'Teachers',tab:'students'},{to:'/classes',label:'Classes & Sections',tab:'students'},{to:'/subjects',label:'Subjects',tab:'subjects'},{to:'/layouts',label:'OMR Layouts',tab:'layouts'},{to:'/syllabus',label:'Syllabus library',tab:'subjects'}])}
         {dropdown('Exams','exams',[{to:'/exams',label:'All exams',tab:'exams'},{to:'/exams/create',label:'Create',tab:'exams',action:'edit'},{to:'/exams/history',label:'Old exams & marks',tab:'students'},{to:'/exams/evaluation',label:'Evaluation',tab:'evaluation'},{to:'/exams/templates',label:'Exam templates',tab:'exams'},{to:'/syllabus-mapping',label:'Syllabus mapping',tab:'exams'},{to:'/question-bank',label:'Question Bank',tab:'exams'}])}
-        {can('reports')&&<NavLink to="/reports"><NavIcon name="reports"/><span>Reports</span></NavLink>}
+        {can('reports')&&dropdown('Analytics','reports',[
+          {to:'/analytics',label:'Overview',tab:'reports'},
+          {to:'/analytics/reports',label:'Reports',tab:'reports'},
+          {to:'/analytics/generate',label:'Generate Diagnostic',tab:'reports'},
+          {to:'/analytics/students',label:'Student Analytics',tab:'reports'},
+          {to:'/analytics/cumulative',label:'Cumulative',tab:'reports'},
+          {to:'/analytics/academic',label:'Academic',tab:'reports'},
+          {to:'/analytics/interventions',label:'Interventions',tab:'reports'},
+          {to:'/analytics/settings',label:'Analytics Settings',tab:'reports'},
+        ])}
         {dropdown('Settings','settings',[{to:'/settings',label:'General settings',tab:'settings'},...(user.role==='admin'?[{to:'/settings/sync',label:'Sync',tab:'settings'}]:[]),{to:'/settings/update-history',label:'Update History',tab:'settings'},{to:'/users',label:'Users',tab:'users'}])}
       </nav><div className="workspace-page-actions"><span className="current-workspace-page">{sectionName(location.pathname)}</span></div></div>
     </header>

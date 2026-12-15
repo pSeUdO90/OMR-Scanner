@@ -20,7 +20,8 @@ from sqlalchemy.exc import OperationalError
 
 from .database import Base, SessionLocal, engine
 from .routers import auth, exams, layouts, students, subjects, syllabus, question_mapping, performance, academics, exam_templates
-from .routers import question_bank, question_tagging, student_scorecards, teachers, student_reports, historical_exams, online_tagging
+from .routers import question_bank, question_tagging, student_scorecards, teachers, student_reports, historical_exams, online_tagging, analytics
+from . import analytics_models  # noqa: F401 — register Analytics 2.0 tables with Base.metadata
 from .academic import seed_existing
 from .security import user_from_token
 from . import machine_license, online_tag_pull
@@ -123,6 +124,8 @@ def init_db() -> None:
     try:
         Base.metadata.create_all(bind=engine, checkfirst=True)
         _ensure_columns()
+        from .analytics.store import ensure_analytics_columns
+        ensure_analytics_columns(engine)
     except OperationalError:
         if hosted():raise
     with SessionLocal() as db:
@@ -187,6 +190,7 @@ app.include_router(teachers.router)
 app.include_router(question_bank.router)
 app.include_router(question_tagging.router)
 app.include_router(student_scorecards.router)
+app.include_router(analytics.router)
 
 PUBLIC_API = {"/api/health", "/api/ready", "/api/auth/login", "/api/branding/logo", "/api/branding/version"}
 

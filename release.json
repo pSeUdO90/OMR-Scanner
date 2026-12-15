@@ -1,6 +1,6 @@
 {
   "product": "OMR Software",
   "display_name": "GV OMR App - Designed by SID",
-  "version": "2026.019",
-  "features": "• Scorecard PDF: Save as PDF suggests `<roll_no> <Student Full name>`; selected Print sections are included even when those panels are collapsed on screen.\n• High-Skip vs High-Wrong: common, skip-only, and wrong-only topic lists with peer right/wrong/left counts on the student’s flagged questions.\n• Bulk Export: print view keeps the payload across a new tab (localStorage + sheet IDs in the URL) so Open Print View no longer shows an empty export."
+  "version": "2026.020",
+  "features": "• Analytics 2.0: a two-page student learning report and an administrative diagnostic report of at most eight pages, both from the published result.\n• Page 1 shows the official score, accuracy, attempt rate, subject bars, strengths, and marks that can still be recovered.\n• Page 2 lists skip-only, wrong-only, and combined topics, plus static score scenarios. These do not predict the next score.\n• Students do not see peer counts or confidential notes. The question grid is not included. Published marks are unchanged."
 }

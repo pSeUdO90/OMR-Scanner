@@ -757,6 +757,11 @@ function ScorecardPage({ id, sheetId }: { id?: string; sheetId?: string }) {
                   Back To Results
                 </Link>
               )}
+              {valid && data && (
+                <Link className="btn secondary" to={`/analytics/print/${id}/${sheetId}?audience=student`}>
+                  Learning Report
+                </Link>
+              )}
               <button type="button" disabled={!data} onClick={() => setPrintOpen(true)}>
                 Print / Save PDF
               </button>

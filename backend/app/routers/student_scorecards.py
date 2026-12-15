@@ -470,17 +470,7 @@ def _carryover_topics(
     return sorted(rows, key=lambda row: (-row.prior_count, -len(row.questions), row.chapter_topic.casefold()))
 
 
-@router.get("/{exam_id}/scorecards/{sheet_id}", response_model=StudentScorecard, response_model_exclude_unset=True)
-def get_student_scorecard(
-    exam_id: RecordId,
-    sheet_id: RecordId,
-    response: Response,
-    db: Session = Depends(get_db),
-    user: AppUser = Depends(get_current_user),
-) -> StudentScorecard:
-    if not user_can(user, "reports", "view", db):
-        raise HTTPException(403, "You do not have permission to view reports")
-
+def load_student_scorecard(db: Session, exam_id: int, sheet_id: int) -> StudentScorecard:
     other_sheet = aliased(ExamSheet)
     duplicate = select(other_sheet.id).where(
         other_sheet.exam_id == ExamSheet.exam_id,
@@ -587,7 +577,6 @@ def get_student_scorecard(
     )
     enrolment = snapshot or student
     percentage = sheet.raw_score / sheet.max_score * 100 if sheet.max_score else None
-    response.headers["Cache-Control"] = "private, no-store"
     return StudentScorecard(
         exam=ExamIdentity(id=exam.id, name=exam.name, exam_date=exam.exam_date, exam_type=exam.exam_type),
         student=StudentIdentity(
@@ -620,3 +609,17 @@ def get_student_scorecard(
         skip_wrong_comparison=skip_wrong_comparison,
         revision_priorities=priorities,
     )
+
+
+@router.get("/{exam_id}/scorecards/{sheet_id}", response_model=StudentScorecard, response_model_exclude_unset=True)
+def get_student_scorecard(
+    exam_id: RecordId,
+    sheet_id: RecordId,
+    response: Response,
+    db: Session = Depends(get_db),
+    user: AppUser = Depends(get_current_user),
+) -> StudentScorecard:
+    if not user_can(user, "reports", "view", db):
+        raise HTTPException(403, "You do not have permission to view reports")
+    response.headers["Cache-Control"] = "private, no-store"
+    return load_student_scorecard(db, exam_id, sheet_id)
