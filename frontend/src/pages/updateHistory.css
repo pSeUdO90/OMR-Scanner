@@ -1,0 +1,9 @@
+.update-history-installed { color: #435b73; }
+.update-history-release { scroll-margin-top: 16px; }
+.update-history-release h3 { display: flex; flex-wrap: wrap; align-items: center; gap: .75rem; }
+.update-history-release h4 { margin: 1.15rem 0 .4rem; }
+.update-history-release ul { padding-inline-start: 1.4rem; }
+.update-history-release li + li { margin-top: .45rem; }
+.update-history-release a { text-decoration: underline; }
+.update-history-release th:first-child, .update-history-release td:first-child { white-space: nowrap; }
+.update-history-badge { border-radius: 999px; background: #e3f4ee; color: #176444; padding: .25rem .55rem; font-size: .75rem; }

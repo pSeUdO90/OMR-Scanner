@@ -1,0 +1,4 @@
+import test from 'node:test';import assert from 'node:assert/strict';import {blank,parseRange,subjectFor,trail,withPrimary} from '../public/logic.js';import {fixture} from './gas-harness.mjs';
+test('batch ranges validate bounds and remove repeats',()=>{assert.deepEqual(parseRange('1-3, 2, 4',4),[1,2,3,4]);for(const v of ['0','5','3-2','1,a'])assert.throws(()=>parseRange(v,4));});
+test('concept ancestry and assigned subject are stable',()=>{assert.equal(subjectFor(fixture.exams[0],4),2);assert.deepEqual(trail(fixture.syllabi[0].nodes,12).map(n=>n.id),[10,11,12]);});
+test('changing primary preserves the other linked concept',()=>{const q={...blank(1),concept_ids:[12,13],primary_concept_id:12};const changed=withPrimary(q,11);assert.deepEqual(changed.concept_ids,[11,13]);assert.equal(changed.primary_concept_id,11);assert.equal(q.primary_concept_id,12);});

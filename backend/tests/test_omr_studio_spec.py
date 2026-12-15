@@ -21,7 +21,7 @@ def test_omr_studio_geometry_spec():
     tl_y_pct = inset / page_h * 100
     assert 2.0 < tl_x_pct < 4.0
     assert 1.0 < tl_y_pct < 3.0
-    source = (ROOT / "geometry.ts").read_text()
+    source = (ROOT / "geometry.ts").read_text(encoding="utf-8")
     assert "BUBBLE_DIAMETER_MM = 4.5" in source
     assert "CELL_MM = 6.5" in source
     assert "GRID_COLS = 32" in source
@@ -31,8 +31,40 @@ def test_omr_studio_geometry_spec():
     assert "TIMING_HEIGHT_MM = 2.5" in source
 
 
+def test_studio_grid_is_never_placed_off_the_paper():
+    """A grid wider than the margins must still be printed, and read, on the page.
+
+    The default 32x45 grid at 6.5 mm is 208 mm wide, which does not fit between
+    8 mm margins. Starting it at the left margin put its last column 6 mm past
+    the edge of the paper, where a printer drops it.
+    """
+    from app.omr.studio_render import DEFAULT_GEOMETRY, _origin
+
+    geometry = dict(DEFAULT_GEOMETRY)
+    for cols, rows in ((32, 45), (20, 30), (31, 44)):
+        geometry.update(gridCols=cols, gridRows=rows)
+        origin_x, origin_y = _origin(geometry)
+        used_w = cols * geometry["cellMm"]
+        used_h = rows * geometry["cellMm"]
+        assert origin_x >= 0 and origin_y >= 0, (cols, rows)
+        assert origin_x + used_w <= geometry["pageWidthMm"] + 1e-9, (cols, rows)
+        assert origin_y + used_h <= geometry["pageHeightMm"] + 1e-9, (cols, rows)
+
+    # A grid that does fit the margins is still centred in them, as before.
+    geometry.update(gridCols=20, gridRows=30)
+    assert _origin(geometry) == (40.0, 51.0)
+
+
+def test_studio_quality_check_measures_where_the_grid_lands():
+    source = (ROOT / "qualityCheck.ts").read_text()
+    assert "gridOrigin(g)" in source
+    assert "runs off the" in source
+    geometry = (ROOT / "geometry.ts").read_text()
+    assert "centredStart" in geometry
+
+
 def test_omr_studio_export_schema_strings():
-    export = (ROOT / "exportMapping.ts").read_text()
+    export = (ROOT / "exportMapping.ts").read_text(encoding="utf-8")
     for key in (
         "documentMetadata",
         "pageSize",
@@ -53,7 +85,7 @@ def test_omr_studio_export_schema_strings():
         "gridPosition",
     ):
         assert key in export
-    engine = (ROOT / "layoutEngine.ts").read_text()
+    engine = (ROOT / "layoutEngine.ts").read_text(encoding="utf-8")
     assert "roll_number_grid" in engine
     assert "candidates.roll_number" in engine
     assert "Math.min(6," in engine
@@ -62,42 +94,46 @@ def test_omr_studio_export_schema_strings():
     assert "GRID_NAME" in engine
     assert "applyBlockType" in engine
     assert "applyMcqRange" in engine
-    studio = (ROOT.parent / "pages" / "OmrStudio.tsx").read_text()
+    studio = (ROOT.parent / "pages" / "OmrStudio.tsx").read_text(encoding="utf-8")
     assert "[1, 2, 3, 4, 5, 6]" in studio
-    assert "Export JSON" in studio
+    assert "buildStudioExportJson(config, geometry, blocks, currentMapping())" in studio
+    assert "Import OMR JSON" in studio
     assert "Copy JSON" not in studio
     assert "Quality Check" in studio
     assert "Sync With Horizontal Bubble Rows" in studio
-    assert "Add Block" in studio
+    assert 'addBlock("GRID_DIGIT")' in studio
+    assert 'addBlock("GRID_DATE")' in studio
     assert "Add metadata block" not in studio
     assert "Timing Tracks" in studio
     assert "Corner Markers" in studio
     assert 'legend>Timing tracks</legend>' not in studio
-    assert "omr-blocks-table" in studio
-    assert "End Q" in studio
+    assert "omr-blocks-table" not in studio
+    assert 'role="dialog" aria-modal="false"' in studio
+    assert "applyMcqRange(next," in studio
     assert "BLOCK_TYPES" in studio
-    canvas = (ROOT / "OmrCanvas.tsx").read_text()
+    canvas = (ROOT / "OmrCanvas.tsx").read_text(encoding="utf-8")
     assert "onPointerDown" in canvas
     assert "onMove" in canvas
-    layouts = (ROOT.parent / "pages" / "Layouts.tsx").read_text()
+    layouts = (ROOT.parent / "pages" / "Layouts.tsx").read_text(encoding="utf-8")
     assert "Edit Layout" in layouts
     assert "layout-grid-3" in layouts
     assert "Create a new layout" not in layouts
     assert "ViewLink" not in layouts
     assert "Design A4 OMR sheet" not in layouts
     assert "Print PDF" in layouts
+    assert "Import OMR JSON" in layouts
     assert "blank-sheet.pdf" in layouts
     assert "sample_rev" in layouts
-    assert "Save As Default" in studio
+    assert "saveStudioDefault({ config, geometry, blocks })" in studio
     assert "Loading Layout" in studio
     assert "Save block" not in studio
     assert "Margin Top Mm" in studio
     assert "DeleteButton" in studio
     assert "patchBlock" in studio
-    css = (ROOT.parent / "index.css").read_text()
-    assert "omr-studio-sidebar" in css
-    assert "max-height: calc(100vh - 2.5rem)" not in css
-    assert "overflow: auto" not in css.split(".omr-studio-sidebar")[1].split(".omr-blocks-panel")[0]
-    assert "hydrateStudioState" in (ROOT / "studioDefaults.ts").read_text()
-    assert "saveStudioDefault" in (ROOT / "studioDefaults.ts").read_text()
-    assert "captureSheetThumbnail" in (ROOT / "thumbnail.ts").read_text()
+    assert 'import "./omrStudio.css"' in studio
+    css = (ROOT.parent / "pages" / "omrStudio.css").read_text(encoding="utf-8")
+    assert ".os-sidebar" in css
+    assert ".os-inspector-body { overflow: auto;" in css
+    assert "hydrateStudioState" in (ROOT / "studioDefaults.ts").read_text(encoding="utf-8")
+    assert "saveStudioDefault" in (ROOT / "studioDefaults.ts").read_text(encoding="utf-8")
+    assert "captureSheetThumbnail" in (ROOT / "thumbnail.ts").read_text(encoding="utf-8")

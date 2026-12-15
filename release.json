@@ -1,0 +1,6 @@
+{
+  "product": "OMR Software",
+  "display_name": "GV OMR App - Designed by SID",
+  "version": "2026.019",
+  "features": "• Scorecard PDF: Save as PDF suggests `<roll_no> <Student Full name>`; selected Print sections are included even when those panels are collapsed on screen.\n• High-Skip vs High-Wrong: common, skip-only, and wrong-only topic lists with peer right/wrong/left counts on the student’s flagged questions.\n• Bulk Export: print view keeps the payload across a new tab (localStorage + sheet IDs in the URL) so Open Print View no longer shows an empty export."
+}

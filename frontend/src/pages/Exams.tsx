@@ -1,13 +1,25 @@
 import { FormEvent, useEffect, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link,useNavigate,useSearchParams } from "react-router-dom";
+import {applyTemplate,type ExamTemplate} from '../examTemplates';
 import { api, Exam, Layout, Student, Subject } from "../api";
 import { DeleteButton, EditLink } from "../components/ActionButtons";
 import { BulkBar, SelectAllCell, SelectCell, setAll, toggleId } from "../components/BulkSelect";
 import { useConfirm } from "../components/ConfirmProvider";
 import ExamForm, { ExamFormState } from "../components/ExamForm";
 import PageTitle from "../components/PageTitle";
+import StatusBadge from "../components/StatusBadge";
+import ExamCard from "../components/ExamCard";
+import RecordViewToggle, {type RecordView} from "../components/RecordView";
+import { localDateISO } from "../dates";
+import { selectedClasses } from "../academics";
+import { markingPayload } from "../examMarking";
 
-export default function Exams() {
+export default function Exams({createOnly=false}:{createOnly?:boolean}) {
+  const [view,setView]=useState<RecordView>('cards');
+  const [templateOpen,setTemplateOpen]=useState(false);
+  const navigate=useNavigate(),[params]=useSearchParams();
+  const requestedTemplate=Number(params.get('template'))||0;
+  const [templates,setTemplates]=useState<ExamTemplate[]>([]),[templateId,setTemplateId]=useState(0);
   const [exams, setExams] = useState<Exam[]>([]);
   const [layouts, setLayouts] = useState<Layout[]>([]);
   const [subjects, setSubjects] = useState<Subject[]>([]);
@@ -18,33 +30,38 @@ export default function Exams() {
   const confirm = useConfirm();
   const [form, setForm] = useState<ExamFormState>({
     name: "",
-    exam_date: new Date().toISOString().slice(0, 10),
+    exam_date: localDateISO(),
     exam_type: "Unit Test",
     duration_minutes: 180,
+    marking_scheme: "standard",
+    marking_sections: [],
     correct_marks: 4,
     wrong_marks: -1,
     unattempted_marks: 0,
     layout_id: 0,
     test_id: "",
+    test_id_override: null,
     test_no: "",
-    class_name: "",
+    class_names: [],
     section: "",
     batch: "",
   });
 
   useEffect(() => {
     Promise.all([
-      api.get("/api/exams"),
-      api.get("/api/layouts"),
-      api.get("/api/subjects"),
-      api.get("/api/students"),
-      api.get("/api/exams/next-test-id"),
-    ]).then(([examRows, layoutRows, subjectRows, studentRows, nextId]: [Exam[], Layout[], Subject[], Student[], { test_id: string }]) => {
+      api.get<Exam[]>("/api/exams"),
+      api.get<Layout[]>("/api/layouts"),
+      api.get<Subject[]>("/api/subjects"),
+      api.get<Student[]>("/api/students"),
+      api.get<{ test_id: string }>("/api/exams/next-test-id"),
+      api.get<ExamTemplate[]>('/api/exam-templates'),
+    ]).then(([examRows, layoutRows, subjectRows, studentRows, nextId,templateRows]) => {
       const usable = layoutRows.filter((item) => item.is_finalized || item.is_builtin);
       setExams(examRows);
       setLayouts(usable);
       setSubjects(subjectRows);
       setStudents(studentRows);
+      setTemplates(templateRows);
       const layout = usable[0];
       setForm((f) => ({ ...f, test_id: nextId.test_id, layout_id: f.layout_id || layout?.id || 0 }));
       if (layout) {
@@ -58,17 +75,20 @@ export default function Exams() {
           }))
         );
       }
-    });
-  }, []);
+      const chosen=templateRows.find(row=>row.id===requestedTemplate);
+      if(chosen){setTemplateId(chosen.id);setForm(current=>applyTemplate({...current,test_id:nextId.test_id},chosen));setMaps(chosen.config.subject_maps);}
+    }).catch(e=>setErr(e instanceof Error?e.message:'Could not load exams'));
+  }, [requestedTemplate]);
 
   const onSubmit = async (e: FormEvent) => {
     e.preventDefault();
     setErr("");
     try {
-      await api.post("/api/exams", { ...form, subject_maps: maps, answer_key: {} });
-      const nextId = await api.get("/api/exams/next-test-id");
-      setForm((f) => ({ ...f, name: "", test_id: nextId.test_id }));
-      setExams(await api.get("/api/exams"));
+      const created=await api.post<Exam>("/api/exams", { ...form, ...markingPayload(form), subject_maps: maps, answer_key: {} });
+      if(createOnly){navigate(`/exams/${created.id}`);return;}
+      const nextId = await api.get<{ test_id: string }>("/api/exams/next-test-id");
+      setForm((f) => ({ ...f, name: "", test_id: nextId.test_id, test_id_override: null }));
+      setExams(await api.get<Exam[]>("/api/exams"));
     } catch (error) {
       setErr(error instanceof Error ? error.message : "Could not create exam");
     }
@@ -76,9 +96,11 @@ export default function Exams() {
 
   return (
     <>
-      <PageTitle icon="exams" subtitle="Assign batch first, then class and one or more sections from the student list. Test ID is generated automatically.">
-        Create exam
+      <PageTitle icon="exams" actions={createOnly?<div className="exam-template-menu"><button type="button" className="secondary" aria-expanded={templateOpen} aria-controls="exam-template-picker" onClick={()=>setTemplateOpen(!templateOpen)}>Use template</button>{templateOpen&&<div id="exam-template-picker" className="exam-template-popover"><label>Exam template<select value={templateId} onChange={e=>{const next=Number(e.target.value);setTemplateId(next);const chosen=templates.find(row=>row.id===next);if(chosen){setForm(current=>applyTemplate(current,chosen));setMaps(chosen.config.subject_maps);setTemplateOpen(false);}}}><option value={0}>Set up manually</option>{templates.map(row=><option key={row.id} value={row.id}>{row.name}</option>)}</select></label><Link to="/exams/templates">Manage templates</Link></div>}</div>:undefined} subtitle="Choose registered classes and sections. Reuse a template to save setup time. Test IDs are automatic unless you choose to edit them.">
+        {createOnly?'Create exam':'Exams'}
       </PageTitle>
+      {!createOnly&&<p className="row-actions"><Link className="btn" to="/exams/create">Create exam</Link><Link className="btn secondary" to="/exams/templates">Exam templates</Link></p>}
+      {createOnly&&<>
       <ExamForm
         form={form}
         setForm={setForm}
@@ -91,8 +113,9 @@ export default function Exams() {
         onSubmit={onSubmit}
         err={err}
       />
-      <div className="card">
-        <h3>All exams</h3>
+      </>}
+      {!createOnly&&<div className="card">
+        <div className="collection-heading"><h3>All exams <span className="collection-count">{exams.length} assessments</span></h3><RecordViewToggle view={view} onChange={setView}/></div>
         <BulkBar
           count={selected.size}
           onDelete={async () => {
@@ -104,13 +127,30 @@ export default function Exams() {
             try {
               for (const id of selected) await api.del(`/api/exams/${id}`);
               setSelected(new Set());
-              setExams(await api.get("/api/exams"));
+              setExams(await api.get<Exam[]>("/api/exams"));
             } catch (error) {
               setErr(error instanceof Error ? error.message : "Could not delete exam");
             }
           }}
         />
-        <table>
+{view==='cards'?<><label className="collection-select-all"><input type="checkbox" checked={exams.length>0&&exams.every(exam=>selected.has(exam.id))} onChange={event=>setSelected(setAll(exams.map(exam=>exam.id),event.target.checked))}/>Select all exams</label><div className="record-grid">{exams.map(exam=><ExamCard key={exam.id} exam={exam} selected={selected.has(exam.id)} onSelect={on=>setSelected(toggleId(selected,exam.id,on))} actions={<>
+                  <EditLink to={`/exams/${exam.id}?tab=edit`}>Edit</EditLink>
+                  <Link className="btn secondary" to={`/exams/${exam.id}?tab=evaluation`}>Evaluate</Link>
+                  <DeleteButton
+                    onClick={async () => {
+                      const ok = await confirm({ title: "Delete exam", message: `Delete exam “${exam.name}”? This cannot be undone.` });
+                      if (!ok) return;
+                      try {
+                        await api.del(`/api/exams/${exam.id}`);
+                        setExams(await api.get<Exam[]>("/api/exams"));
+                      } catch (error) {
+                        setErr(error instanceof Error ? error.message : "Could not delete exam");
+                      }
+                    }}
+                  >
+                    Delete
+                  </DeleteButton>
+</>}/>)}</div></>:<div className="table-scroll">        <table>
           <thead>
             <tr>
               <SelectAllCell
@@ -127,13 +167,13 @@ export default function Exams() {
                 <SelectCell checked={selected.has(exam.id)} onChange={(on) => setSelected(toggleId(selected, exam.id, on))} label={`Select ${exam.name}`} />
                 <td><Link to={`/exams/${exam.id}`}>{exam.name}</Link></td>
                 <td>{exam.exam_date}</td>
-                <td>{exam.class_name || "—"}</td>
+                <td>{selectedClasses(exam).join(", ") || "All classes"}</td>
                 <td>{exam.section || "—"}</td>
                 <td>{exam.batch || "—"}</td>
                 <td>{exam.exam_type}</td>
                 <td>{exam.test_id || "—"}</td>
                 <td>{exam.layout_name}</td>
-                <td>{exam.status}</td>
+                <td><StatusBadge status={exam.status}/></td>
                 <td className="row-actions">
                   <EditLink to={`/exams/${exam.id}?tab=edit`}>Edit</EditLink>
                   <Link className="btn secondary" to={`/exams/${exam.id}?tab=evaluation`}>Evaluate</Link>
@@ -143,7 +183,7 @@ export default function Exams() {
                       if (!ok) return;
                       try {
                         await api.del(`/api/exams/${exam.id}`);
-                        setExams(await api.get("/api/exams"));
+                        setExams(await api.get<Exam[]>("/api/exams"));
                       } catch (error) {
                         setErr(error instanceof Error ? error.message : "Could not delete exam");
                       }
@@ -155,8 +195,9 @@ export default function Exams() {
               </tr>
             ))}
           </tbody>
-        </table>
-      </div>
+        </table></div>}
+      {exams.length===0&&<p className="muted">No exams yet. Create an exam to get started.</p>}
+      </div>}
     </>
   );
 }

@@ -1,101 +1,24 @@
-import { useEffect, useState } from "react";
-import { Link } from "react-router-dom";
-import { api, Exam, Student } from "../api";
-import { EditLink } from "../components/ActionButtons";
-import { BulkBar, SelectAllCell, SelectCell, setAll, toggleId } from "../components/BulkSelect";
-import { useConfirm } from "../components/ConfirmProvider";
-import { Icon, iconPaths } from "../components/Icons";
-import PageTitle from "../components/PageTitle";
-
-export default function Dashboard() {
-  const [exams, setExams] = useState<Exam[]>([]);
-  const [students, setStudents] = useState<Student[]>([]);
-  const [selected, setSelected] = useState<Set<number>>(new Set());
-  const confirm = useConfirm();
-  const load = () => {
-    api.get("/api/exams").then((rows) => setExams(rows as Exam[]));
-    api.get("/api/students").then((rows) => setStudents(rows as Student[]));
-  };
-  useEffect(() => { load(); }, []);
-  const published = exams.filter((e) => e.status === "published");
-  const evaluated = exams.filter((e) => e.status === "evaluated" || e.status === "published");
-  const recent = evaluated.slice(0, 12);
-  const stats = [
-    { label: "Students on roll", value: students.length, icon: "students" as const },
-    { label: "Evaluated exams", value: evaluated.length, icon: "evaluation" as const },
-    { label: "Published", value: published.length, icon: "published" as const },
-    { label: "Draft exams", value: exams.filter((e) => e.status === "draft").length, icon: "draft" as const },
-  ];
-  return (
-    <>
-      <PageTitle icon="dashboard" subtitle="Live counts from evaluated and published exams. Drafts stay on the Exams page until they are evaluated.">
-        Examination desk
-      </PageTitle>
-      <div className="grid">
-        {stats.map((item) => (
-          <div className="card stat-card" key={item.label}>
-            <div className="stat-icon"><Icon path={iconPaths[item.icon]} size={22} /></div>
-            <div>
-              <div className="muted">{item.label}</div>
-              <div className="stat">{item.value}</div>
-            </div>
-          </div>
-        ))}
-      </div>
-      <div className="card">
-        <h3>Recent exams</h3>
-        {recent.length === 0 ? (
-          <p className="muted">No evaluated or published exams yet. Draft exams are listed under Exams until you evaluate them.</p>
-        ) : (
-          <>
-          <BulkBar
-            count={selected.size}
-            onDelete={async () => {
-              const ok = await confirm({
-                title: "Delete exams",
-                message: `Delete ${selected.size} exam(s)? This cannot be undone.`,
-              });
-              if (!ok) return;
-              for (const id of selected) await api.del(`/api/exams/${id}`);
-              setSelected(new Set());
-              load();
-            }}
-          />
-          <table>
-            <thead>
-              <tr>
-                <SelectAllCell
-                  checked={recent.length > 0 && recent.every((e) => selected.has(e.id))}
-                  indeterminate={recent.some((e) => selected.has(e.id))}
-                  onChange={(on) => setSelected(setAll(recent.map((e) => e.id), on))}
-                />
-                <th>Exam Name</th><th>Date</th><th>Class</th><th>Section</th><th>Batch</th>
-                <th>Test ID</th><th>Status</th><th>Sheets</th><th></th>
-              </tr>
-            </thead>
-            <tbody>
-              {recent.map((exam) => (
-                <tr key={exam.id}>
-                  <SelectCell checked={selected.has(exam.id)} onChange={(on) => setSelected(toggleId(selected, exam.id, on))} label={`Select ${exam.name}`} />
-                  <td><Link to={`/exams/${exam.id}`}>{exam.name}</Link></td>
-                  <td>{exam.exam_date}</td>
-                  <td>{exam.class_name || "—"}</td>
-                  <td>{exam.section || "—"}</td>
-                  <td>{exam.batch || "—"}</td>
-                  <td>{exam.test_id || "—"}</td>
-                  <td><span className="pill R">{exam.status}</span></td>
-                  <td>{exam.evaluated_count}/{exam.sheet_count}</td>
-                  <td className="row-actions">
-                    <EditLink to={`/exams/${exam.id}?tab=edit`}>Edit</EditLink>
-                    <Link className="btn secondary" to={`/exams/${exam.id}/results`}>Results</Link>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-          </>
-        )}
-      </div>
-    </>
-  );
+import {useEffect,useState} from 'react';
+import {Link} from 'react-router-dom';
+import {api,type Exam,type Student} from '../api';
+import {useAuth} from '../auth';
+import {Icon,iconPaths} from '../components/Icons';
+import PageTitle from '../components/PageTitle';
+import ExamCard from '../components/ExamCard';
+export default function Dashboard(){
+  const {user}=useAuth(),[exams,setExams]=useState<Exam[]>([]),[students,setStudents]=useState<Student[]>([]),[loading,setLoading]=useState(true),[error,setError]=useState('');
+  const can=(tab:string,action='view')=>(user?.permissions?.[tab]||[]).includes(action);
+  async function load(){setLoading(true);setError('');try{const [exams,students]=await Promise.all([api.get<Exam[]>('/api/exams'),api.get<Student[]>('/api/students')]);setExams(exams);setStudents(students);}catch(error){setError(error instanceof Error?error.message:'Could not load your workspace');}finally{setLoading(false);}}
+  useEffect(()=>{void load();},[]);
+  const evaluated=exams.filter(exam=>exam.status==='evaluated'||exam.status==='published'),published=exams.filter(exam=>exam.status==='published'),drafts=exams.filter(exam=>exam.status==='draft');
+  const recent=evaluated.slice(0,8);
+  const stats=[{label:'Students on roll',value:students.length,icon:'students' as const,detail:'Registered student profiles',tone:'coral'},{label:'Evaluated exams',value:evaluated.length,icon:'evaluation' as const,detail:'Including published exams',tone:'teal'},{label:'Published results',value:published.length,icon:'published' as const,detail:'Official results released',tone:'yellow'},{label:'Draft exams',value:drafts.length,icon:'draft' as const,detail:'Your upcoming assessments',tone:'mint'}];
+  const shortcuts=[{tab:'exams',action:'edit',to:'/exams/create',icon:'exams' as const,title:'Create an exam',detail:'Start fresh or reuse a template'},{tab:'evaluation',action:'view',to:'/exams/evaluation',icon:'scan' as const,title:'Evaluate sheets',detail:'Upload, review and score'},{tab:'students',action:'view',to:'/students',icon:'results' as const,title:'Student performance',detail:'Follow progress across tests'},{tab:'layouts',action:'view',to:'/layouts',icon:'layouts' as const,title:'OMR layouts',detail:'Design sheets or import a PDF'}].filter(item=>can(item.tab,item.action));
+  return <><PageTitle icon="dashboard" subtitle="Your assessments, students and next steps, all in one place." actions={<>{can('reports')&&<Link className="btn secondary" to="/reports"><Icon path={iconPaths.reports} size={16}/>View reports</Link>}{can('exams','edit')&&<Link className="btn" to="/exams/create"><Icon path={iconPaths.plus} size={16}/>Create exam</Link>}</>}>Assessment overview</PageTitle>
+    {error&&<p className="error" role="alert">{error} <button className="ghost" onClick={()=>void load()}>Retry</button></p>}
+    <div className="dashboard-stats" aria-busy={loading}>{stats.map(item=><div className={`metric-card metric-${item.tone}`} key={item.label}><div className="metric-heading"><span>{item.label}</span><span className="stat-icon"><Icon path={iconPaths[item.icon]} size={21}/></span></div><strong className="metric-value">{loading?'—':item.value.toLocaleString()}</strong><span className="metric-detail">{item.detail}</span></div>)}</div>
+    <div className="dashboard-columns"><section className="dashboard-assessments"><div className="section-heading"><div><span className="eyebrow">Assessment library</span><h3>Recent exams</h3><p className="muted">Evaluated and published assessments.</p></div>{can('exams')&&<Link className="text-link" to="/exams">All exams<Icon path={iconPaths.arrow} size={15}/></Link>}</div>
+      {loading?<div className="card empty-state"><span className="loading-orbit"/><p>Loading your assessments…</p></div>:recent.length?<div className="record-grid">{recent.map(exam=><ExamCard key={exam.id} exam={exam} actions={<>{can('evaluation')&&<Link className="btn secondary" to={`/exams/${exam.id}?tab=evaluation`}>Evaluation</Link>}{can('reports')&&<Link className="text-link" to={`/exams/${exam.id}/results`}>Results<Icon path={iconPaths.arrow} size={14}/></Link>}</>}/>)}</div>:<div className="card empty-state"><span className="empty-state-icon"><Icon path={iconPaths.exams} size={30}/></span><h4>Your next assessment starts here</h4><p>Evaluated and published exams will appear here. Drafts are available in Exams.</p>{can('exams')&&<Link className="btn secondary" to="/exams">Open exams<Icon path={iconPaths.arrow} size={16}/></Link>}</div>}
+    </section><aside className="dashboard-aside">{shortcuts.length>0&&<section className="card workflow-card"><span className="eyebrow">Make your next move</span><h3>Quick access</h3><div className="workflow-links">{shortcuts.map(item=><Link to={item.to} key={item.to}><span className="workflow-icon"><Icon path={iconPaths[item.icon]} size={19}/></span><span><strong>{item.title}</strong><small>{item.detail}</small></span><Icon path={iconPaths.arrow} size={15}/></Link>)}</div></section>}<section className="card evaluation-summary"><span className="eyebrow">Examination progress</span><div className="evaluation-summary-value"><strong>{loading?'—':evaluated.length}</strong><span>of {exams.length} exams evaluated</span></div><progress max={exams.length||1} value={evaluated.length} aria-label="Exams evaluated"/><p>{drafts.length} draft {drafts.length===1?'exam':'exams'} in your workspace.</p></section></aside></div>
+  </>;
 }

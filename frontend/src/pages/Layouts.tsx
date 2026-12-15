@@ -5,6 +5,7 @@ import { DeleteButton, EditLink } from "../components/ActionButtons";
 import { BulkBar } from "../components/BulkSelect";
 import { useConfirm } from "../components/ConfirmProvider";
 import PageTitle from "../components/PageTitle";
+import { UploadBar, useUpload } from "../components/TaskProgress";
 
 export default function Layouts() {
   const [rows, setRows] = useState<Layout[]>([]);
@@ -12,6 +13,7 @@ export default function Layouts() {
   const [msg, setMsg] = useState("");
   const [selected, setSelected] = useState<Set<number>>(new Set());
   const confirm = useConfirm();
+  const upload = useUpload();
 
   const load = () => {
     api.get("/api/layouts").then((list) => setRows(list as Layout[]));
@@ -53,10 +55,36 @@ export default function Layouts() {
       <PageTitle icon="layouts" subtitle="Create and edit sheets in A4 OMR Studio. Saved sheets appear below.">
         OMR layouts
       </PageTitle>
-      <p className="card">
+      <div className="card">
         <Link className="btn-view" to="/layouts/studio">Open A4 OMR Studio</Link>
-        <span className="muted"> Design, print, export JSON, and save to this list.</span>
-      </p>
+        <Link className="btn-view" style={{ marginLeft: "0.6rem" }} to="/layouts/pdf-import">Import layout from PDF</Link>
+        <label className="btn-view" style={{ marginLeft: "0.6rem", cursor: "pointer" }}>
+          Import OMR JSON
+          <input
+            type="file"
+            accept="application/json,.json"
+            disabled={Boolean(upload.progress)}
+            hidden
+            onChange={async (e) => {
+              const file = e.target.files?.[0];
+              e.target.value = "";
+              if (!file) return;
+              setErr("");
+              try {
+                const body = new FormData();
+                body.append("file", file);
+                const created = await upload.send<Layout>("/api/layouts/studio/import", body);
+                setMsg(`Imported “${created.name}”.`);
+                load();
+              } catch (error) {
+                setErr(error instanceof Error ? error.message : "Could not import OMR JSON");
+              }
+            }}
+          />
+        </label>
+        <span className="muted"> Design, print, export JSON, import a saved OMR JSON, and save to this list.</span>
+        <UploadBar progress={upload.progress} label="Uploading OMR layout" processing="Validating and importing the layout…" />
+      </div>
       {msg && <p>{msg}</p>}
       {err && <p className="error">{err}</p>}
       <div className="card">
@@ -104,11 +132,13 @@ export default function Layouts() {
               </h3>
               <p className="muted">
                 {layout.total_questions} questions · {layout.options}
-                {layout.is_studio ? " · OMR Studio" : layout.is_builtin ? " · built-in" : " · custom"}
+                {layout.is_pdf_import ? " · PDF import" : layout.is_studio ? " · OMR Studio" : layout.is_builtin ? " · built-in" : " · custom"}
                 {layout.in_use ? " · used in exam" : layout.is_finalized ? " · finalized" : ""}
               </p>
               <div className="actions">
-                {layout.is_studio && !layout.in_use ? (
+                {layout.is_pdf_import ? (
+                  <EditLink to={`/layouts/pdf-import/${layout.id}`}>{layout.in_use ? "Open / save a copy" : "Edit Layout"}</EditLink>
+                ) : layout.is_studio && !layout.in_use ? (
                   <EditLink to={`/layouts/studio/${layout.id}`}>Edit Layout</EditLink>
                 ) : layout.is_studio && layout.in_use ? (
                   <span className="muted">Locked</span>

@@ -19,9 +19,12 @@ def _norm(value: object) -> str:
 
 
 def parse_students_xlsx(content: bytes) -> list[dict[str, str]]:
-    wb = load_workbook(BytesIO(content), data_only=True)
-    ws = wb.active
-    rows = list(ws.iter_rows(values_only=True))
+    try:
+        wb = load_workbook(BytesIO(content), data_only=True,read_only=True)
+        try:rows=list(wb.active.iter_rows(values_only=True))
+        finally:wb.close()
+    except Exception as exc:
+        raise ValueError('Could not read the XLSX file. Upload a valid Excel .xlsx workbook.') from exc
     if not rows:
         return []
     headers = [_norm(h).lower() for h in rows[0]]
@@ -33,11 +36,15 @@ def parse_students_xlsx(content: bytes) -> list[dict[str, str]]:
     if "roll_no" not in index or "name" not in index:
         raise ValueError("XLSX must include Roll No and Student Name columns.")
     students = []
-    for row in rows[1:]:
+    seen={};duplicates={}
+    for excel_row,row in enumerate(rows[1:],2):
         roll = _norm(row[index["roll_no"]] if index["roll_no"] < len(row) else "")
         name = _norm(row[index["name"]] if index["name"] < len(row) else "")
         if not roll or not name:
             continue
+        if roll in seen:
+            duplicates.setdefault(roll,[seen[roll]]).append(excel_row)
+        else:seen[roll]=excel_row
         students.append(
             {
                 "roll_no": roll,
@@ -48,6 +55,9 @@ def parse_students_xlsx(content: bytes) -> list[dict[str, str]]:
                 "session": _norm(row[index["session"]]) if "session" in index else "",
             }
         )
+    if duplicates:
+        details='; '.join(f'{roll} (Excel rows '+', '.join(map(str,lines))+')' for roll,lines in list(duplicates.items())[:20])
+        raise ValueError('Duplicate Roll No in the uploaded file: '+details+'. Each student must have a unique roll number. Correct these rows and upload again. No students were imported.')
     return students
 
 

@@ -1,3 +1,4 @@
+import type {ReactNode} from "react";
 import { Subject } from "../api";
 
 export type SubjectMapRow = { subject_id?: number; subject?: string; start_q: number; end_q: number };
@@ -7,11 +8,13 @@ export default function SubjectMapsEditor({
   setMaps,
   subjects,
   locked = false,
+  teacherCell,
 }: {
   maps: SubjectMapRow[];
   setMaps: (next: SubjectMapRow[]) => void;
   subjects: Subject[];
   locked?: boolean;
+  teacherCell?: (subjectId:number)=>ReactNode;
 }) {
   const update = (index: number, patch: Partial<SubjectMapRow>) => {
     const next = [...maps];
@@ -19,7 +22,7 @@ export default function SubjectMapsEditor({
     setMaps(next);
   };
   return (
-    <div className="exam-maps">
+    <div className={`exam-maps ${teacherCell?'with-teachers':''}`}>
       <div className="exam-maps-head">
         <h3>Questions Per Subject</h3>
         {!locked && (
@@ -37,10 +40,10 @@ export default function SubjectMapsEditor({
           </button>
         )}
       </div>
-      <p className="muted">Map Each Subject To Its Question Range On This OMR.</p>
+      <div className="subject-range-head" aria-hidden="true"><span>Subject</span><span>Start Q</span><span>End Q</span><span>Questions</span>{teacherCell&&<span>Teachers</span>}</div>
       {maps.map((m, i) => (
-        <div className="row" key={i}>
-          <label>Subject
+        <div className="subject-range-row" key={i}>
+          <label><span className="sr-only">Subject range {i+1}</span>
             <select
               disabled={locked}
               value={m.subject_id || m.subject || ""}
@@ -57,13 +60,14 @@ export default function SubjectMapsEditor({
               {subjects.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
             </select>
           </label>
-          <label className="exam-field-sm">Start Q
+          <label><span className="sr-only">Start question range {i+1}</span>
             <input disabled={locked} type="number" min={1} value={m.start_q} onChange={(e) => update(i, { start_q: Number(e.target.value) })} />
           </label>
-          <label className="exam-field-sm">End Q
+          <label><span className="sr-only">End question range {i+1}</span>
             <input disabled={locked} type="number" min={1} value={m.end_q} onChange={(e) => update(i, { end_q: Number(e.target.value) })} />
           </label>
-          <label className="exam-field-sm">No. Of Questions<input readOnly value={Math.max(0, m.end_q - m.start_q + 1)} /></label>
+          <label><span className="sr-only">Question count range {i+1}</span><input readOnly value={Math.max(0, m.end_q - m.start_q + 1)} /></label>
+          {teacherCell&&<div className="subject-range-teacher">{teacherCell(m.subject_id||subjects.find(s=>s.name===m.subject)?.id||0)}</div>}
         </div>
       ))}
     </div>

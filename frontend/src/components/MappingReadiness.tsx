@@ -1,0 +1,12 @@
+import {useEffect,useState} from 'react';
+import {Link} from 'react-router-dom';
+import {api} from '../api';
+import {useAuth} from '../auth';
+type ReadyExam={exam_id:number;name:string;exam_date:string;exam_type:string;curriculum_id:number|null;eligible_questions:number;mapped_eligible:number;linked:number;subjects:{subject_id:number;name:string;eligible:number;mapped:number}[]};
+export default function MappingReadiness(){
+  const {user}=useAuth(),allowed=['exams','evaluation','reports','dashboard'].some(k=>(user?.permissions?.[k]||[]).includes('view'));
+  const [rows,setRows]=useState<ReadyExam[]>([]),[error,setError]=useState(''),[incomplete,setIncomplete]=useState(true);
+  useEffect(()=>{let cancelled=false;if(allowed)api.get<ReadyExam[]>('/api/exams/mapping/readiness').then(v=>{if(!cancelled)setRows(v);}).catch(e=>{if(!cancelled)setError(e.message);});return()=>{cancelled=true;};},[allowed]);
+  if(!allowed)return null;
+  return <div className="card syllabus-table"><h3>Exam mapping readiness</h3><p>Build the library, select a syllabus in the exam, then tag question ranges or import the mapping workbook. Check the actual question paper when assigning concepts.</p><label className="inline-check"><input type="checkbox" checked={incomplete} onChange={e=>setIncomplete(e.target.checked)}/>Show exams with mapping still to complete</label>{error&&<p className="error">{error}</p>}<table><thead><tr><th>Exam</th><th>Learning questions mapped</th><th>Subject coverage</th><th>Next step</th></tr></thead><tbody>{rows.filter(r=>!incomplete||r.mapped_eligible<r.eligible_questions).map(r=><tr key={r.exam_id}><td>{r.name}<small>{r.exam_date} · {r.exam_type}</small></td><td>{r.mapped_eligible}/{r.eligible_questions}<progress max={Math.max(1,r.eligible_questions)} value={r.mapped_eligible} aria-label={`${r.name} mapping coverage`}/><small>{r.linked} linked-concept questions</small></td><td>{r.subjects.map(s=><div key={s.subject_id}>{s.name}: {s.mapped}/{s.eligible}</div>)}</td><td><Link className="btn secondary" to={`/exams/${r.exam_id}?tab=concepts`}>{r.curriculum_id?'Continue mapping':'Choose syllabus and map'}</Link></td></tr>)}</tbody></table>{rows.length>0&&rows.every(r=>r.mapped_eligible===r.eligible_questions)&&<p>All available learning questions are mapped.</p>}<small>Grace/cancelled questions are excluded from learning coverage. Mapping does not change answer keys or marks.</small></div>;
+}

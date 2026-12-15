@@ -1,8 +1,9 @@
-import { StudioBlock } from "./layoutEngine";
+import { blockPositionMm, blockTargetMm, blockWidthCells, digitColumnOffset, isGroupedDate, type StudioBlock } from "./layoutEngine";
 import {
   DEFAULT_GEOMETRY,
-  cellCenter,
-  cellOrigin,
+  columnWidth,
+  rowHeight,
+  gridOrigin,
   fiducialRect,
   mmToPct,
   sizeToPct,
@@ -20,6 +21,16 @@ export type MappingBlock = {
   blockId: string;
   dbColumnBinding: string;
   blockType: "GRID_MCQ" | "GRID_DIGIT" | "GRID_DATE" | "GRID_NAME";
+  label?: string;
+  labelFont?: StudioBlock["labelFont"];
+  labelSizeMm?: number;
+  labelStyle?: StudioBlock["labelStyle"];
+  labelAlign?: StudioBlock["labelAlign"];
+  presentation?: StudioBlock["presentation"];
+  offsetXMm?: number;
+  offsetYMm?: number;
+  options?: string;
+  dateGrouped?: boolean;
   dimensions: { rows: number; cols: number; isColumnMajor: boolean };
   boundsRelative: { xPct: number; yPct: number; widthPct: number; heightPct: number };
   targets: MappingTarget[];
@@ -29,18 +40,18 @@ export type MappingDocument = {
   documentMetadata: {
     pageSize: { widthMm: number; heightMm: number };
     referenceAnchorTopLeft: { xPct: number; yPct: number };
-    grid?: { cellMm: number; columns: number; rows: number; bubbleDiameterMm: number };
+    grid?: { cellMm: number; cellWidthMm?: number; cellHeightMm?: number; originXMm?: number; originYMm?: number; columns: number; rows: number; bubbleDiameterMm: number };
   };
   dataBlocks: MappingBlock[];
 };
 
 export function blockBoundsMm(block: StudioBlock, g: SheetGeometry = DEFAULT_GEOMETRY) {
-  const origin = cellOrigin(block.col0, block.row0, g);
+  const origin = blockPositionMm(block, g);
   return {
     xMm: origin.xMm,
     yMm: origin.yMm,
-    widthMm: block.cols * g.cellMm,
-    heightMm: block.rows * g.cellMm,
+    widthMm: blockWidthCells(block) * columnWidth(g),
+    heightMm: block.rows * rowHeight(g),
   };
 }
 
@@ -50,7 +61,7 @@ export function nameTargets(block: StudioBlock, g: SheetGeometry = DEFAULT_GEOME
   let targetId = 1;
   for (let col = 0; col < block.cols; col++) {
     for (let row = 0; row < block.rows; row++) {
-      const center = cellCenter(block.col0 + col, block.row0 + row, g);
+      const center = blockTargetMm(block, col, row, g);
       targets.push({
         targetId: targetId++,
         gridPosition: { row: row + 1, col: col + 1 },
@@ -67,7 +78,7 @@ export function digitTargets(block: StudioBlock, g: SheetGeometry = DEFAULT_GEOM
   let targetId = 1;
   for (let col = 0; col < block.cols; col++) {
     for (let row = 0; row < block.rows; row++) {
-      const center = cellCenter(block.col0 + col, block.row0 + row, g);
+      const center = blockTargetMm(block, digitColumnOffset(block, col), row, g);
       targets.push({
         targetId: targetId++,
         gridPosition: { row: row + 1, col: col + 1 },
@@ -88,7 +99,7 @@ export function mcqTargets(block: StudioBlock, g: SheetGeometry = DEFAULT_GEOMET
   let targetId = 1;
   for (let r = 0; r < rowCount; r++) {
     for (let c = 0; c < options.length; c++) {
-      const center = cellCenter(block.col0 + 1 + c, block.row0 + r, g);
+      const center = blockTargetMm(block, 1 + c, r, g);
       targets.push({
         targetId: targetId++,
         gridPosition: { row: r + 1, col: c + 1 },
@@ -111,6 +122,16 @@ export function mappingFromGeometry(blocks: StudioBlock[], g: SheetGeometry = DE
       blockId: block.blockId,
       dbColumnBinding: block.dbColumnBinding,
       blockType: block.blockType,
+      label: block.label,
+      ...(block.labelFont ? { labelFont: block.labelFont } : {}),
+      ...(block.labelSizeMm !== undefined ? { labelSizeMm: block.labelSizeMm } : {}),
+      ...(block.labelStyle ? { labelStyle: block.labelStyle } : {}),
+      ...(block.labelAlign ? { labelAlign: block.labelAlign } : {}),
+      ...(block.presentation ? { presentation: block.presentation } : {}),
+      ...(block.offsetXMm !== undefined ? { offsetXMm: block.offsetXMm } : {}),
+      ...(block.offsetYMm !== undefined ? { offsetYMm: block.offsetYMm } : {}),
+      ...(isMcq ? { options: block.options || "ABCD" } : {}),
+      ...(isGroupedDate(block) ? { dateGrouped: true } : {}),
       dimensions: {
         rows: block.rows,
         cols: isMcq ? (block.options || "ABCD").length : block.cols,
@@ -136,6 +157,10 @@ export function mappingFromGeometry(blocks: StudioBlock[], g: SheetGeometry = DE
       referenceAnchorTopLeft: mmToPct(tl.xMm, tl.yMm, g),
       grid: {
         cellMm: g.cellMm,
+        cellWidthMm: columnWidth(g),
+        cellHeightMm: rowHeight(g),
+        originXMm: gridOrigin(g).xMm,
+        originYMm: gridOrigin(g).yMm,
         columns: g.gridCols,
         rows: g.gridRows,
         bubbleDiameterMm: g.bubbleDiameterMm,
@@ -167,7 +192,9 @@ export function mappingFromDom(
   }
   base.dataBlocks = base.dataBlocks.map((block) => {
     const group = pageEl.querySelector(`[data-block-id="${CSS.escape(block.blockId)}"]`);
-    const box = group?.getBoundingClientRect();
+    // The group also contains labels above/left of its cells. Export the cell
+    // rectangle so importing the mapping does not move the block up a row.
+    const box = group?.querySelector(".omr-block-hit")?.getBoundingClientRect();
     if (box) {
       block.boundsRelative = {
         xPct: ((box.left - page.left) / width) * 100,
@@ -180,7 +207,9 @@ export function mappingFromDom(
       const el = pageEl.querySelector(
         `[data-block-id="${CSS.escape(block.blockId)}"] [data-target-id="${target.targetId}"]`,
       );
-      const rect = el?.getBoundingClientRect();
+      // Measure the bubble outline, not the group containing its printed text.
+      const circle = el?.matches("circle") ? el : el?.querySelector("circle");
+      const rect = circle?.getBoundingClientRect();
       if (rect) target.centerRelative = toPct(rect);
       return target;
     });

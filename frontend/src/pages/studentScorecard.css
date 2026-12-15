@@ -1,0 +1,306 @@
+.student-scorecard-document {
+  display: block;
+  max-width: 1150px;
+  margin: 0 auto;
+  overflow: visible;
+  overflow-wrap: anywhere;
+}
+
+.scorecard-identity {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 1rem 1.25rem;
+  padding-bottom: 1rem;
+  border-bottom: 1px solid var(--line);
+}
+
+.scorecard-identity-main {
+  flex: 1 1 200px;
+  min-width: 0;
+}
+
+.scorecard-identity h2,
+.scorecard-identity h3 {
+  margin: .25em 0;
+}
+
+.scorecard-identity p {
+  margin: .4em 0;
+}
+
+.scorecard-kicker {
+  color: var(--muted);
+  font-weight: 650;
+}
+
+.scorecard-total {
+  display: grid;
+  align-content: start;
+  min-width: 8.5rem;
+  padding: .8rem 1rem;
+  border: 1px solid var(--line);
+  border-radius: .7rem;
+  background: #fff;
+}
+
+.scorecard-total strong {
+  font-size: 1.65rem;
+  line-height: 1.15;
+  color: var(--text);
+}
+
+.scorecard-identity .accuracy-panel {
+  flex: 1 1 260px;
+  margin: 0;
+  max-width: 420px;
+}
+
+.bulk-scorecard-sheet + .bulk-scorecard-sheet {
+  margin-top: 1.5rem;
+  padding-top: 1.5rem;
+  border-top: 1px dashed #c9d6dc;
+}
+
+.learning-insights section {
+  margin: 0 0 14px;
+}
+
+.learning-insights h4 {
+  margin: 0 0 6px;
+  font-size: .82rem;
+  font-weight: 750;
+}
+
+.learning-insights h5 {
+  margin: 12px 0 4px;
+  font-size: .74rem;
+  font-weight: 700;
+  color: #3d5a66;
+}
+
+.skip-wrong-list {
+  margin: 0 0 4px;
+  padding-inline-start: 1.2rem;
+}
+
+.skip-wrong-list li {
+  margin: .45rem 0;
+}
+
+.skip-wrong-list small {
+  display: inline-block;
+  margin-top: 2px;
+}
+
+.learning-insights ul {
+  margin: 0;
+  padding-inline-start: 1.2rem;
+}
+
+.learning-insights li,
+.insight-list li {
+  margin: .35rem 0;
+}
+
+.insight-list {
+  margin: 0 0 12px;
+  padding-inline-start: 1.2rem;
+}
+
+.student-scorecard-document section,
+.student-scorecard-document .scorecard-panel {
+  margin-top: 1.4rem;
+}
+
+.student-scorecard-document section h3 {
+  margin-bottom: .35rem;
+}
+
+.student-scorecard-document section > p,
+.scorecard-panel-body > p {
+  margin: 0 0 .7rem;
+}
+
+.scorecard-panel {
+  border: 1px solid #d8e3e8;
+  border-radius: 12px;
+  background: #fbfcfd;
+  padding: 0;
+  overflow: hidden;
+}
+
+.scorecard-panel > summary {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px 16px;
+  align-items: baseline;
+  cursor: pointer;
+  list-style: none;
+  padding: 14px 16px;
+  background: #f4f8f9;
+  border-bottom: 1px solid transparent;
+}
+
+.scorecard-panel > summary::-webkit-details-marker {
+  display: none;
+}
+
+.scorecard-panel > summary::before {
+  content: "";
+  width: 8px;
+  height: 8px;
+  margin-top: 6px;
+  border-right: 2px solid #5f7d89;
+  border-bottom: 2px solid #5f7d89;
+  transform: rotate(-45deg);
+  justify-self: start;
+  grid-column: 1;
+  grid-row: 1;
+}
+
+.scorecard-panel > summary > h3 {
+  grid-column: 1;
+  grid-row: 1;
+  margin: 0 0 0 18px;
+  font-size: .95rem;
+  font-weight: 750;
+}
+
+.scorecard-panel > summary > span {
+  grid-column: 2;
+  grid-row: 1;
+  color: #758994;
+  font-size: .72rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.scorecard-panel[open] > summary {
+  border-bottom-color: #d8e3e8;
+}
+
+.scorecard-panel[open] > summary::before {
+  margin-top: 8px;
+  transform: rotate(45deg);
+}
+
+.scorecard-panel-body {
+  padding: 14px 16px 16px;
+  background: #fff;
+}
+
+.student-scorecard-document th[scope="row"] {
+  font-size: inherit;
+  text-transform: none;
+  letter-spacing: normal;
+  white-space: normal;
+}
+
+.scorecard-priorities {
+  padding-inline-start: 1.35rem;
+}
+
+.scorecard-priorities li {
+  margin-block: .45rem;
+}
+
+@page student-scorecard {
+  size: A4 portrait;
+  margin: 12mm;
+}
+
+@media print {
+  html:has(.student-scorecard-page),
+  html:has(.student-scorecard-page) body,
+  #root:has(.student-scorecard-page),
+  .shell:has(.student-scorecard-page),
+  .main:has(.student-scorecard-page) {
+    height: auto !important;
+    max-height: none !important;
+    overflow: visible !important;
+  }
+
+  .student-scorecard-page .student-scorecard-document {
+    page: student-scorecard;
+    max-width: none;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    background: white;
+    color: black;
+    box-shadow: none;
+    font: 10pt/1.3 Arial, sans-serif;
+  }
+
+  .student-scorecard-document header {
+    break-inside: avoid;
+  }
+
+  .bulk-scorecard-sheet {
+    break-after: page;
+  }
+
+  .bulk-scorecard-sheet:last-child {
+    break-after: auto;
+  }
+
+  .accuracy-bar-spectrum,
+  .accuracy-bar-cover,
+  .accuracy-swatch {
+    print-color-adjust: exact;
+    -webkit-print-color-adjust: exact;
+  }
+
+  .student-scorecard-document h3 {
+    break-after: avoid;
+  }
+
+  .student-scorecard-document section {
+    margin-top: 11pt;
+  }
+
+  /* Include selected panels even when the on-screen <details> are collapsed. */
+  .student-scorecard-document details::details-content {
+    display: block !important;
+    content-visibility: visible !important;
+  }
+
+  .student-scorecard-document details:not([open]) > *:not(summary) {
+    display: block !important;
+  }
+
+  .student-scorecard-document .table-scroll {
+    overflow: visible;
+  }
+
+  .student-scorecard-document table {
+    width: 100%;
+    font-size: 8.5pt;
+    border-collapse: collapse;
+  }
+
+  .student-scorecard-document thead {
+    display: table-header-group;
+  }
+
+  .student-scorecard-document tr,
+  .student-scorecard-document li {
+    break-inside: avoid;
+  }
+
+  .student-scorecard-page .student-scorecard-document :is(p, th, td, strong) {
+    color: black;
+  }
+
+  .student-scorecard-page .student-scorecard-document :is(td, th) {
+    padding: 4pt 5pt;
+    border-bottom: 1px solid #bbb;
+    background: white;
+  }
+
+  .scorecard-questions th[scope="col"]:last-child {
+    width: 39%;
+  }
+}

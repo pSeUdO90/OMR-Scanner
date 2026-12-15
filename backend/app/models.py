@@ -7,6 +7,7 @@ from sqlalchemy import (
     Float,
     ForeignKey,
     Integer,
+    JSON,
     String,
     Text,
     UniqueConstraint,
@@ -24,7 +25,9 @@ class AppUser(Base):
     password_hash: Mapped[str] = mapped_column(String(255))
     display_name: Mapped[str] = mapped_column(String(160), default="")
     role: Mapped[str] = mapped_column(String(20), default="user")
+    teacher_subject_id: Mapped[int | None] = mapped_column(ForeignKey("subjects.id"))
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+    must_change_password: Mapped[bool] = mapped_column(Boolean, default=False)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.now)
 
     sessions: Mapped[list["UserSession"]] = relationship(back_populates="user", cascade="all, delete-orphan")
@@ -34,7 +37,7 @@ class UserSession(Base):
     __tablename__ = "user_sessions"
 
     token: Mapped[str] = mapped_column(String(80), primary_key=True)
-    user_id: Mapped[int] = mapped_column(ForeignKey("app_users.id"))
+    user_id: Mapped[int] = mapped_column(ForeignKey("app_users.id"), index=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.now)
 
     user: Mapped[AppUser] = relationship(back_populates="sessions")
@@ -90,6 +93,7 @@ class OmrLayout(Base):
 
 
 class Exam(Base):
+    teacher_ids: Mapped[list[int]] = mapped_column(JSON, default=list, nullable=False)
     __tablename__ = "exams"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
@@ -100,12 +104,15 @@ class Exam(Base):
     correct_marks: Mapped[float] = mapped_column(Float, default=4.0)
     wrong_marks: Mapped[float] = mapped_column(Float, default=-1.0)
     unattempted_marks: Mapped[float] = mapped_column(Float, default=0.0)
-    layout_id: Mapped[int] = mapped_column(ForeignKey("omr_layouts.id"))
+    marking_scheme: Mapped[str] = mapped_column(String(20), default="standard", server_default="standard")
+    marking_sections: Mapped[list[dict]] = mapped_column(JSON, default=list, server_default="[]")
+    layout_id: Mapped[int] = mapped_column(ForeignKey("omr_layouts.id"), index=True)
     answer_key_json: Mapped[str] = mapped_column(Text, default="{}")
     sample_path: Mapped[str] = mapped_column(String(500), default="")
     test_id: Mapped[str] = mapped_column(String(40), default="")
     test_no: Mapped[str] = mapped_column(String(40), default="")
     class_name: Mapped[str] = mapped_column(String(40), default="")
+    class_names: Mapped[list[str] | None] = mapped_column(JSON(none_as_null=True))
     section: Mapped[str] = mapped_column(String(200), default="")
     batch: Mapped[str] = mapped_column(String(40), default="")
     field_map_json: Mapped[str] = mapped_column(Text, default="{}")
@@ -113,6 +120,8 @@ class Exam(Base):
     grace_questions_json: Mapped[str] = mapped_column(Text, default="[]")
     status: Mapped[str] = mapped_column(String(20), default="draft")
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.now)
+
+    syllabus_assignment: Mapped["ExamSyllabus | None"] = relationship("ExamSyllabus", viewonly=True, lazy="selectin")
 
     layout: Mapped[OmrLayout] = relationship()
     subject_maps: Mapped[list["ExamSubjectMap"]] = relationship(
@@ -128,8 +137,8 @@ class ExamSubjectMap(Base):
     __table_args__ = (UniqueConstraint("exam_id", "subject_id"),)
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
-    exam_id: Mapped[int] = mapped_column(ForeignKey("exams.id"))
-    subject_id: Mapped[int] = mapped_column(ForeignKey("subjects.id"))
+    exam_id: Mapped[int] = mapped_column(ForeignKey("exams.id"), index=True)
+    subject_id: Mapped[int] = mapped_column(ForeignKey("subjects.id"), index=True)
     start_q: Mapped[int] = mapped_column(Integer)
     end_q: Mapped[int] = mapped_column(Integer)
 
@@ -141,8 +150,8 @@ class ExamSheet(Base):
     __tablename__ = "exam_sheets"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
-    exam_id: Mapped[int] = mapped_column(ForeignKey("exams.id"))
-    student_id: Mapped[int | None] = mapped_column(ForeignKey("students.id"), nullable=True)
+    exam_id: Mapped[int] = mapped_column(ForeignKey("exams.id"), index=True)
+    student_id: Mapped[int | None] = mapped_column(ForeignKey("students.id"), nullable=True, index=True)
     filename: Mapped[str] = mapped_column(String(255))
     stored_path: Mapped[str] = mapped_column(String(500))
     status: Mapped[str] = mapped_column(String(30), default="uploaded")
@@ -155,8 +164,13 @@ class ExamSheet(Base):
     wrong_count: Mapped[int] = mapped_column(Integer, default=0)
     left_count: Mapped[int] = mapped_column(Integer, default=0)
     invalid_count: Mapped[int] = mapped_column(Integer, default=0)
+    partial_count: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    numeric_responses: Mapped[dict[str, str]] = mapped_column(JSON, default=dict, server_default="{}")
     overlay_path: Mapped[str] = mapped_column(String(500), default="")
     assigned_manually: Mapped[bool] = mapped_column(default=False)
+    # How the page was straightened. Kept so a rescore, which never re-reads the
+    # image, cannot drop a warning raised when the sheet was first read.
+    alignment_json: Mapped[str] = mapped_column(Text, default="{}")
 
     exam: Mapped[Exam] = relationship(back_populates="sheets")
     student: Mapped[Student | None] = relationship(back_populates="sheets")
@@ -169,7 +183,7 @@ class SheetQuestionResult(Base):
     __tablename__ = "sheet_question_results"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
-    sheet_id: Mapped[int] = mapped_column(ForeignKey("exam_sheets.id"))
+    sheet_id: Mapped[int] = mapped_column(ForeignKey("exam_sheets.id"), index=True)
     question_no: Mapped[int] = mapped_column(Integer)
     subject_id: Mapped[int | None] = mapped_column(ForeignKey("subjects.id"), nullable=True)
     marked: Mapped[str] = mapped_column(String(8), default="")
