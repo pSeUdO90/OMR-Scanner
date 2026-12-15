@@ -63,6 +63,7 @@ def authorised_test_machine():
     """Device policy has separate tests; API tests always use an isolated authorised device."""
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr("app.machine_license.require_licensed_machine", lambda *args, **kwargs: None)
+        patch.setattr("app.online_tagging.CONFIG_PATH", _SANDBOX / "online-tagging.json")
         # Legacy workflow fixtures use these classes. Register them explicitly,
         # just as an administrator now does in Classes & Sections.
         from app.academic import AcademicClass,AcademicSection,key

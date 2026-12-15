@@ -3,7 +3,6 @@ import { Link } from "react-router-dom";
 import { api, type AppSettings, type FolderListing } from "../api";
 import { useAuth } from "../auth";
 import { brandingLogoUrl, notifyLogoUpdated } from "../branding";
-import OnlineTaggingPush from "../components/OnlineTaggingPush";
 import PageTitle from "../components/PageTitle";
 import { UploadBar, useUpload } from "../components/TaskProgress";
 
@@ -107,7 +106,7 @@ export default function Settings() {
   return (
     <>
       <PageTitle icon="settings" subtitle="Processed OMR images and the view / edit / delete rights for each tab."
-        actions={<Link className="btn secondary" to="/settings/update-history">Update History</Link>}>
+        actions={<>{admin && <Link className="btn secondary" to="/settings/sync">Sync</Link>}<Link className="btn secondary" to="/settings/update-history">Update History</Link></>}>
         Settings
       </PageTitle>
       <div className="card">
@@ -238,7 +237,6 @@ export default function Settings() {
         {!admin && <p className="muted">Only an admin can change role permissions.</p>}
       </form>
       {msg && <p>{msg}</p>}
-      <OnlineTaggingPush configure/>
       {err && <p className="error">{err}</p>}
       {browseOpen && (
         <div className="modal-backdrop" role="dialog" aria-modal="true">

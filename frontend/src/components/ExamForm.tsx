@@ -2,7 +2,7 @@ import {isJeeSyllabus,jeeMainsPreset,STANDARD_JEE_MAINS} from "../jeeMainsPreset
 import {isNeetSyllabus,neetPreset,STANDARD_NEET} from "../neetPreset";
 import { FormEvent, useEffect, useId, useMemo, useRef, useState } from "react";
 import { api, Exam, Layout, Student, Subject } from "../api";
-import {retainedSections, sectionChoices, selectedClasses, type RegisteredClass} from '../academics';
+import {assignmentOptions, retainedSections, sectionChoices, selectedClasses, type RegisteredClass} from '../academics';
 import {
   IIT_JEE_ADV_LABEL,
   isIitJeeLayout,
@@ -89,7 +89,7 @@ function AssignmentChecklist({
     return () => document.removeEventListener("mousedown", close);
   }, []);
   const label = value.length ? value.join(", ") : `All ${group.toLowerCase()}`;
-  const visibleOptions = [...new Set([...options, ...value])];
+  const visibleOptions = assignmentOptions(options, value);
   return (
     <div className="exam-field-md exam-assignment-field">
       <label htmlFor={id}>{group}</label>
@@ -123,7 +123,7 @@ function AssignmentChecklist({
                     onChange(next);
                   }}
                 />
-                {option}
+                <span>{option}</span>
               </label>
             ))}
           </div>

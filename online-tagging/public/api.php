@@ -7,7 +7,7 @@ header('Referrer-Policy: no-referrer');
 ini_set('display_errors', '0');
 function respond(array $data,int $status=200):never{http_response_code($status);echo json_encode($data,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES);exit;}
 function fail(string $text,int $status=400):never{respond(['ok'=>false,'error'=>$text],$status);}
-set_exception_handler(function(Throwable $e){error_log('OMR collection API failure: '.get_class($e));fail('The collection service is unavailable. Retry, or contact the administrator.',503);});
+set_exception_handler(function(Throwable $e){error_log('OMR collection API failure: '.get_class($e).(getenv('GV_TAG_LOCAL_TEST')==='1'?' '.$e->getMessage().' at '.$e->getLine():''));fail('The collection service is unavailable. Retry, or contact the administrator.',503);});
 require __DIR__.'/storage.php';
 $config=omrConfig();
 $origin=rtrim($config['public_origin'],'/');
@@ -34,18 +34,18 @@ if($action==='login'){
     $attempts=json_decode(stream_get_contents($handle),true)?:[];$attempts=array_values(array_filter($attempts,fn($t)=>is_int($t)&&$t>time()-900));
     if(count($attempts)>=10){flock($handle,LOCK_UN);fclose($handle);fail('Too many attempts. Retry in 15 minutes.',429);}
     $attempts[]=time();rewind($handle);ftruncate($handle,0);fwrite($handle,json_encode($attempts));flock($handle,LOCK_UN);fclose($handle);
-    $email=strtolower(trim((string)($body['email']??'')));$teacher=$config['teachers'][$email]??null;
-    if(!$teacher||!is_string($body['password']??null)||strlen($body['password'])>128||!password_verify($body['password'],$teacher['password_hash']))fail('Email or access password is incorrect.',401);
+    $email=strtolower(trim((string)($body['email']??'')));$teacher=onlineTeacher($config,$email);
+    if(!$teacher||!is_string($body['password']??null)||strlen($body['password'])>128||!teacherPasswordMatches($body['password'],$teacher['password_hash']))fail('Email or access password is incorrect.',401);
     @unlink($directory.'/'.$key.'.json');
-    session_regenerate_id(true);$_SESSION=['email'=>$email,'expires'=>time()+28800,'csrf'=>bin2hex(random_bytes(32))];respond(['ok'=>true]);
+    session_regenerate_id(true);$_SESSION=['email'=>$email,'password_revision'=>hash('sha256',$teacher['password_hash']),'expires'=>time()+28800,'csrf'=>bin2hex(random_bytes(32))];respond(['ok'=>true]);
 }
-$email=$_SESSION['email']??'';$teacher=$config['teachers'][$email]??null;
-if(!$teacher||($_SESSION['expires']??0)<time()){$_SESSION=[];fail('Sign in to continue.',401);}
+$email=$_SESSION['email']??'';$teacher=onlineTeacher($config,$email);
+if(!$teacher||($_SESSION['expires']??0)<time()||!hash_equals(hash('sha256',$teacher['password_hash']),$_SESSION['password_revision']??'')){$_SESSION=[];fail('Sign in to continue.',401);}
 if($method==='POST'&&!hash_equals($_SESSION['csrf'],$_SERVER['HTTP_X_CSRF_TOKEN']??''))fail('Your session changed. Reload and sign in again.',403);
 if($action==='logout'){$_SESSION=[];session_destroy();respond(['ok'=>true]);}
 $catalogResponse=hostedRequest($config,['action'=>'catalog']);$catalog=$catalogResponse['catalog'];
-$allowedSubjects=array_map('intval',$teacher['subject_ids']);$allowedExams=$teacher['exam_ids']??[];
-$catalog['exams']=array_values(array_filter($catalog['exams'],function($e)use($allowedExams,$allowedSubjects,$email){return in_array($email,$e['assigned_teacher_emails']??[],true)&&(!$allowedExams||in_array($e['id'],$allowedExams,true))&&count(array_filter($e['subject_maps'],fn($m)=>in_array($m['subject_id'],$allowedSubjects,true)));}));
+$allowedSubjects=array_map('intval',$teacher['subject_ids']);$allowedExams=isset($teacher['id'])?array_column($catalog['exams'],'id'):(($teacher['exam_ids']??[])?:array_column($catalog['exams'],'id'));
+$catalog['exams']=array_values(array_filter($catalog['exams'],function($e)use($allowedExams,$allowedSubjects,$email){return in_array($email,$e['assigned_teacher_emails']??[],true)&&in_array($e['id'],$allowedExams,true)&&count(array_filter($e['subject_maps'],fn($m)=>in_array($m['subject_id'],$allowedSubjects,true)));}));
 foreach($catalog['syllabi'] as &$c)$c['nodes']=array_values(array_filter($c['nodes'],fn($n)=>in_array($n['subject_id'],$allowedSubjects,true)));unset($c);
 if($action==='bootstrap')respond(['ok'=>true,'csrf'=>$_SESSION['csrf'],'teacher'=>['name'=>$teacher['name'],'email'=>$email,'subject_ids'=>$allowedSubjects],'catalog'=>$catalog]);
 function byId(array $rows,mixed $id):?array{if(!is_int($id))return null;foreach($rows as $row)if($row['id']===$id)return $row;return null;}
@@ -54,7 +54,7 @@ if(!$exam||!$syllabus)fail('Choose an allotted exam and an active syllabus.',403
 // An exported exam's assigned syllabus is authoritative; unassigned exams can select one.
 if(!empty($exam['syllabus_id'])&&$exam['syllabus_id']!==$syllabus['id'])fail('This exam uses a different syllabus. Choose its assigned syllabus.');
 $questionSubjects=[];foreach($exam['subject_maps'] as $map){if(in_array($map['subject_id'],$allowedSubjects,true))for($q=$map['start_q'];$q<=$map['end_q'];$q++)$questionSubjects[$q]=$map['subject_id'];}
-$payload=['action'=>$action,'exam'=>['id'=>$exam['id'],'name'=>$exam['name'],'total_questions'=>$exam['total_questions']],'syllabus'=>['id'=>$syllabus['id'],'name'=>$syllabus['name'],'version'=>$syllabus['version']],'teacher'=>['email'=>$email,'name'=>$teacher['name']],'allowed_questions'=>array_keys($questionSubjects),'catalog_version'=>$catalog['version']];
+$payload=['action'=>$action,'teacher_revision'=>teacherRevision($teacher),'exam'=>['id'=>$exam['id'],'name'=>$exam['name'],'total_questions'=>$exam['total_questions']],'syllabus'=>['id'=>$syllabus['id'],'name'=>$syllabus['name'],'version'=>$syllabus['version']],'teacher'=>['email'=>$email,'name'=>$teacher['name']],'allowed_questions'=>array_keys($questionSubjects),'catalog_version'=>$catalog['version']];
 if($action==='save'){
     if(!hash_equals($catalog['version'],(string)($body['catalog_version']??'')))fail('The syllabus catalog changed. Download your edits, then reload the page.',409);
     if(!is_int($body['expected_revision']??null)||$body['expected_revision']<0)fail('Invalid revision.');
@@ -68,7 +68,10 @@ if($action==='save'){
         $primary=$entry['primary_concept_id']??null;if(($ids&&!in_array($primary,$ids,true))||(!$ids&&$primary!==null))fail('Choose a primary concept from the linked concepts.');
         $difficulty=$entry['difficulty']??'unspecified';$skill=$entry['skill']??'unspecified';$note=$entry['note']??'';
         if(!in_array($difficulty,['unspecified','easy','medium','hard'],true)||!in_array($skill,['unspecified','recall','application','analytical'],true)||!is_string($note)||strlen($note)>4000)fail('Invalid question options or note.');
+        $suggestion=$entry['suggestion']??'';
+        if(!is_string($suggestion)||strlen($suggestion)>2000)fail('The suggested syllabus entry is too long.');
         $clean[]=['question_no'=>$q,'concept_ids'=>$ids,'primary_concept_id'=>$primary,'difficulty'=>$difficulty,'skill'=>$skill,'note'=>$note,'concepts'=>$concepts];
+        if(trim($suggestion)!=='')$clean[array_key_last($clean)]['suggestion']=trim($suggestion);
     }
     $payload+=['submission_id'=>$body['submission_id'],'expected_revision'=>$body['expected_revision'],'questions'=>$clean];
 }

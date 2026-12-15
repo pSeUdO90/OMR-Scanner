@@ -1,6 +1,6 @@
 {
   "product": "OMR Software",
   "display_name": "GV OMR App - Designed by SID",
-  "version": "2026.015",
-  "features": "• Syllabus Library: edit chapter Class, Unit and Branch in the row without breaking exam links or question mappings. Import plain-text inequalities such as >= from Excel.\n• Settings → Update History: read detailed release notes and see what changed across versions.\n• Scanning and grading: track upload and evaluation progress; use IIT-JEE Advanced sections, numerical answers and partial credit.\n• Student reports: view evidence-based insights and import previous exam marks.\n• Exam setup: select a syllabus, use NEET/JEE presets, and allot teacher tagging by subject.\n• Hosting: sync exam tagging to Hostinger; keep Windows OMR usable locally when LAN hosting is unavailable."
+  "version": "2026.016",
+  "features": "• Settings → Sync: send Exams, Syllabus and Teachers to Hostinger independently without replacing unselected data or existing online tags.\n• GVOMR checks for teacher tags every two minutes while the server is running. Use Pull online tags now for an immediate check.\n• Valid tags fill unmapped questions. Conflicts and teacher suggestions for missing chapters, topics or subtopics go to Exam → Syllabus mapping → Online tag review.\n• Exam setup: class and section lists are sorted naturally and saved selections stay visible."
 }

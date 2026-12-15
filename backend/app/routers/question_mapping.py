@@ -69,7 +69,7 @@ def validate_batch(db,exam_id,payload,allow_archived=False):
     return old,assignment
 
 
-def save_batch(db,exam_id,payload,user_id,allow_archived=False):
+def save_batch(db,exam_id,payload,user_id,allow_archived=False,*,source='',commit=True):
     lock_for_change(db)
     old,assignment=validate_batch(db,exam_id,payload,allow_archived)
     before={'curriculum_id':assignment.curriculum_id if assignment else None,'questions':[mapping_dict(r) for r in old]}
@@ -92,10 +92,11 @@ def save_batch(db,exam_id,payload,user_id,allow_archived=False):
         row.concepts=[current.get(node_id) or QuestionConcept(node_id=node_id) for node_id in sorted(entry.concept_ids)]
     db.flush()
     after={'curriculum_id':payload.curriculum_id,'questions':[mapping_dict(r) for _,r in sorted(rows.items())]}
-    db.add(MappingAudit(exam_id=exam_id,revision=payload.expected_revision+1,user_id=user_id,
+    db.add(MappingAudit(exam_id=exam_id,revision=payload.expected_revision+1,user_id=user_id,source=source,
                         before_json=json.dumps(before),after_json=json.dumps(after)))
-    db.commit()
-    return question_mapping(db,exam_id)
+    if commit:
+        db.commit()
+        return question_mapping(db,exam_id)
 
 
 @router.get('/{exam_id}/question-mapping')
@@ -131,7 +132,7 @@ def copy_mapping(exam_id:int,payload:CopyIn,db:Session=Depends(get_db),user:AppU
 @router.get('/{exam_id}/question-mapping/history')
 def history(exam_id:int,db:Session=Depends(get_db)):
     question_mapping(db,exam_id)
-    return [{'revision':r.revision,'created_at':r.created_at.isoformat(),'user_id':r.user_id}
+    return [{'revision':r.revision,'created_at':r.created_at.isoformat(),'user_id':r.user_id,'source':r.source}
             for r in db.query(MappingAudit).filter_by(exam_id=exam_id).order_by(MappingAudit.revision.desc()).limit(100).all()]
 
 

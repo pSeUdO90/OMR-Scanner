@@ -31,6 +31,11 @@ function storeTransaction(array $config,callable $operation):array{
 }
 function hostedRequest(array $config,array $payload):array{
     return storeTransaction($config,function(array &$s)use($payload){
+        if(isset($payload['teacher_revision'])&&array_key_exists('teachers',$s)){
+            $teacher=publishedTeacher($s,$payload['teacher']['email']);
+            if(!$teacher||!$teacher['is_active']||!hash_equals(teacherRevision($teacher),$payload['teacher_revision']))
+                return [['ok'=>false,'code'=>401,'error'=>'Teacher access changed. Sign in again.'],false];
+        }
         $catalog=$s['catalog'];if(!$catalog)throw new RuntimeException('Push exam and syllabus data from OMR first.');
         if($payload['action']==='catalog')return [['ok'=>true,'catalog'=>$catalog],false];
         if($payload['catalog_version']!==$catalog['version'])return [['ok'=>false,'code'=>409,'error'=>'The syllabus catalog changed. Download edits and reload.'],false];
@@ -48,9 +53,59 @@ function hostedRequest(array $config,array $payload):array{
             return [['ok'=>true,'revision'=>$record['revision'],'receipt'=>$id,'duplicate'=>true],false];
         }
         if($payload['expected_revision']!==$record['revision'])return [['ok'=>false,'code'=>409,'error'=>'Another teacher updated this exam. Download edits, reload and review.'],false];
-        foreach($payload['questions'] as $q){unset($q['concepts']);$q['teacher_email']=$payload['teacher']['email'];$q['saved_at']=gmdate('c');$record['questions'][(string)$q['question_no']]=$q;}
+        $identity=tagExamIdentity(array_column($catalog['exams'],null,'id')[$payload['exam']['id']]??[]);
+        foreach($payload['questions'] as $q){unset($q['concepts']);$q['teacher_email']=$payload['teacher']['email'];$q['saved_at']=gmdate('c');$q['exam_identity']=$identity;$record['questions'][(string)$q['question_no']]=$q;}
         $record['revision']=++$s['revision'];$s['records'][$key]=$record;
         $s['receipts'][$id]=['digest'=>$digest,'revision'=>$record['revision'],'saved_at'=>gmdate('c')];
         return [['ok'=>true,'revision'=>$record['revision'],'receipt'=>$id],true];
     });
+}
+
+function tagExamIdentity(array $exam):array{
+    return ['name'=>$exam['name']??'','exam_date'=>$exam['exam_date']??'','total_questions'=>$exam['total_questions']??0];
+}
+
+function tagPullResponse(array $state,?string $requested):array{
+    $exams=array_column($state['catalog']['exams']??[],null,'id');
+    $records=$state['records']??[];
+    $index=[];$item=null;
+    foreach($requested===null?$records:array_intersect_key($records,[$requested=>true]) as $key=>$record){
+        [$exam]=explode(':',$key,2);
+        $identity=tagExamIdentity($exams[$exam]??[]);
+        // Include the legacy identity so re-publishing an exam makes older records re-checkable.
+        $version=hash('sha256',json_encode([$record,$identity],JSON_THROW_ON_ERROR));
+        if($requested===null){$index[$key]=$version;continue;}
+        $questions=[];
+        foreach($record['questions'] as $row){
+            $questions[]=[
+                'question_no'=>$row['question_no'],'concept_ids'=>$row['concept_ids'],
+                'primary_concept_id'=>$row['primary_concept_id']??null,
+                'suggestion'=>$row['suggestion']??'','identity'=>$row['exam_identity']??$identity,
+            ];
+        }
+        $item=['version'=>$version,'questions'=>$questions];
+    }
+    return $requested===null?['ok'=>true,'index'=>(object)$index]:['ok'=>true,'record'=>$item];
+}
+
+// Account snapshots are private and committed atomically alongside the catalog.
+function publishedTeacher(array $state,string $email):?array{
+    $teacher=$state['teachers'][$email]??null;
+    // Older snapshots copied an exam allowlist from the catalog. Ignore that
+    // stale copy; the published exams now hold the authoritative allotments.
+    if($teacher)unset($teacher['exam_ids']);
+    return $teacher;
+}
+function onlineTeacher(array $config,string $email):?array{
+    return storeTransaction($config,function(array &$s)use($config,$email){
+        $teacher=array_key_exists('teachers',$s)?publishedTeacher($s,$email):($config['teachers'][$email]??null);
+        if(!$teacher||($teacher['is_active']??true)!==true)$teacher=null;
+        return [['teacher'=>$teacher],false];
+    })['teacher'];
+}
+function teacherRevision(array $teacher):string{return hash('sha256',json_encode($teacher,JSON_THROW_ON_ERROR));}
+function teacherPasswordMatches(string $password,string $stored):bool{
+    if(preg_match('/^pbkdf2\$([0-9a-f]{32})\$([0-9a-f]{64})$/D',$stored,$m))
+        return hash_equals($m[2],hash_pbkdf2('sha256',$password,$m[1],120000,64,false));
+    return password_verify($password,$stored); // Existing configuration until first account sync.
 }

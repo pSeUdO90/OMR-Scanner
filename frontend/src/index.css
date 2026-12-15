@@ -736,15 +736,29 @@ th, td { text-align: left; padding: 0.5rem 0.4rem; border-bottom: 1px solid var(
   overflow: auto;
   box-shadow: 0 12px 28px rgba(5, 26, 45, 0.55);
 }
-.check-dropdown-menu label {
+.exam-form .check-dropdown-menu label {
   flex-direction: row;
   align-items: center;
-  gap: 0.45rem;
-  min-width: unset;
+  justify-content: flex-start;
+  gap: 0.5rem;
+  min-width: 0;
   color: var(--ink);
-  padding: 0.2rem 0;
+  padding: 0.25rem 0.125rem;
+  cursor: pointer;
 }
-.exam-form .check-dropdown-menu input { width: auto; min-height: 0; accent-color: #10BBC3; }
+.exam-form .check-dropdown-menu input[type="checkbox"] {
+  flex: 0 0 1rem;
+  width: 1rem;
+  height: 1rem;
+  min-height: 0;
+  padding: 0;
+  margin: 0;
+  accent-color: #10BBC3;
+}
+.check-dropdown-menu label > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
 .key-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(min(100%, 270px), 1fr));

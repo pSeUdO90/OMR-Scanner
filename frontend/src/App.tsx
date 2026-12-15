@@ -31,6 +31,7 @@ const Teachers = lazy(() => import("./pages/Teachers"));
 const QuestionBank = lazy(() => import("./pages/QuestionBank"));
 const StudentScorecard = lazy(() => import("./pages/StudentScorecard"));
 const UpdateHistory = lazy(() => import("./pages/UpdateHistory"));
+const Sync = lazy(() => import("./pages/Sync"));
 
 function can(user: AuthUser, tab: string, action = "view") {
   return (user.permissions?.[tab] || []).includes(action);
@@ -142,6 +143,7 @@ export default function App() {
           <Route path="/reports" element={<Guard tab="reports" user={user}><Reports /></Guard>} />
           <Route path="/settings" element={<Guard tab="settings" user={user}><Settings /></Guard>} />
           <Route path="/settings/update-history" element={<Guard tab="settings" user={user}><UpdateHistory /></Guard>} />
+          <Route path="/settings/sync" element={user.role === "admin" ? <Guard tab="settings" user={user}><Sync /></Guard> : <Navigate to="/settings" replace />} />
           <Route path="/users" element={<Guard tab="users" user={user}><Users /></Guard>} />
           {isTeacher && <Route path="*" element={<Navigate to="/question-bank" replace />} />}
         </Routes>

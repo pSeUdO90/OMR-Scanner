@@ -7,6 +7,7 @@ import {useConfirm} from './ConfirmProvider';
 import ConceptPicker from './ConceptPicker';
 import QuestionMappingGrid, {MappingMetadata,type MappingDraft} from './QuestionMappingGrid';
 import SyllabusImport from './SyllabusImport';
+import OnlineTagReview from './OnlineTagReview';
 import {curriculumLabel,emptyMapping,type Curriculum,type ConceptNode,type MappingDoc,type MappingEntry} from '../syllabus';
 
 const maxQuestionsPerSave=300;
@@ -15,7 +16,7 @@ export default function QuestionConceptMapping({exam}:{exam:Exam}){
   const {user}=useAuth(),confirm=useConfirm();const editable=(user?.permissions?.exams||[]).includes('edit');
   const [doc,setDoc]=useState<MappingDoc|null>(null),[curricula,setCurricula]=useState<Curriculum[]>([]),[cid,setCid]=useState(0),[nodes,setNodes]=useState<ConceptNode[]>([]),[exams,setExams]=useState<Exam[]>([]);
   const [selected,setSelected]=useState<Set<number>>(new Set()),[start,setStart]=useState(1),[end,setEnd]=useState(1),[entry,setEntry]=useState<MappingEntry>(emptyMapping(1)),[multiple,setMultiple]=useState(false),[source,setSource]=useState(0),[error,setError]=useState(''),[busy,setBusy]=useState(false),[search,setSearch]=useState('');
-  const [history,setHistory]=useState<{revision:number;created_at:string;user_id:number}[]>([]);
+  const [history,setHistory]=useState<{revision:number;created_at:string;user_id:number;source?:string}[]>([]);
   const [coverageFilter,setCoverageFilter]=useState('all'),[subjectFilter,setSubjectFilter]=useState(0);
   const [editorSession,setEditorSession]=useState(0);
   const [drafts,setDrafts]=useState(new Map<number,MappingDraft>()),[gridSession,setGridSession]=useState(0);
@@ -81,6 +82,7 @@ export default function QuestionConceptMapping({exam}:{exam:Exam}){
   if(!doc)return error?<p className="error" role="alert">{error}</p>:<p>Loading syllabus mapping…</p>;
   const incomplete=[...drafts.values()].some(draft=>draft.incomplete);
   return <>
+    {user?.role==='admin'&&<OnlineTagReview doc={doc} nodes={nodes} idle={idle} reload={reload}/>}
     <div className="card question-mapping-card">
       <div className="question-mapping-title">
         <div><h3>Tag exam questions</h3><p className="muted">{doc.mapped}/{doc.total_questions} tagged · {doc.mapped_eligible}/{doc.eligible_questions} learning questions mapped{doc.linked>0&&` · ${doc.linked} linked`}</p></div>
@@ -138,6 +140,6 @@ export default function QuestionConceptMapping({exam}:{exam:Exam}){
         {cid>0&&<SyllabusImport key={`${exam.id}-${cid}-${doc.revision}`} endpoint={`/api/exams/${exam.id}/question-mapping/import?curriculum_id=${cid}&expected_revision=${doc.revision}`} template={`/api/exams/${exam.id}/question-mapping/template.xlsx?curriculum_id=${cid}`} disabled={busy} onImported={()=>void reload()}/>}
       </>}
     </details>}
-    <details className="card"><summary>Mapping history · Revision {doc.revision}</summary><button type="button" className="secondary" onClick={async()=>{try{setHistory(await api.get(`/api/exams/${exam.id}/question-mapping/history`));}catch(e){setError(e instanceof Error?e.message:'Could not load history');}}}>Load history</button>{history.map(h=><p key={h.revision}>Revision {h.revision} · {new Date(h.created_at).toLocaleString()} {editable&&h.revision!==doc.revision&&<button type="button" className="secondary" disabled={!idle} onClick={async()=>{if(!await confirm({title:'Restore mapping',confirmLabel:'Restore mapping',message:`Restore mapping revision ${h.revision}? Scores and answers are unchanged. This creates a new mapping revision.`}))return;setBusy(true);setError('');setNotice('');try{const result=await api.post<MappingDoc>(`/api/exams/${exam.id}/question-mapping/restore/${h.revision}`,{expected_revision:doc.revision});setDoc(result);setCid(result.curriculum_id||0);setHistory([]);resetEditor();setGridSession(value=>value+1);}catch(e){setError(e instanceof Error?e.message:'Could not restore mapping');}finally{setBusy(false);}}}>Restore revision {h.revision}</button>}</p>)}</details>
+    <details className="card"><summary>Mapping history · Revision {doc.revision}</summary><button type="button" className="secondary" onClick={async()=>{try{setHistory(await api.get(`/api/exams/${exam.id}/question-mapping/history`));}catch(e){setError(e instanceof Error?e.message:'Could not load history');}}}>Load history</button>{history.map(h=><p key={h.revision}>Revision {h.revision} · {new Date(h.created_at).toLocaleString()}{h.source==='online_auto'?' · Online tag import':h.source==='online_review'?' · Online tag review':''} {editable&&h.revision!==doc.revision&&<button type="button" className="secondary" disabled={!idle} onClick={async()=>{if(!await confirm({title:'Restore mapping',confirmLabel:'Restore mapping',message:`Restore mapping revision ${h.revision}? Scores and answers are unchanged. This creates a new mapping revision.`}))return;setBusy(true);setError('');setNotice('');try{const result=await api.post<MappingDoc>(`/api/exams/${exam.id}/question-mapping/restore/${h.revision}`,{expected_revision:doc.revision});setDoc(result);setCid(result.curriculum_id||0);setHistory([]);resetEditor();setGridSession(value=>value+1);}catch(e){setError(e instanceof Error?e.message:'Could not restore mapping');}finally{setBusy(false);}}}>Restore revision {h.revision}</button>}</p>)}</details>
   </>;
 }

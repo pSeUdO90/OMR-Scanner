@@ -2,7 +2,7 @@
 
 Web app for Gyana Vikash–style OMR evaluation: student roll import, subject mapping, layout selection, exam setup, scan upload, bubble scoring, and Right / Wrong / Left (RWL) results.
 
-Current workspace version: **v2026.015**. See the [complete release notes](docs/Release-2026.015.md) or the [revision history](CHANGELOG.md).
+Current workspace version: **v2026.016**. See the [complete release notes](docs/Release-2026.016.md) or the [revision history](CHANGELOG.md).
 
 ## Run locally
 

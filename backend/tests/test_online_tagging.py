@@ -50,7 +50,7 @@ def test_unconfigured_push_fails_without_touching_database(tmp_path,monkeypatch)
     assert response.status_code==400 and 'Configure' in response.text
 
 
-def test_push_sends_only_signed_catalog_and_does_not_follow_foreign_redirect(tmp_path,monkeypatch):
+def test_push_signs_the_catalog_and_does_not_follow_foreign_redirect(tmp_path,monkeypatch):
     import httpx
     monkeypatch.setattr(service,'CONFIG_PATH',tmp_path/'private/config.json')
     service.save_config('https://omr.jeeneetprep.in/publish.php','p'*64)
@@ -69,4 +69,43 @@ def test_push_sends_only_signed_catalog_and_does_not_follow_foreign_redirect(tmp
         with pytest.raises(HTTPException) as error:service.push_catalog(db)
         assert error.value.status_code==502
     payload=json.loads(base64.b64decode(sent[0]['payload']))
-    assert payload['action']=='publish_catalog' and set(payload['catalog'])=={'schema','subjects','exams','syllabi'}
+    assert payload['action']=='publish_components'
+    assert payload['components']==['exams','syllabus','teachers']
+    assert set(payload['catalog'])=={'schema','subjects','exams','syllabi'}
+
+
+@pytest.mark.parametrize(('selected','catalog_fields','response_fields'),[
+    ('exams',{'schema','subjects','exams'},{'exams'}),
+    ('syllabus',{'schema','subjects','syllabi'},{'syllabi','concepts'}),
+    ('teachers',set(),{'teachers'}),
+])
+def test_push_sends_and_reports_only_selected_component(monkeypatch,selected,catalog_fields,response_fields):
+    import httpx
+    monkeypatch.setattr(service,'read_config',lambda:{'url':'https://omr.jeeneetprep.in/publish.php','publish_secret':'p'*64})
+    if selected!='teachers':
+        def unexpected_accounts(_db):
+            pytest.fail('A metadata-only sync must not read teacher credentials')
+        monkeypatch.setattr(service,'build_teacher_accounts',unexpected_accounts)
+
+    class Remote:
+        def __init__(self,**kwargs):pass
+        def __enter__(self):return self
+        def __exit__(self,*args):pass
+        def post(self,url,**kwargs):
+            payload=json.loads(base64.b64decode(kwargs['json']['payload']))
+            assert payload['components']==[selected]
+            assert set(payload.get('catalog',{}))==catalog_fields
+            assert ('teacher_sync' in payload)==(selected=='teachers')
+            count=len(payload.get('teacher_sync',{}).get('accounts',[]))
+            return httpx.Response(200,json={'ok':True,'components':[selected],'version':'online',
+                'exams':1,'syllabi':1,'concepts':5,'teachers':count,'teacher_sync':'gv-omr-teachers-v1'},
+                request=httpx.Request('POST',url))
+    monkeypatch.setattr(service.httpx,'Client',Remote)
+    response=TestClient(app).post('/api/online-tagging/sync',json={'components':[selected]})
+    assert response.status_code==200,response.text
+    assert set(response.json())=={'components','version'}|response_fields
+
+
+@pytest.mark.parametrize(('components','status'),[([],422),(['unknown'],422),(['exams','exams'],400)])
+def test_invalid_sync_selections_do_not_publish(components,status):
+    assert TestClient(app).post('/api/online-tagging/sync',json={'components':components}).status_code==status

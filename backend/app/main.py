@@ -1,8 +1,10 @@
 import json
+import logging
 import os
 import time
 import threading
 from collections import deque
+from contextlib import asynccontextmanager
 from .hosting_config import hosted, settings
 from fastapi.middleware.trustedhost import TrustedHostMiddleware
 import re
@@ -21,7 +23,7 @@ from .routers import auth, exams, layouts, students, subjects, syllabus, questio
 from .routers import question_bank, question_tagging, student_scorecards, teachers, student_reports, historical_exams, online_tagging
 from .academic import seed_existing
 from .security import user_from_token
-from . import machine_license
+from . import machine_license, online_tag_pull
 from starlette.concurrency import run_in_threadpool
 from .seed import seed_reference_data
 
@@ -85,6 +87,9 @@ def _ensure_columns() -> None:
         for column in ('class_name', 'branch', 'unit'):
             if syllabus_cols and column not in syllabus_cols:
                 conn.execute(text(f"ALTER TABLE syllabus_nodes ADD COLUMN {column} VARCHAR(160) DEFAULT ''"))
+        audit_cols = {row[1] for row in conn.execute(text('PRAGMA table_info(question_mapping_audit)')).fetchall()}
+        if audit_cols and 'source' not in audit_cols:
+            conn.execute(text("ALTER TABLE question_mapping_audit ADD COLUMN source VARCHAR(24) NOT NULL DEFAULT ''"))
         teacher_cols = {row[1] for row in conn.execute(text('PRAGMA table_info(teachers)')).fetchall()}
         for column, declaration in [('subject_id','INTEGER REFERENCES subjects(id)'),('user_id','INTEGER REFERENCES app_users(id)'),('phone',"VARCHAR(40) DEFAULT ''"),('email',"VARCHAR(254) DEFAULT ''")]:
             if teacher_cols and column not in teacher_cols:
@@ -135,15 +140,25 @@ if hosted():
         if any(verify_password('admin',u.password_hash) or verify_password('password',u.password_hash) for u in users):
             raise RuntimeError('Change default account passwords in the desktop app before hosting. No account was modified.')
 
-app = FastAPI(title="GV OMR App - Designed by SID", version="1.0.0",
-    docs_url=None if hosted() else '/docs',redoc_url=None if hosted() else '/redoc',openapi_url=None if hosted() else '/openapi.json')
-
-
-@app.on_event("startup")
 def check_machine_license():
     machine_license.require_licensed_machine(force=True)
 
 
+@asynccontextmanager
+async def lifespan(_app):
+    check_machine_license()
+    stop = threading.Event()
+    threading.Thread(target=online_tag_pull.repeat_pull,
+                     args=(stop, logging.getLogger(__name__)),
+                     name="omr-tag-pull", daemon=True).start()
+    try:
+        yield
+    finally:
+        stop.set()
+
+
+app = FastAPI(title="GV OMR App - Designed by SID", version="1.0.0", lifespan=lifespan,
+    docs_url=None if hosted() else '/docs',redoc_url=None if hosted() else '/redoc',openapi_url=None if hosted() else '/openapi.json')
 
 app.add_middleware(
     CORSMiddleware,

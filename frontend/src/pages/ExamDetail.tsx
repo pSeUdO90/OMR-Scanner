@@ -5,7 +5,6 @@ import { classAssignmentLabel } from "../academics";
 import { describeMarkingSection, IIT_JEE_ADV_LABEL, markingPayload } from "../examMarking";
 import { DeleteButton, EditButton } from "../components/ActionButtons";
 import { useConfirm } from "../components/ConfirmProvider";
-import OnlineTaggingPush from "../components/OnlineTaggingPush";
 import ExamForm, { ExamFormState, examToForm } from "../components/ExamForm";
 import ExamRosterPanel from "../components/ExamRosterPanel";
 import EvaluationPanel from "../components/EvaluationPanel";
@@ -181,7 +180,7 @@ export default function ExamDetail() {
           />
         </>
       )}
-      {tab === "concepts" && <><OnlineTaggingPush/><QuestionConceptMapping key={exam.id} exam={exam}/></>}
+      {tab === "concepts" && <QuestionConceptMapping key={exam.id} exam={exam}/>}
       {tab === "roster" && <ExamRosterPanel key={exam.id} examId={exam.id} published={exam.status === "published"} onReview={() => setTab("evaluation")} />}
 
       {tab === "evaluation" && (

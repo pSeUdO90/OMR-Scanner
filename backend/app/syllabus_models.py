@@ -68,6 +68,7 @@ class MappingAudit(Base):
     exam_id: Mapped[int] = mapped_column(ForeignKey('exams.id'), index=True)
     revision: Mapped[int] = mapped_column(Integer)
     user_id: Mapped[int] = mapped_column(ForeignKey('app_users.id'))
+    source: Mapped[str] = mapped_column(String(24), default='')
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.now)
     before_json: Mapped[str] = mapped_column(Text)
     after_json: Mapped[str] = mapped_column(Text)

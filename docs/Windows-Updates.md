@@ -145,4 +145,4 @@ When LAN hosting is configured but no active Private-network IPv4 address is ava
 
 ## Local version policy
 
-Keep unpublished local changes under 2026.015. Increase the version only when publishing a new online release, as requested by the software owner.
+Keep unpublished changes at the current version. Increase `release.json` only when preparing a new online release.

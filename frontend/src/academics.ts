@@ -1,4 +1,11 @@
 export type RegisteredClass={id:number;name:string;sections:{id:number;name:string}[]};
+
+const assignmentOrder = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
+export function assignmentOptions(registered: string[], selected: string[]): string[] {
+  // Keep old selections visible so they can be removed from drafts and templates.
+  return [...new Set([...registered, ...selected])].sort(assignmentOrder.compare);
+}
+
 export function selectedClasses(scope:{class_names?:string[];class_name?:string}):string[]{
   return scope.class_names ?? (scope.class_name ? [scope.class_name] : []);
 }

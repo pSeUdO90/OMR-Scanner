@@ -43,6 +43,7 @@ from ..omr.studio_validation import validate_studio_layout
 from ..schemas import AnswerKeyIn, AssignSheetIn, ExamIn, ExamCreateIn, ExamOut, GraceIn, NumericResponsesIn, SheetIdsIn, SheetOut, SubjectMapOut
 from ..scoring import assigned_students, bind_sheet_student, build_analytics, grace_questions, parse_question_numbers, rescore_stored_sheets, score_sheet
 from ..syllabus_models import Curriculum, QuestionMapping, ExamSyllabus, MappingAudit, StudyAction, PerformanceAttempt
+from ..online_tag_models import OnlineTagReview, OnlineTagSnapshot
 from ..academic import exam_classes, lock_for_change, validate_exam_assignment
 from ..security import get_current_user
 from ..models import AppUser
@@ -469,6 +470,8 @@ def delete_exam(exam_id: int, db: Session = Depends(get_db)):
     dest = UPLOAD_DIR / f"exam-{exam.id}"
     for mapping in db.query(QuestionMapping).filter_by(exam_id=exam_id).all():db.delete(mapping)
     db.query(MappingAudit).filter_by(exam_id=exam_id).delete()
+    db.query(OnlineTagReview).filter_by(exam_id=exam_id).delete()
+    db.query(OnlineTagSnapshot).filter_by(exam_id=exam_id).delete()
     db.query(ExamSyllabus).filter_by(exam_id=exam_id).delete()
     db.query(ExamAuditEvent).filter_by(exam_id=exam_id).delete()
     db.query(StudyAction).filter_by(retest_exam_id=exam_id).update({"retest_exam_id":None})
