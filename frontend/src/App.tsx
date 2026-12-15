@@ -15,7 +15,7 @@ import LayoutDetail from "./pages/LayoutDetail";
 import Exams from "./pages/Exams";
 import ExamDetail from "./pages/ExamDetail";
 import Evaluation from "./pages/Evaluation";
-import Reports from "./pages/Reports";
+import Analytics from "./pages/Analytics";
 import Results from "./pages/Results";
 import Settings from "./pages/Settings";
 import Users from "./pages/Users";
@@ -28,7 +28,7 @@ const NAV_ITEMS = [
   { to: "/layouts", tab: "layouts", label: "OMR layouts", icon: "layouts" as const },
   { to: "/exams", tab: "exams", label: "Exams", icon: "exams" as const },
   { to: "/evaluation", tab: "evaluation", label: "Evaluation", icon: "evaluation" as const },
-  { to: "/reports", tab: "reports", label: "Reports", icon: "reports" as const },
+  { to: "/analytics", tab: "reports", label: "Analytics", icon: "reports" as const },
   { to: "/settings", tab: "settings", label: "Settings", icon: "settings" as const },
   { to: "/users", tab: "users", label: "Users", icon: "users" as const },
 ];
@@ -103,7 +103,8 @@ export default function App() {
           <Route path="/exams/:id" element={<Guard tab="exams" user={user}><ExamDetail /></Guard>} />
           <Route path="/exams/:id/results" element={<Guard tab="reports" user={user}><Results /></Guard>} />
           <Route path="/evaluation" element={<Guard tab="evaluation" user={user}><Evaluation /></Guard>} />
-          <Route path="/reports" element={<Guard tab="reports" user={user}><Reports /></Guard>} />
+          <Route path="/analytics" element={<Guard tab="reports" user={user}><Analytics /></Guard>} />
+          <Route path="/reports" element={<Navigate to="/analytics" replace />} />
           <Route path="/settings" element={<Guard tab="settings" user={user}><Settings /></Guard>} />
           <Route path="/users" element={<Guard tab="users" user={user}><Users /></Guard>} />
         </Routes>
