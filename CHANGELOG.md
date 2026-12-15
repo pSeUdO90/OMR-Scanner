@@ -2,6 +2,7 @@
 
 | Version | Feature updates |
 |---|---|
+| **2026.019** | Scorecard PDF file name uses roll number and student name; selected print sections export even when collapsed; High-Skip vs High-Wrong common/skip-only/wrong-only lists with peer counts; Bulk Export print view keeps its payload across a new tab. See the [complete v2026.019 release notes](docs/Release-2026.019.md). |
 | **2026.018** | Results RWL and gradient accuracy charts in one row; scorecard Print/PDF section choices and bulk export; NEET/JEE subject order; learning insights (strengths, skip vs wrong, difficulty bands, carryover); multi-concept under More; exam-card tagging with red Incomplete; tagging stays open after publish. See the [complete v2026.018 release notes](docs/Release-2026.018.md). |
 | **2026.017** | Live/Test online tagging subdomain in Settings → Sync. Class Results and student scorecards show subject accuracy bars plus ranked Left/Wrong chapter–topic lists with short labels and subject filters. Exam cards and the Question tagging table show teacher progress. See the [complete v2026.017 release notes](docs/Release-2026.017.md). |
 | **2026.016** | Settings → Sync lets admins publish Exams, Syllabus, and Teachers independently. GVOMR pulls teacher tags every two minutes, fills unmapped questions, and queues conflicts and missing syllabus entries for review. Class and section selectors are sorted and retain saved choices. See the [complete v2026.016 release notes](docs/Release-2026.016.md). |

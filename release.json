@@ -1,6 +1,6 @@
 {
   "product": "OMR Software",
   "display_name": "GV OMR App - Designed by SID",
-  "version": "2026.018",
-  "features": "• Results layout: Overall RWL, Subject RWL, and Subject-Wise Accuracy sit in one row with red–orange–green gradient accuracy bars and an RWL colour legend.\n• Scorecards: Print/Save PDF asks which profile sections to include; Bulk Export Scorecards opens a multi-card print view. NEET/JEE subject filter order; Proper Case section titles.\n• Learning insights: Strengths to Keep, skip vs wrong guidance, easy-wrong / hard-left difficulty bands, and cross-test carryover on scorecards and Results.\n• Tagging: Multi-concept under More; exam cards show tagging progress (Incomplete in red) even without allotted teachers; tagging and teacher allotment stay available after evaluation and publishing."
+  "version": "2026.019",
+  "features": "• Scorecard PDF: Save as PDF suggests `<roll_no> <Student Full name>`; selected Print sections are included even when those panels are collapsed on screen.\n• High-Skip vs High-Wrong: common, skip-only, and wrong-only topic lists with peer right/wrong/left counts on the student’s flagged questions.\n• Bulk Export: print view keeps the payload across a new tab (localStorage + sheet IDs in the URL) so Open Print View no longer shows an empty export."
 }

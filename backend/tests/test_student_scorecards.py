@@ -142,7 +142,7 @@ def test_published_scorecard_contains_only_its_sheet_and_separates_grace_from_ev
     assert set(data) == {
         "exam", "student", "sheet_id", "overall", "percentage", "subjects", "questions",
         "mapped_questions", "topics", "topics_left", "topics_wrong", "topics_strength",
-        "difficulty_flags", "topics_carryover", "revision_priorities",
+        "difficulty_flags", "topics_carryover", "skip_wrong_comparison", "revision_priorities",
     }
     assert data["exam"] == {"id": f["exam"], "name": "Scorecard Practice", "exam_date": "2026-12-08", "exam_type": "Mock"}
     assert data["student"]["name"] == "Scorecard Pupil"
@@ -194,6 +194,13 @@ def test_published_scorecard_contains_only_its_sheet_and_separates_grace_from_ev
         "chapter_topic": topics[f["motion"]]["chapter_topic"],
         "questions": [3], "count": 1,
     }]
+    compare = data["skip_wrong_comparison"]
+    assert compare["common"] == []
+    assert [row["id"] for row in compare["skip_only"]] == [f["motion"]]
+    assert [row["id"] for row in compare["wrong_only"]] == [f["forces"]]
+    motion = compare["skip_only"][0]
+    assert motion["skip_questions"] == [3] and motion["wrong_questions"] == []
+    assert "peers" in motion["peers"]
     for private in ("Peer Must Not Appear", "Different Exam Must Not Appear", "Internal teacher note", "private-pupil.png"):
         assert private not in response.text
 

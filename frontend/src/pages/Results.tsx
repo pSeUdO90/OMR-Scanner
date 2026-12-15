@@ -222,10 +222,14 @@ function BulkExportModal({
       for (const sheetId of selected) {
         cards.push(await api.get(`/api/exams/${examId}/scorecards/${sheetId}`));
       }
+      const sheetIds = [...selected];
       const flags = Object.entries(sections).filter(([, on]) => on).map(([key]) => key).join(",");
-      const payload = JSON.stringify({ examName, cards, sections: flags });
+      const payload = JSON.stringify({ examId, examName, cards, sections: flags });
+      // localStorage survives the new tab; sessionStorage does not with noopener/noreferrer.
+      localStorage.setItem("omr-bulk-scorecards", payload);
       sessionStorage.setItem("omr-bulk-scorecards", payload);
-      window.open(`/exams/${examId}/scorecards/bulk-print`, "_blank", "noopener,noreferrer");
+      const params = new URLSearchParams({ sheets: sheetIds.join(","), sections: flags });
+      window.open(`/exams/${examId}/scorecards/bulk-print?${params}`, "_blank", "noopener,noreferrer");
       onClose();
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : "Could not prepare bulk export.");

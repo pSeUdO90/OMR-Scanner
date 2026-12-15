@@ -73,6 +73,27 @@
   font-weight: 750;
 }
 
+.learning-insights h5 {
+  margin: 12px 0 4px;
+  font-size: .74rem;
+  font-weight: 700;
+  color: #3d5a66;
+}
+
+.skip-wrong-list {
+  margin: 0 0 4px;
+  padding-inline-start: 1.2rem;
+}
+
+.skip-wrong-list li {
+  margin: .45rem 0;
+}
+
+.skip-wrong-list small {
+  display: inline-block;
+  margin-top: 2px;
+}
+
 .learning-insights ul {
   margin: 0;
   padding-inline-start: 1.2rem;
@@ -238,6 +259,16 @@
 
   .student-scorecard-document section {
     margin-top: 11pt;
+  }
+
+  /* Include selected panels even when the on-screen <details> are collapsed. */
+  .student-scorecard-document details::details-content {
+    display: block !important;
+    content-visibility: visible !important;
+  }
+
+  .student-scorecard-document details:not([open]) > *:not(summary) {
+    display: block !important;
   }
 
   .student-scorecard-document .table-scroll {

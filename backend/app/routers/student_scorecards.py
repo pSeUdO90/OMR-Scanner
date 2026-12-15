@@ -121,6 +121,30 @@ class CarryoverTopic(Concept):
     prior_count: int
 
 
+class PeerTopicCompare(BaseModel):
+    peers: int
+    peer_right: int
+    peer_wrong: int
+    peer_left: int
+    students_right: int
+    students_wrong: int
+    students_left: int
+
+
+class SkipWrongTopic(Concept):
+    skip_questions: list[int] = []
+    wrong_questions: list[int] = []
+    skip_count: int = 0
+    wrong_count: int = 0
+    peers: PeerTopicCompare
+
+
+class SkipWrongComparison(BaseModel):
+    common: list[SkipWrongTopic]
+    skip_only: list[SkipWrongTopic]
+    wrong_only: list[SkipWrongTopic]
+
+
 class StudentScorecard(BaseModel):
     exam: ExamIdentity
     student: StudentIdentity
@@ -136,6 +160,7 @@ class StudentScorecard(BaseModel):
     topics_strength: list[StrengthTopic]
     difficulty_flags: list[DifficultyFlag]
     topics_carryover: list[CarryoverTopic]
+    skip_wrong_comparison: SkipWrongComparison
     revision_priorities: list[RevisionPriority]
 
 
@@ -295,6 +320,103 @@ def _difficulty_flags(
                 concepts=[concept.chapter_topic or concept.path for concept in q.concepts],
             ))
     return sorted(flags, key=lambda row: (row.flag, row.question_no))
+
+
+def _peer_topic_compare(
+    db: Session,
+    *,
+    exam_id: int,
+    sheet_id: int,
+    questions: list[int],
+) -> PeerTopicCompare:
+    if not questions:
+        return PeerTopicCompare(
+            peers=0, peer_right=0, peer_wrong=0, peer_left=0,
+            students_right=0, students_wrong=0, students_left=0,
+        )
+    rows = db.execute(
+        select(ExamSheet.id, SheetQuestionResult.question_no, SheetQuestionResult.rwl)
+        .join(SheetQuestionResult, SheetQuestionResult.sheet_id == ExamSheet.id)
+        .where(
+            ExamSheet.exam_id == exam_id,
+            ExamSheet.status == "evaluated",
+            ExamSheet.student_id.is_not(None),
+            ExamSheet.id != sheet_id,
+            SheetQuestionResult.question_no.in_(questions),
+            SheetQuestionResult.rwl.in_(("R", "W", "L")),
+        )
+    ).all()
+    by_sheet: dict[int, dict[str, int]] = defaultdict(lambda: {"R": 0, "W": 0, "L": 0})
+    totals = {"R": 0, "W": 0, "L": 0}
+    for peer_sheet, _question_no, rwl in rows:
+        by_sheet[peer_sheet][rwl] += 1
+        totals[rwl] += 1
+    students_right = students_wrong = students_left = 0
+    for counts in by_sheet.values():
+        if counts["R"] >= counts["W"] and counts["R"] >= counts["L"] and counts["R"]:
+            students_right += 1
+        elif counts["W"] >= counts["L"] and counts["W"]:
+            students_wrong += 1
+        elif counts["L"]:
+            students_left += 1
+    return PeerTopicCompare(
+        peers=len(by_sheet),
+        peer_right=totals["R"],
+        peer_wrong=totals["W"],
+        peer_left=totals["L"],
+        students_right=students_right,
+        students_wrong=students_wrong,
+        students_left=students_left,
+    )
+
+
+def _skip_wrong_comparison(
+    db: Session,
+    *,
+    exam_id: int,
+    sheet_id: int,
+    left_rows: list[TopicOutcomeRow],
+    wrong_rows: list[TopicOutcomeRow],
+) -> SkipWrongComparison:
+    left_by_id = {row.id: row for row in left_rows}
+    wrong_by_id = {row.id: row for row in wrong_rows}
+    common_ids = sorted(set(left_by_id) & set(wrong_by_id), key=lambda cid: (
+        -(left_by_id[cid].count + wrong_by_id[cid].count),
+        left_by_id[cid].chapter_topic.casefold(),
+        cid,
+    ))
+    skip_only_ids = sorted(set(left_by_id) - set(wrong_by_id), key=lambda cid: (
+        -left_by_id[cid].count, left_by_id[cid].chapter_topic.casefold(), cid,
+    ))
+    wrong_only_ids = sorted(set(wrong_by_id) - set(left_by_id), key=lambda cid: (
+        -wrong_by_id[cid].count, wrong_by_id[cid].chapter_topic.casefold(), cid,
+    ))
+
+    def row_for(concept_id: int) -> SkipWrongTopic:
+        left = left_by_id.get(concept_id)
+        wrong = wrong_by_id.get(concept_id)
+        base = left or wrong
+        assert base is not None
+        skip_questions = list(left.questions) if left else []
+        wrong_questions = list(wrong.questions) if wrong else []
+        flagged = sorted(set(skip_questions) | set(wrong_questions))
+        return SkipWrongTopic(
+            id=base.id,
+            path=base.path,
+            subject_name=base.subject_name,
+            chapter_topic=base.chapter_topic,
+            skip_questions=skip_questions,
+            wrong_questions=wrong_questions,
+            skip_count=len(skip_questions),
+            wrong_count=len(wrong_questions),
+            peers=_peer_topic_compare(db, exam_id=exam_id, sheet_id=sheet_id, questions=flagged),
+        )
+
+    return SkipWrongComparison(
+        common=[row_for(cid) for cid in common_ids],
+        skip_only=[row_for(cid) for cid in skip_only_ids],
+        wrong_only=[row_for(cid) for cid in wrong_only_ids],
+    )
 
 
 def _carryover_topics(
@@ -459,6 +581,10 @@ def get_student_scorecard(
     topics_carryover = _carryover_topics(
         db, student_id=student.id, exam_id=exam.id, wrong_rows=topics_wrong,
     )
+    skip_wrong_comparison = _skip_wrong_comparison(
+        db, exam_id=exam.id, sheet_id=sheet.id,
+        left_rows=topics_left, wrong_rows=topics_wrong,
+    )
     enrolment = snapshot or student
     percentage = sheet.raw_score / sheet.max_score * 100 if sheet.max_score else None
     response.headers["Cache-Control"] = "private, no-store"
@@ -491,5 +617,6 @@ def get_student_scorecard(
         topics_strength=topics_strength,
         difficulty_flags=difficulty_flags,
         topics_carryover=topics_carryover,
+        skip_wrong_comparison=skip_wrong_comparison,
         revision_priorities=priorities,
     )

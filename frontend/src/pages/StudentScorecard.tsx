@@ -40,6 +40,27 @@ type DifficultyFlag = {
   concepts?: string[];
 };
 type CarryoverTopic = Concept & { questions: number[]; prior_exams: string[]; prior_count: number };
+type PeerTopicCompare = {
+  peers: number;
+  peer_right: number;
+  peer_wrong: number;
+  peer_left: number;
+  students_right: number;
+  students_wrong: number;
+  students_left: number;
+};
+type SkipWrongTopic = Concept & {
+  skip_questions: number[];
+  wrong_questions: number[];
+  skip_count: number;
+  wrong_count: number;
+  peers: PeerTopicCompare;
+};
+type SkipWrongComparison = {
+  common: SkipWrongTopic[];
+  skip_only: SkipWrongTopic[];
+  wrong_only: SkipWrongTopic[];
+};
 export type Scorecard = {
   exam: { id: number; name: string; exam_date: string; exam_type: string };
   student: { name: string; roll_no: string; class_name: string; section: string; session: string };
@@ -55,6 +76,7 @@ export type Scorecard = {
   topics_strength?: StrengthTopic[];
   difficulty_flags?: DifficultyFlag[];
   topics_carryover?: CarryoverTopic[];
+  skip_wrong_comparison?: SkipWrongComparison;
   revision_priorities: (Concept & {
     wrong_questions: number[];
     blank_questions: number[];
@@ -99,6 +121,46 @@ const displayMarked = (value: string | null) => (value === "MULTI" ? "Multiple M
 const conceptLabel = (concept: Concept) => concept.chapter_topic || concept.path;
 const conceptSubject = (concept: Concept) =>
   concept.subject_name || concept.path.split(/\s*[→>]\s*/)[0] || "Unassigned";
+
+/** Browser Save-as-PDF suggests document.title; strip characters Windows rejects. */
+export function scorecardPdfTitle(student: Scorecard["student"]) {
+  const roll = (student.roll_no || "").trim();
+  const name = (student.name || "").trim();
+  const raw = [roll, name].filter(Boolean).join(" ") || "Student Scorecard";
+  return raw.replace(/[<>:"/\\|?*\u0000-\u001f]/g, " ").replace(/\s+/g, " ").trim();
+}
+
+function peerSummary(peers: PeerTopicCompare) {
+  if (!peers.peers) return "No peer answers on these questions yet.";
+  return (
+    `${peers.peers} other student${peers.peers === 1 ? "" : "s"} · ` +
+    `responses R ${peers.peer_right} / W ${peers.peer_wrong} / L ${peers.peer_left} · ` +
+    `students mostly right ${peers.students_right}, wrong ${peers.students_wrong}, left ${peers.students_left}`
+  );
+}
+
+function SkipWrongTopicList({ rows, mode }: { rows: SkipWrongTopic[]; mode: "common" | "skip" | "wrong" }) {
+  if (!rows.length) return <p className="muted">None.</p>;
+  return (
+    <ul className="skip-wrong-list">
+      {rows.map((row) => (
+        <li key={`${mode}-${row.id}`}>
+          <strong>{conceptLabel(row)}</strong> · {conceptSubject(row)}
+          <br />
+          {mode !== "wrong" && !!row.skip_questions.length && (
+            <span>Skipped Q{row.skip_questions.join(", Q")}</span>
+          )}
+          {mode === "common" && !!row.skip_questions.length && !!row.wrong_questions.length && " · "}
+          {mode !== "skip" && !!row.wrong_questions.length && (
+            <span>Wrong Q{row.wrong_questions.join(", Q")}</span>
+          )}
+          <br />
+          <small className="muted">Peers: {peerSummary(row.peers)}</small>
+        </li>
+      ))}
+    </ul>
+  );
+}
 
 function parseSections(flags?: string | null): Set<PrintSection> {
   if (!flags) return new Set((Object.keys(DEFAULT_PRINT_SECTIONS) as PrintSection[]).filter((key) => DEFAULT_PRINT_SECTIONS[key]));
@@ -189,7 +251,7 @@ function QuestionTable({ questions }: { questions: Question[] }) {
   );
 }
 
-function Questions({ questions }: { questions: Question[] }) {
+function Questions({ questions, expandAll = false }: { questions: Question[]; expandAll?: boolean }) {
   const groups = useMemo(() => {
     const map = new Map<string, Question[]>();
     for (const q of questions) {
@@ -209,7 +271,7 @@ function Questions({ questions }: { questions: Question[] }) {
       </summary>
       <div className="scorecard-panel-body">
         {groups.map(([name, rows], i) => (
-          <details className="subject-question-review" key={name} open={i === 0}>
+          <details className="subject-question-review" key={name} open={expandAll || i === 0}>
             <summary>
               <strong>{name}</strong> · {rows.length} questions
             </summary>
@@ -249,16 +311,19 @@ function TopicOutcomeList({
   title,
   rows,
   empty,
+  expandAll = false,
 }: {
   title: string;
   rows: TopicOutcome[];
   empty: string;
+  expandAll?: boolean;
 }) {
   const [subjectFilter, setSubjectFilter] = useState("");
   const subjects = useMemo(() => sortSubjectNames(rows.map(conceptSubject)), [rows]);
-  const filtered = rows.filter((row) => !subjectFilter || conceptSubject(row) === subjectFilter);
+  const activeFilter = expandAll ? "" : subjectFilter;
+  const filtered = rows.filter((row) => !activeFilter || conceptSubject(row) === activeFilter);
   return (
-    <details className="scorecard-panel" open={rows.length > 0}>
+    <details className="scorecard-panel" open={expandAll || rows.length > 0}>
       <summary>
         <h3>{title}</h3>
         <span>
@@ -270,7 +335,7 @@ function TopicOutcomeList({
           <>
             <div className="analysis-toolbar">
               <p className="muted">Highest count first. Grace questions are excluded.</p>
-              <SubjectFilter value={subjectFilter} onChange={setSubjectFilter} subjects={subjects} />
+              {!expandAll && <SubjectFilter value={subjectFilter} onChange={setSubjectFilter} subjects={subjects} />}
             </div>
             {filtered.length ? (
               <div className="table-scroll">
@@ -310,9 +375,12 @@ function TopicOutcomeList({
 export function ScorecardDocument({
   data,
   sections,
+  expandAll = false,
 }: {
   data: Scorecard;
   sections?: Set<PrintSection> | string | null;
+  /** Force every included panel open (print/PDF), ignoring on-screen collapse. */
+  expandAll?: boolean;
 }) {
   const include =
     sections == null
@@ -320,6 +388,7 @@ export function ScorecardDocument({
       : sections instanceof Set
         ? sections
         : parseSections(typeof sections === "string" ? sections : null);
+  const printing = expandAll || include != null;
   const { exam, student, overall, questions } = data;
   const subjects = useMemo(
     () => sortBySubjectName(data.subjects, (row) => row.subject_name),
@@ -331,16 +400,21 @@ export function ScorecardDocument({
   const topics_strength = data.topics_strength ?? [];
   const difficulty_flags = data.difficulty_flags ?? [];
   const topics_carryover = data.topics_carryover ?? [];
+  const skipWrong = data.skip_wrong_comparison ?? { common: [], skip_only: [], wrong_only: [] };
   const advanced = overall.partial !== undefined;
   const easyWrong = difficulty_flags.filter((row) => row.flag === "easy_wrong");
   const hardLeft = difficulty_flags.filter((row) => row.flag === "hard_left");
-  const hasInsights = !!(topics_strength.length || topics_carryover.length || difficulty_flags.length || topics_left.length || topics_wrong.length);
+  const hasSkipWrong =
+    !!skipWrong.common.length || !!skipWrong.skip_only.length || !!skipWrong.wrong_only.length
+    || !!topics_left.length || !!topics_wrong.length;
+  const hasInsights = !!(topics_strength.length || topics_carryover.length || difficulty_flags.length || hasSkipWrong);
   const [topicSubjectFilter, setTopicSubjectFilter] = useState("");
   const classSection = [student.class_name && `Class ${student.class_name}`, student.section && `Section ${student.section}`]
     .filter(Boolean)
     .join(" · ");
   const topicSubjects = useMemo(() => sortSubjectNames(topics.map(conceptSubject)), [topics]);
-  const filteredTopics = topics.filter((topic) => !topicSubjectFilter || conceptSubject(topic) === topicSubjectFilter);
+  const activeTopicFilter = printing ? "" : topicSubjectFilter;
+  const filteredTopics = topics.filter((topic) => !activeTopicFilter || conceptSubject(topic) === activeTopicFilter);
   const show = (key: PrintSection) => !include || include.has(key);
 
   return (
@@ -420,6 +494,7 @@ export function ScorecardDocument({
           title="Chapter–Topics Left By The Student"
           rows={topics_left}
           empty="No skipped answers on directly mapped topics in this exam."
+          expandAll={printing}
         />
       )}
       {show("wrong") && (
@@ -427,6 +502,7 @@ export function ScorecardDocument({
           title="Chapter–Topics Marked Wrong By The Student"
           rows={topics_wrong}
           empty="No wrong answers on directly mapped topics in this exam."
+          expandAll={printing}
         />
       )}
 
@@ -454,14 +530,20 @@ export function ScorecardDocument({
                 </ul>
               </section>
             )}
-            {(!!topics_left.length || !!topics_wrong.length) && (
+            {hasSkipWrong && (
               <section>
                 <h4>High-Skip Vs High-Wrong</h4>
-                <p>
-                  {topics_left.length} skip-heavy topic{topics_left.length === 1 ? "" : "s"} · {topics_wrong.length}{" "}
-                  wrong-heavy topic{topics_wrong.length === 1 ? "" : "s"}. Use Left lists for coverage gaps and Wrong lists
-                  for reteach.
+                <p className="muted">
+                  {topics_left.length} skip-heavy · {topics_wrong.length} wrong-heavy · {skipWrong.common.length}{" "}
+                  shared. Skips point to coverage gaps; wrongs to reteach. Peer counts use other evaluated students on
+                  this student’s flagged questions.
                 </p>
+                <h5>Common Topics (Skip And Wrong)</h5>
+                <SkipWrongTopicList rows={skipWrong.common} mode="common" />
+                <h5>Skip Only</h5>
+                <SkipWrongTopicList rows={skipWrong.skip_only} mode="skip" />
+                <h5>Wrong Only</h5>
+                <SkipWrongTopicList rows={skipWrong.wrong_only} mode="wrong" />
               </section>
             )}
             {!!difficulty_flags.length && (
@@ -500,7 +582,7 @@ export function ScorecardDocument({
       )}
 
       {show("topics") && topics.length > 0 && (
-        <details className="scorecard-panel">
+        <details className="scorecard-panel" {...(printing ? { open: true } : {})}>
           <summary>
             <h3 id="scorecard-topics">Topic Evidence</h3>
             <span>
@@ -513,7 +595,9 @@ export function ScorecardDocument({
                 Direct questions are tagged to one concept. Shared evidence is a question tagged to more than one concept;
                 those counts are shown for context and should not be added across topics or used alone for revision.
               </p>
-              <SubjectFilter value={topicSubjectFilter} onChange={setTopicSubjectFilter} subjects={topicSubjects} />
+              {!printing && (
+                <SubjectFilter value={topicSubjectFilter} onChange={setTopicSubjectFilter} subjects={topicSubjects} />
+              )}
             </div>
             <div className="table-scroll">
               <table aria-labelledby="scorecard-topics">
@@ -542,7 +626,7 @@ export function ScorecardDocument({
         </details>
       )}
 
-      {show("questions") && <Questions questions={questions} />}
+      {show("questions") && <Questions questions={questions} expandAll={printing} />}
     </article>
   );
 }
@@ -550,16 +634,23 @@ export function ScorecardDocument({
 function PrintIncludeModal({
   onClose,
   onPrint,
+  suggestedFileName,
 }: {
   onClose: () => void;
   onPrint: (sections: Record<PrintSection, boolean>) => void;
+  suggestedFileName?: string;
 }) {
   const [sections, setSections] = useState(DEFAULT_PRINT_SECTIONS);
   return (
     <div className="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="print-include-title">
       <div className="modal" style={{ maxWidth: 440 }}>
         <h3 id="print-include-title">Print / Save PDF</h3>
-        <p className="muted">Choose which scorecard sections to include.</p>
+        <p className="muted">Choose which scorecard sections to include. Collapsed panels are still exported when selected.</p>
+        {suggestedFileName && (
+          <p className="muted">
+            Suggested file name: <strong>{suggestedFileName}.pdf</strong>
+          </p>
+        )}
         <fieldset>
           <legend>Include In PDF</legend>
           {(Object.keys(PRINT_SECTION_LABELS) as PrintSection[]).map((key) => (
@@ -622,18 +713,35 @@ function ScorecardPage({ id, sheetId }: { id?: string; sheetId?: string }) {
 
   const data = result && "data" in result ? result.data : null;
   const error = !valid ? "Invalid exam or sheet ID" : result && "error" in result ? result.error : null;
+  const pdfTitle = data ? scorecardPdfTitle(data.student) : "";
+
+  // Keep the PDF suggested name on the tab the whole time this scorecard is open.
+  useEffect(() => {
+    if (!pdfTitle) return;
+    const previousTitle = document.title;
+    document.title = pdfTitle;
+    return () => {
+      document.title = previousTitle;
+    };
+  }, [pdfTitle]);
 
   function handlePrint(sections: Record<PrintSection, boolean>) {
     const selected = new Set((Object.keys(sections) as PrintSection[]).filter((key) => sections[key]));
+    if (pdfTitle) document.title = pdfTitle;
     setPrintSections(selected);
     setPrintOpen(false);
     const restore = () => {
       setPrintSections(null);
+      if (pdfTitle) document.title = pdfTitle;
       window.removeEventListener("afterprint", restore);
     };
     window.addEventListener("afterprint", restore);
+    // Expand selected panels, then give Chromium time to pick up document.title for Save as PDF.
     requestAnimationFrame(() => {
-      window.print();
+      document.querySelectorAll<HTMLDetailsElement>(".student-scorecard-document details").forEach((el) => {
+        el.open = true;
+      });
+      window.setTimeout(() => window.print(), 150);
     });
   }
 
@@ -665,7 +773,13 @@ function ScorecardPage({ id, sheetId }: { id?: string; sheetId?: string }) {
         {!error && !data && <p role="status">Loading scorecard…</p>}
       </div>
       {data && <ScorecardDocument data={data} sections={printSections ?? undefined} />}
-      {printOpen && <PrintIncludeModal onClose={() => setPrintOpen(false)} onPrint={handlePrint} />}
+      {printOpen && (
+        <PrintIncludeModal
+          onClose={() => setPrintOpen(false)}
+          onPrint={handlePrint}
+          suggestedFileName={pdfTitle || undefined}
+        />
+      )}
     </div>
   );
 }
