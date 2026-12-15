@@ -8,7 +8,7 @@ from sqlalchemy import text
 from sqlalchemy.exc import OperationalError
 
 from .database import Base, SessionLocal, engine
-from .routers import auth, exams, layouts, students, subjects
+from .routers import analytics, auth, exams, layouts, students, subjects
 from .security import user_from_token
 from .seed import seed_reference_data
 
@@ -93,6 +93,7 @@ app.add_middleware(
     allow_headers=["*"],
 )
 app.include_router(auth.router)
+app.include_router(analytics.router)
 app.include_router(students.router)
 app.include_router(subjects.router)
 app.include_router(layouts.router)
