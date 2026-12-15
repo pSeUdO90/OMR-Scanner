@@ -184,9 +184,7 @@ def test_process_omr_endpoint(tmp_path: Path):
             row.is_finalized = True
         db.commit()
         layout_id = row.id
-    exam = client.post(
-        "/api/exams",
-        json={
+    exam = client.post_exam(json={
             "name": "Process OMR Exam",
             "exam_date": "2026-08-15",
             "exam_type": "Unit Test",

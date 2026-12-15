@@ -2,6 +2,10 @@
 
 | Version | Feature updates |
 |---|---|
+| **2026.015** | Cumulative changes since v2026.011: version notes in the update popup and Settings → Update History; inline syllabus Class, Unit and Branch editing; upload and evaluation progress; IIT-JEE ADV scoring; student reports and old exam marks; teacher profiles and exam allotments; Hostinger tagging; Linux deployment preparation and a Windows LAN startup fix. See the [complete v2026.015 release notes](docs/Release-2026.015.md). |
+| **2026.014** | Development milestone for student reports and previous-test imports; included in v2026.015. |
+| **2026.013** | Development milestone for IIT-JEE ADV marking; included in v2026.015. |
+| **2026.012** | Development milestone for upload and evaluation progress; included in v2026.015. |
 | **2026.011** | Added **Edit Test ID** for new and draft exams. Added **Edit** on the Subjects page to change names and codes without breaking existing exam or syllabus links. Redesigned the RWL Excel rank-list summary with padded counts, bold wrong counts and marks, and a separate print-ready **Result sheet**. Invalid responses receive the wrong-answer penalty and count under **W** in compact rank lists; detailed reports still list them separately. |
 | **2026.010** | Added **Student scorecard** links to the Excel rank-list summary for published results. The web rank list now explains when scorecards are unavailable. Includes the 2026.009 changes. |
 | **2026.009** | Added multi-class checkboxes to exam assignments and templates. Added a **Rank list summary** tab to RWL Excel exports, with one combined R/W/L column per subject. Intermediate local build. |

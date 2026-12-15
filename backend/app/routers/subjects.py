@@ -8,6 +8,7 @@ from ..database import get_db
 from ..permissions import require_resource_permission
 from ..models import AppUser, ExamSubjectMap, OmrLayout, Subject
 from ..syllabus_models import SyllabusNode
+from ..teacher_models import Teacher
 from ..schemas import SubjectIn, SubjectOut
 
 router = APIRouter(prefix="/api/subjects", tags=["subjects"], dependencies=[Depends(require_resource_permission)])
@@ -94,6 +95,8 @@ def delete_subject(subject_id: int, db: Session = Depends(get_db)):
         raise HTTPException(409, "This subject is used by a syllabus and cannot be deleted. Archive its syllabus entries instead.")
     if db.query(AppUser).filter_by(teacher_subject_id=subject_id).first():
         raise HTTPException(409, "Reassign the teacher accounts using this subject before deleting it.")
+    if db.query(Teacher.id).filter_by(subject_id=subject_id).first():
+        raise HTTPException(409,'Reassign the teacher profiles using this subject before deleting it.')
     db.delete(subject)
     db.commit()
     return {"ok": True}

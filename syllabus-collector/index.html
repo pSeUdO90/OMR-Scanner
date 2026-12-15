@@ -1,0 +1,415 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Syllabus Collector</title>
+  <style>
+    :root {
+      color-scheme: light;
+      font: 16px/1.5 system-ui, sans-serif;
+      --ink: #17283e; --muted: #4c5d70; --line: #d6e0e8;
+      --brand: #07695e; --soft: #edf7f4; --error: #9a2c2c;
+    }
+    *, *::before, *::after { box-sizing: border-box; }
+    body { margin: 0; background: #f3f6f7; color: var(--ink); }
+    main { width: min(100% - 2rem, 49rem); margin: clamp(1.5rem, 5vw, 4rem) auto; }
+    .eyebrow { color: var(--brand); font-size: .75rem; font-weight: 750; letter-spacing: .13em; text-transform: uppercase; }
+    h1 { margin: .15rem 0 .4rem; font-size: clamp(2rem, 6vw, 3rem); line-height: 1.15; letter-spacing: -.035em; }
+    h2 { margin: 0 0 .75rem; font-size: 1.2rem; }
+    h3 { margin: 0; font-size: 1rem; overflow-wrap: anywhere; }
+    p { margin: .4rem 0; }
+    .muted, small { color: var(--muted); }
+    .card { margin-top: 1rem; padding: clamp(1rem, 4vw, 1.65rem); background: white; border: 1px solid var(--line); border-radius: 1rem; }
+    .fields { display: grid; grid-template-columns: 1fr 1fr; gap: .75rem 1rem; }
+    .wide { grid-column: 1 / -1; }
+    label { display: block; margin-bottom: .28rem; font-size: .9rem; font-weight: 650; }
+    input, select, button { font: inherit; min-height: 2.75rem; border-radius: .55rem; }
+    input, select { width: 100%; padding: .5rem .7rem; border: 1px solid #aebfcb; background: white; color: var(--ink); }
+    input:disabled, select:disabled { background: #f4f6f7; color: var(--muted); }
+    button { padding: .45rem .8rem; border: 1px solid transparent; font-weight: 700; cursor: pointer; }
+    button:disabled { opacity: .58; cursor: default; }
+    button:focus-visible, input:focus-visible, select:focus-visible { outline: 3px solid #1e8099; outline-offset: 2px; }
+    .primary { background: var(--brand); color: white; }
+    .secondary { background: var(--soft); color: #07584f; border-color: #bfdbd4; }
+    .remove { min-height: 2rem; padding: .25rem .5rem; border-color: var(--line); background: white; color: var(--muted); font-size: .8rem; }
+    .joined, .topic-header { display: flex; align-items: center; gap: .55rem; }
+    .joined input { min-width: 0; flex: 1; }
+    .joined button { flex-shrink: 0; }
+    .topic-header { justify-content: space-between; }
+    .topic { margin-top: .75rem; padding: .85rem; background: #f7faf9; border: 1px solid var(--line); border-radius: .7rem; }
+    .topic form { margin-top: .75rem; }
+    .subtopics { display: flex; flex-wrap: wrap; gap: .4rem; padding: 0; margin: .55rem 0 0; list-style: none; }
+    .subtopics li { display: inline-flex; align-items: center; gap: .25rem; max-width: 100%; padding: .1rem .15rem .1rem .6rem; border-radius: .55rem; background: white; border: 1px solid var(--line); font-size: .87rem; overflow-wrap: anywhere; }
+    .subtopics .remove { border: 0; }
+    [hidden] { display: none !important; }
+    .actions { display: flex; flex-wrap: wrap; gap: .6rem; margin-top: 1rem; }
+    #status { min-height: 1.5rem; margin: .65rem 0 0; font-size: .9rem; font-weight: 600; color: var(--brand); }
+    #status.error { color: var(--error); }
+    @media (max-width: 31rem) { .fields { grid-template-columns: minmax(0, 1fr); } .joined button { padding-inline: .55rem; } }
+  </style>
+</head>
+<body>
+  <main data-collection-mode="local">
+    <header>
+      <p class="eyebrow">Syllabus library</p>
+      <h1>Syllabus Collector</h1>
+      <p class="muted">Choose a subject, class, and chapter, then add topics and their subtopics.</p>
+    </header>
+
+    <section class="card" aria-labelledby="chapter-heading">
+      <h2 id="chapter-heading">1. Choose a chapter</h2>
+      <div class="fields">
+        <div>
+          <label for="subject">Subject</label>
+          <select id="subject" required><option value="">Select a subject</option></select>
+        </div>
+        <div>
+          <label for="class-name">Class</label>
+          <select id="class-name" required><option value="">Select a class</option></select>
+        </div>
+        <div class="wide">
+          <label for="chapter">Chapter</label>
+          <select id="chapter" required disabled><option value="">Select a subject and class first</option></select>
+        </div>
+      </div>
+      <small id="selection-note" hidden>Save or remove the topics below to change this selection.</small>
+    </section>
+
+    <section class="card" aria-labelledby="topics-heading">
+      <h2 id="topics-heading">2. Add topics and subtopics</h2>
+      <form id="topic-form">
+        <label for="topic-name">Topic</label>
+        <div class="joined">
+          <input id="topic-name" maxlength="160" placeholder="Enter a topic name" required>
+          <button type="submit" class="secondary">Add topic</button>
+        </div>
+      </form>
+      <div id="topics"></div>
+      <div class="actions">
+        <button id="save" class="primary" type="button" disabled>Save entries</button>
+        <button id="download" class="secondary" type="button" hidden disabled>Download CSV</button>
+      </div>
+      <p id="status" role="status"></p>
+      <small id="storage-note"></small>
+      <noscript>Enable JavaScript to use this form.</noscript>
+    </section>
+  </main>
+
+  <script type="application/json" id="catalog">
+  {
+    "Botany": {
+      "11": [
+        "Anatomy of Flowering Plants", "Biological Classification", "Cell Cycle and Cell Division",
+        "Cell: The Unit of Life", "Morphology of Flowering Plants", "Photosynthesis in Higher Plants",
+        "Plant Growth and Development", "Plant Kingdom", "Respiration in Plants", "The Living World"
+      ],
+      "12": [
+        "Biodiversity and Conservation", "Ecosystem", "Microbes in Human Welfare",
+        "Molecular Basis of Inheritance", "Principles of Inheritance and Variation",
+        "Sexual Reproduction in Flowering Plants"
+      ]
+    },
+    "Chemistry": {
+      "11": [
+        "Atomic Structure", "Chemical Bonding and Molecular Structure", "Chemical Thermodynamics",
+        "Classification of Elements and Periodicity", "Equilibrium", "Hydrocarbons",
+        "Purification and Characterisation of Organic Compounds", "Redox Reactions",
+        "Some Basic Concepts in Chemistry", "Some Basic Principles of Organic Chemistry",
+        "p-Block Elements: Groups 13 and 14"
+      ],
+      "12": [
+        "Alcohols, Phenols and Ethers", "Aldehydes and Ketones", "Amines", "Biomolecules",
+        "Carboxylic Acids", "Chemical Kinetics", "Coordination Compounds", "Electrochemistry",
+        "Haloalkanes and Haloarenes", "Principles Related to Practical Chemistry", "Solutions",
+        "d- and f-Block Elements", "p-Block Elements: Groups 15 to 18"
+      ]
+    },
+    "Mathematics": {
+      "11": [
+        "Sets", "Relations & Functions", "Trigonometric Functions",
+        "Complex Numbers", "Quadratic Equations", "Permutations & Combinations",
+        "Binomial Theorem", "Sequences & Series", "Straight Lines", "Circles", "Conic Sections",
+        "Introduction to 3D Geometry", "Limits and Derivatives", "Statistics", "Probability"
+      ],
+      "12": [
+        "Relations & Functions", "Inverse Trigonometric Functions", "Matrices", "Determinants",
+        "Continuity & Differentiability", "Application of Derivatives", "Integrals",
+        "Application of Integrals", "Differential Equations", "Vectors", "3D Geometry", "Probability"
+      ]
+    },
+    "Physics": {
+      "11": [
+        "Experimental Skills", "Gravitation", "Kinematics", "Kinetic Theory of Gases", "Laws of Motion",
+        "Oscillations and Waves", "Properties of Solids and Liquids", "Rotational Motion",
+        "Thermal Properties of Matter", "Thermodynamics", "Units and Measurements", "Work, Energy and Power"
+      ],
+      "12": [
+        "Alternating Current", "Current Electricity", "Electromagnetic Induction", "Electromagnetic Waves",
+        "Electrostatics", "Experimental Skills", "Magnetic Effects of Current and Magnetism",
+        "Modern Physics", "Optics"
+      ]
+    },
+    "ZOOLOGY": {
+      "11": [
+        "Animal Kingdom", "Biomolecules", "Body Fluids and Circulation", "Breathing and Exchange of Gases",
+        "Chemical Coordination and Integration", "Excretory Products and Their Elimination",
+        "Locomotion and Movement", "Neural Control and Coordination", "Structural Organisation in Animals"
+      ],
+      "12": [
+        "Biotechnology and Its Applications", "Biotechnology: Principles and Processes", "Evolution",
+        "Human Health and Disease", "Human Reproduction", "Organisms and Populations", "Reproductive Health"
+      ]
+    }
+  }
+  </script>
+  <script>
+    const $ = id => document.getElementById(id);
+    const catalog = JSON.parse($('catalog').textContent);
+    const mode = document.querySelector('main').dataset.collectionMode;
+    const sheets = mode === 'sheets';
+    const shared = sheets || mode === 'shared';
+    const subject = $('subject'), chapter = $('chapter'), className = $('class-name');
+    const topicName = $('topic-name'), topics = $('topics'), save = $('save'), download = $('download');
+    const storageKey = 'syllabus-collector-rows-v1';
+    const headers = ['Subject', 'Class', 'Chapter', 'Topic', 'Subtopic'];
+    const clean = text => text.trim().replace(/\s+/g, ' ');
+    const key = text => clean(text).normalize('NFKC').toLowerCase();
+    const draft = [];
+    let rows = [], nextId = 0, saving = false;
+
+    function status(message, error = false) {
+      $('status').classList.toggle('error', error);
+      $('status').textContent = message;
+    }
+
+    function addOption(select, value, label = value) {
+      const option = new Option(label, value);
+      select.add(option);
+    }
+
+    Object.keys(catalog).forEach(name => addOption(subject, name));
+    const classes = new Set(Object.values(catalog).flatMap(byClass => Object.keys(byClass)));
+    [...classes].sort((a, b) => a.localeCompare(b, undefined, {numeric: true}))
+      .forEach(value => addOption(className, value, `Class ${value}`));
+
+    function refreshChapters() {
+      chapter.replaceChildren();
+      const chapters = catalog[subject.value]?.[className.value] || [];
+      const missing = [!subject.value && 'subject', !className.value && 'class'].filter(Boolean);
+      addOption(chapter, '', missing.length ? `Select a ${missing.join(' and ')} first` : 'Select a chapter');
+      chapters.forEach(name => addOption(chapter, name));
+      update();
+    }
+    subject.addEventListener('change', refreshChapters);
+    className.addEventListener('change', refreshChapters);
+
+    function update() {
+      const locked = draft.length > 0;
+      subject.disabled = className.disabled = locked;
+      chapter.disabled = locked || !subject.value || !className.value;
+      $('selection-note').hidden = !locked;
+      save.disabled = !locked || saving;
+      download.disabled = rows.length === 0;
+    }
+
+    $('storage-note').textContent = shared
+      ? (sheets ? 'Saved entries go to the organizer’s Google Sheet.' : 'Saved entries go to the shared collection.')
+      : 'Entries are saved in this browser. Download the CSV and send it to the person collecting responses.';
+    download.hidden = shared;
+    if (!shared) {
+      try {
+        const saved = JSON.parse(localStorage.getItem(storageKey) || '[]');
+        if (Array.isArray(saved)) rows = saved.filter(row =>
+          Array.isArray(row) && row.length === headers.length && row.every(value => typeof value === 'string'));
+      } catch {
+        status('Browser storage is unavailable. Download your CSV before closing this page.', true);
+      }
+    }
+    refreshChapters();
+
+    function element(tag, text = '', classValue = '') {
+      const node = document.createElement(tag);
+      node.textContent = text;
+      node.className = classValue;
+      return node;
+    }
+
+    function removeButton(label, description, remove) {
+      const button = element('button', label, 'remove');
+      button.type = 'button';
+      button.setAttribute('aria-label', description);
+      button.addEventListener('click', remove);
+      return button;
+    }
+
+    function addTopic(name) {
+      const topic = { name, subtopics: [] };
+      const card = element('article', '', 'topic');
+      const header = element('div', '', 'topic-header');
+      const title = element('h3', name);
+      title.id = 'topic-' + ++nextId;
+      card.setAttribute('aria-labelledby', title.id);
+      header.append(title, removeButton('Remove', `Remove topic ${name}`, () => {
+        draft.splice(draft.indexOf(topic), 1);
+        card.remove();
+        update();
+        topicName.focus();
+        status('Topic removed.');
+      }));
+
+      const list = element('ul', '', 'subtopics');
+      list.hidden = true;
+      const form = element('form');
+      const label = element('label', 'Subtopic');
+      const input = element('input');
+      input.id = title.id + '-subtopic';
+      label.htmlFor = input.id;
+      input.placeholder = 'Enter a subtopic name';
+      input.required = true;
+      input.maxLength = 160;
+      const add = element('button', 'Add subtopic', 'secondary');
+      add.type = 'submit';
+      add.setAttribute('aria-label', `Add subtopic to ${name}`);
+      const controls = element('div', '', 'joined');
+      controls.append(input, add);
+      form.append(label, controls);
+      form.addEventListener('submit', event => {
+        event.preventDefault();
+        const value = clean(input.value);
+        if (!value || topic.subtopics.some(item => key(item) === key(value))) {
+          status(value ? 'That subtopic is already in this topic.' : 'Enter a subtopic name.', true);
+          input.focus();
+          return;
+        }
+        topic.subtopics.push(value);
+        const item = element('li', value);
+        item.append(removeButton('×', `Remove subtopic ${value}`, () => {
+          topic.subtopics.splice(topic.subtopics.indexOf(value), 1);
+          item.remove();
+          list.hidden = !list.childElementCount;
+          input.focus();
+          status('Subtopic removed.');
+        }));
+        list.append(item);
+        list.hidden = false;
+        input.value = '';
+        input.focus();
+        status('Subtopic added. Save entries when you’re done.');
+      });
+      card.append(header, list, form);
+      topics.append(card);
+      draft.push(topic);
+      update();
+    }
+
+    $('topic-form').addEventListener('submit', event => {
+      event.preventDefault();
+      if (!subject.reportValidity() || !className.reportValidity() || !chapter.reportValidity()) return;
+      const value = clean(topicName.value);
+      if (!value || draft.some(item => key(item.name) === key(value))) {
+        status(value ? 'That topic is already in this list. Add subtopics under it.' : 'Enter a topic name.', true);
+        topicName.focus();
+        return;
+      }
+      addTopic(value);
+      topicName.value = '';
+      topics.lastElementChild.querySelector('input').focus();
+      status('Topic added. Add subtopics or save the topic on its own.');
+    });
+
+    async function submitShared(payload) {
+      if (sheets) {
+        return new Promise((resolve, reject) => {
+          google.script.run.withSuccessHandler(resolve)
+            .withFailureHandler(() => reject(new Error('Could not reach the shared collection.')))
+            .saveSubmission(payload);
+        });
+      }
+      const response = await fetch('/api/submissions', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify(payload),
+      });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || 'Could not save entries.');
+      return result;
+    }
+
+    save.addEventListener('click', async () => {
+      if (saving || !draft.length) return;
+      const unadded = [topicName, ...topics.querySelectorAll('input')].find(input => clean(input.value));
+      if (unadded) {
+        status('Use the Add button beside the text you typed before saving.', true);
+        unadded.focus();
+        return;
+      }
+      const fields = [subject.value, className.value, chapter.value];
+      let savedCount, storageFailed = false;
+      saving = true;
+      update();
+      if (shared) {
+        const controls = [...document.querySelectorAll('#topic-form input, #topic-form button, #topics input, #topics button')];
+        controls.forEach(control => { control.disabled = true; });
+        status('Saving entries…');
+        try {
+          const result = await submitShared({ subject: fields[0], className: fields[1], chapter: fields[2], topics: draft });
+          if (result.error) throw new Error(result.error);
+          savedCount = result.saved;
+        } catch (error) {
+          status(`${error.message} Your entries are still here. Try saving again.`, true);
+          return;
+        } finally {
+          saving = false;
+          controls.forEach(control => { control.disabled = false; });
+          update();
+        }
+      } else {
+        const existing = new Set(rows.map(row => JSON.stringify(row.map(key))));
+        const additions = draft.flatMap(({name, subtopics}) =>
+          (subtopics.length ? subtopics : ['']).map(subtopic => [...fields, name, subtopic])
+        ).filter(row => {
+          const rowKey = JSON.stringify(row.map(key));
+          if (existing.has(rowKey)) return false;
+          existing.add(rowKey);
+          return true;
+        });
+        rows.push(...additions);
+        savedCount = additions.length;
+        try {
+          localStorage.setItem(storageKey, JSON.stringify(rows));
+        } catch {
+          storageFailed = true;
+        }
+      }
+      draft.length = 0;
+      topics.replaceChildren();
+      saving = false;
+      update();
+      topicName.focus();
+      if (storageFailed) status('Entries are ready to download. Browser storage is unavailable, so download the CSV before closing.', true);
+      else if (!savedCount) status('These entries were already saved.');
+      else status(`${savedCount} ${savedCount === 1 ? 'entry' : 'entries'} saved. ` +
+        (sheets ? 'Sent to the organizer’s Google Sheet.' :
+          shared ? 'The organizer can export them from the shared collection.' : 'Download the CSV when you’re done.'));
+    });
+
+    function csvCell(value) {
+      if (/^[=+\-@]/.test(value.trim())) value = "'" + value;
+      return '"' + value.replaceAll('"', '""') + '"';
+    }
+
+    download.addEventListener('click', () => {
+      const csv = [headers, ...rows].map(row => row.map(csvCell).join(',')).join('\r\n') + '\r\n';
+      const url = URL.createObjectURL(new Blob(['\uFEFF', csv], {type: 'text/csv;charset=utf-8'}));
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = 'syllabus-responses.csv';
+      document.body.append(link);
+      link.click();
+      link.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    });
+  </script>
+</body>
+</html>

@@ -5,6 +5,7 @@ from sqlalchemy.exc import IntegrityError
 
 from ..database import get_db
 from ..exam_roster import ExamRosterMember
+from ..marking import JEE_ADV
 from ..permissions import require_resource_permission
 from ..models import Exam, ExamSheet, ExamSubjectMap, Student
 from ..schemas import StudentIn, StudentOut
@@ -238,6 +239,7 @@ def student_results(student_id: int, db: Session = Depends(get_db)):
                 "wrong": sheet.wrong_count,
                 "left": sheet.left_count,
                 "invalid": sheet.invalid_count,
+                **({"marking_scheme": JEE_ADV, "partial": overall["partial"]} if exam.marking_scheme == JEE_ADV else {}),
                 "score": sheet.raw_score,
                 "max_score": sheet.max_score,
                 "percentage": round(pct, 2),

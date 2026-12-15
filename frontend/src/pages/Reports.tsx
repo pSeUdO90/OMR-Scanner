@@ -21,7 +21,9 @@ export default function Reports() {
 
   return (
     <>
-      <PageTitle icon="reports" subtitle="Select an exam to export the full Right / Wrong / Left report for every student.">
+      <PageTitle icon="reports" subtitle={exam?.marking_scheme === "iit_jee_adv"
+        ? "Export exam marks and Right / Wrong / Left counts. Partial credit is reported separately."
+        : "Select an exam to export the full Right / Wrong / Left report for every student."}>
         Reports
       </PageTitle>
       <div className="card exam-form">

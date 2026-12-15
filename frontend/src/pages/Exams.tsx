@@ -12,9 +12,11 @@ import ExamCard from "../components/ExamCard";
 import RecordViewToggle, {type RecordView} from "../components/RecordView";
 import { localDateISO } from "../dates";
 import { selectedClasses } from "../academics";
+import { markingPayload } from "../examMarking";
 
 export default function Exams({createOnly=false}:{createOnly?:boolean}) {
   const [view,setView]=useState<RecordView>('cards');
+  const [templateOpen,setTemplateOpen]=useState(false);
   const navigate=useNavigate(),[params]=useSearchParams();
   const requestedTemplate=Number(params.get('template'))||0;
   const [templates,setTemplates]=useState<ExamTemplate[]>([]),[templateId,setTemplateId]=useState(0);
@@ -31,6 +33,8 @@ export default function Exams({createOnly=false}:{createOnly?:boolean}) {
     exam_date: localDateISO(),
     exam_type: "Unit Test",
     duration_minutes: 180,
+    marking_scheme: "standard",
+    marking_sections: [],
     correct_marks: 4,
     wrong_marks: -1,
     unattempted_marks: 0,
@@ -80,7 +84,7 @@ export default function Exams({createOnly=false}:{createOnly?:boolean}) {
     e.preventDefault();
     setErr("");
     try {
-      const created=await api.post<Exam>("/api/exams", { ...form, subject_maps: maps, answer_key: {} });
+      const created=await api.post<Exam>("/api/exams", { ...form, ...markingPayload(form), subject_maps: maps, answer_key: {} });
       if(createOnly){navigate(`/exams/${created.id}`);return;}
       const nextId = await api.get<{ test_id: string }>("/api/exams/next-test-id");
       setForm((f) => ({ ...f, name: "", test_id: nextId.test_id, test_id_override: null }));
@@ -92,13 +96,11 @@ export default function Exams({createOnly=false}:{createOnly?:boolean}) {
 
   return (
     <>
-      <PageTitle icon="exams" subtitle="Choose registered classes and sections. Reuse a template to save setup time. Test IDs are automatic unless you choose to edit them.">
+      <PageTitle icon="exams" actions={createOnly?<div className="exam-template-menu"><button type="button" className="secondary" aria-expanded={templateOpen} aria-controls="exam-template-picker" onClick={()=>setTemplateOpen(!templateOpen)}>Use template</button>{templateOpen&&<div id="exam-template-picker" className="exam-template-popover"><label>Exam template<select value={templateId} onChange={e=>{const next=Number(e.target.value);setTemplateId(next);const chosen=templates.find(row=>row.id===next);if(chosen){setForm(current=>applyTemplate(current,chosen));setMaps(chosen.config.subject_maps);setTemplateOpen(false);}}}><option value={0}>Set up manually</option>{templates.map(row=><option key={row.id} value={row.id}>{row.name}</option>)}</select></label><Link to="/exams/templates">Manage templates</Link></div>}</div>:undefined} subtitle="Choose registered classes and sections. Reuse a template to save setup time. Test IDs are automatic unless you choose to edit them.">
         {createOnly?'Create exam':'Exams'}
       </PageTitle>
       {!createOnly&&<p className="row-actions"><Link className="btn" to="/exams/create">Create exam</Link><Link className="btn secondary" to="/exams/templates">Exam templates</Link></p>}
-      {createOnly&&<><div className="card"><label>Use an exam template (optional)<select value={templateId} onChange={e=>{
-        const next=Number(e.target.value);setTemplateId(next);const chosen=templates.find(row=>row.id===next);if(chosen){setForm(current=>applyTemplate(current,chosen));setMaps(chosen.config.subject_maps);}
-      }}><option value={0}>Set up manually</option>{templates.map(row=><option key={row.id} value={row.id}>{row.name}</option>)}</select></label><Link to="/exams/templates">Manage exam templates</Link></div>
+      {createOnly&&<>
       <ExamForm
         form={form}
         setForm={setForm}

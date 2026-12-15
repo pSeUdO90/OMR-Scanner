@@ -2,6 +2,8 @@
 
 Web app for Gyana Vikash–style OMR evaluation: student roll import, subject mapping, layout selection, exam setup, scan upload, bubble scoring, and Right / Wrong / Left (RWL) results.
 
+Current workspace version: **v2026.015**. See the [complete release notes](docs/Release-2026.015.md) or the [revision history](CHANGELOG.md).
+
 ## Run locally
 
 ```bash
@@ -46,7 +48,7 @@ New-NetFirewallRule -DisplayName "OMR LAN $port" -Direction Inbound -Action Allo
 1. **Students** — add rows or upload an XLSX (`Roll No`, `Student Name`, `Gender`, `Class`, `Section`, `Session`).
 2. **Subjects** — add your subjects or choose **Edit** to change a name or code. Existing exam and syllabus links are kept.
 3. **Layouts** — create or import and save an OMR layout; keep bubbles clear of timing tracks and corner markers.
-4. **Exams** — name, date, type, duration, marking scheme (`+4/-1/0` by default), layout, and start–end question map per subject. In **Assignment**, check **Edit Test ID** to set a custom numeric ID for a new or draft exam.
+4. **Exams** — name, date, type, duration, [syllabus](docs/Exam-Syllabus.md), marking scheme (`+4/-1/0` by default), layout, and start–end question map per subject. In **Assignment**, check **Edit Test ID** to set a custom numeric ID for a new or draft exam.
 5. **Answer key** — choose answers using the layout's options, or import a string such as `ABCD` or `1234`, or a `question,answer` CSV.
 6. **Upload** scanned sheets, capture a stack with **Scan from Feeder**, or generate a sample filled sheet.
 7. **Evaluate** — timing-mark alignment, roll read, bubble fill, match to the student list.
@@ -75,7 +77,7 @@ Grayscale PNG storage is the default to preserve faint marks. **Black & white (s
 
 ### Teacher and student workflows
 
-- **Master → Teachers**: add teachers and assign them to whole classes or individual sections. The exam roster shows the active teachers for its class and sections. Teaching assignments and sign-in permissions are managed separately.
+- **Master → Teachers**: add [teacher profiles and logins](docs/Teacher-Profiles.md) and assign teachers to whole classes or individual sections. The exam roster shows the active teachers for its class and sections. Teaching assignments and sign-in permissions are managed separately.
 - **Exams → Assignment**: check one or more classes. You can also filter by sections and batch. Leaving all class boxes unchecked means all classes.
 - **Exams → Exam roster**: save the expected students from the exam’s selected classes, sections, and batch. Confirm genuine absences and review missing, duplicate, or out-of-roster scans before publishing. Until a roster is saved, existing exams keep their previous publish behavior.
 - **Evaluation**: review exceptions against the original scan and detected marks, and retry selected scans.
@@ -84,9 +86,17 @@ Grayscale PNG storage is the default to preserve faint marks. **Black & white (s
 
 For deployments using signed Windows device approval, see the [email approval setup](docs/Device-Approval.md).
 
+### IIT-JEE ADV marking
+
+Choose **Exams → Marking Scheme → IIT-JEE ADV** and an A–D layout. Assign a marking rule to each question range: single-correct, multiple-correct, numerical, or matching-list (one option for the matching combination). The ranges must cover the sheet exactly once. For the official 2026 sequence, load **Paper 1** on a 48-question layout or **Paper 2** on a 54-question layout. Each preset is one 180-mark paper, with three subjects in consecutive question blocks.
+
+- The defaults follow the official [2026 Paper 1](https://jeeadv.ac.in/documents/p1_english.pdf) and [Paper 2](https://jeeadv.ac.in/documents/p2_english.pdf): single-correct **+3/−1**, matching-list **+4/−1**, numerical **+4/0** (use **+2/0** where specified), and blank **0**. Set the multiple-correct penalty to **−2** for papers that use it, such as [2025 Paper 1](https://jeeadv.ac.in/past_qps/2025_1_English.pdf).
+- For multiple-correct questions, the exact correct set earns **+4**, a nonempty proper subset earns **+1**, **+2**, or **+3** for the selected correct options, and any wrong option triggers the section penalty. For example, with key `ABD`, `AB` earns **+2** while `AC` gets the penalty.
+- Enter or import a key as `question,answer` CSV, using `ABD` for multiple-correct, an exact value or inclusive `min:max` from the official key for numerical answers, and `GG` for grace. During scan review, transcribe numerical responses from the source sheet or explicitly confirm blanks. Letter bubbles do not capture handwritten numbers. Reports show partial credit separately and use the section maximums.
+
 ## Evaluation safeguards
 
-- Two marked options are invalid even when one mark is darker. Invalid responses receive the same marks as wrong answers.
+- Two marked options are invalid on single-select questions even when one mark is darker. Only multiple-correct sections read multiple options. Invalid responses receive the section's wrong-answer mark.
 - Unreadable roll positions display `?`. Automatic assignment requires an exact roll match, including leading zeros; use manual assignment when needed.
 - Draft answer keys may be partial. Evaluation and rescoring require an answer or an explicit grace decision for every question. Grace questions count toward the maximum score.
 - Malformed keys, invalid options, out-of-range questions, overlapping subject ranges, and invalid marking schemes are rejected.
@@ -114,3 +124,7 @@ Install dependencies with `npm ci`. Frontend and backend layout tests share `fro
 ## Import an existing OMR PDF
 
 Choose **OMR layouts → Import layout from PDF** to detect and edit measured bubble geometry, then save it directly to the layout library. In the PDF editor, set the answer options and grid typography in the inspector, or select individual text to edit its font and size. Exam-used layouts are saved as copies. Source and rebuilding instructions are in `frontend/pdf-layout-lab.README.md`; setup, Hostinger hosting and review steps are in [the PDF import guide](docs/PDF-Import-Guide.html). Compiled web files are included; no new backend package or database migration is required.
+
+## Student report and historical test marks
+
+Student profiles now include **Report & SWOT** and **Previous tests**. See [Student reports and historical marks](docs/Student-Reports.md) for evidence rules, teacher review, the parent summary and CSV/XLSX import format. Imported marks remain separate from official OMR results and question-level learning evidence.

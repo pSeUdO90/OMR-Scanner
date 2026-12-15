@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 from .academic import exam_classes
 from .models import Exam, ExamSheet, SheetQuestionResult, Student
 from .exam_validation import validate_key, validate_marking
+from .marking import max_marks, question_award, required_numeric, rules_for
 from .omr.processor import UNREADABLE_DIGIT
 
 
@@ -152,43 +153,42 @@ def score_sheet(
     *,
     alignment: dict | None = None,
 ) -> None:
-    validate_marking(exam.correct_marks, exam.wrong_marks, exam.unattempted_marks)
+    rules = rules_for(exam)
+    if not rules:
+        validate_marking(exam.correct_marks, exam.wrong_marks, exam.unattempted_marks)
     grace = grace_questions(exam)
-    key = validate_key(json.loads(exam.answer_key_json or "{}"), exam.layout, grace, complete=True)
+    key = validate_key(json.loads(exam.answer_key_json or "{}"), exam.layout, grace, complete=True, rules=rules)
+    numeric = sheet.numeric_responses or {}
+    if required_numeric(rules, grace) - numeric.keys():
+        raise ValueError("Enter or confirm blank for every numerical response before evaluating this sheet.")
+    if rules:
+        answers = {**answers, **{str(q): numeric.get(str(q), "") for q, rule in rules.items() if rule.kind == "numeric"}}
     sheet.answers_json = json.dumps(answers)
 
     db.query(SheetQuestionResult).filter(SheetQuestionResult.sheet_id == sheet.id).delete()
-    right = wrong = left = invalid = 0
+    counts = dict.fromkeys("RWLIP", 0)
     score = 0.0
-    max_score = exam.layout.total_questions * exam.correct_marks
+    max_score = max_marks(exam, rules=rules)
 
-    total_q = exam.layout.total_questions if exam.layout else max((int(k) for k in key), default=0)
-    grace = grace_questions(exam)
+    total_q = exam.layout.total_questions
+    options = set(exam.layout.options.upper())
     rows: list[dict] = []
     for q in range(1, total_q + 1):
         marked = (answers.get(str(q)) or "").strip().upper()
         correct = (key.get(str(q)) or "").strip().upper()
         mapping = subject_for_question(exam, q)
-        if q in grace:
-            rwl = "R"
-            right += 1
-            score += exam.correct_marks
-        elif marked in ("", None):
-            rwl = "L"
-            left += 1
-            score += exam.unattempted_marks
-        elif marked == "MULTI" or marked not in set(exam.layout.options.upper()):
-            rwl = "I"
-            invalid += 1
-            score += exam.wrong_marks
-        elif correct and marked == correct:
-            rwl = "R"
-            right += 1
-            score += exam.correct_marks
+        if rules:
+            rwl, awarded = question_award(rules[q], marked, correct, grace=q in grace)
+        elif q in grace or (marked in options and marked == correct):
+            rwl, awarded = "R", exam.correct_marks
+        elif not marked:
+            rwl, awarded = "L", exam.unattempted_marks
+        elif marked not in options:
+            rwl, awarded = "I", exam.wrong_marks
         else:
-            rwl = "W"
-            wrong += 1
-            score += exam.wrong_marks
+            rwl, awarded = "W", exam.wrong_marks
+        counts[rwl] += 1
+        score += awarded
         rows.append(
             {
                 "sheet_id": sheet.id,
@@ -204,10 +204,11 @@ def score_sheet(
     if rows:
         db.execute(insert(SheetQuestionResult), rows)
 
-    sheet.right_count = right
-    sheet.wrong_count = wrong
-    sheet.left_count = left
-    sheet.invalid_count = invalid
+    sheet.right_count = counts["R"]
+    sheet.wrong_count = counts["W"]
+    sheet.left_count = counts["L"]
+    sheet.invalid_count = counts["I"]
+    sheet.partial_count = counts["P"]
     sheet.raw_score = round(score, 2)
     sheet.max_score = round(max_score, 2)
     if alignment is not None:
@@ -232,10 +233,23 @@ def score_sheet(
 
 
 def rescore_stored_sheets(db: Session, exam: Exam) -> None:
+    rules = rules_for(exam)
+    required = required_numeric(rules, grace_questions(exam))
     for sheet in exam.sheets:
         if sheet.status not in ("evaluated", "unmatched"):
             continue
         answers = json.loads(sheet.answers_json or "{}")
+        if rules and not answers:
+            continue
+        if required - (sheet.numeric_responses or {}).keys():
+            # Removing numerical grace can make a previously scored scan incomplete.
+            db.query(SheetQuestionResult).filter_by(sheet_id=sheet.id).delete()
+            sheet.raw_score = sheet.max_score = 0
+            sheet.right_count = sheet.wrong_count = sheet.left_count = sheet.invalid_count = sheet.partial_count = 0
+            sheet.answers_json = "{}"
+            sheet.status = "uploaded"
+            sheet.error_message = "Confirm the newly required numerical responses and evaluate this scan again."
+            continue
         try:
             alignment = json.loads(sheet.alignment_json or "{}") or None
         except ValueError:
@@ -243,16 +257,22 @@ def rescore_stored_sheets(db: Session, exam: Exam) -> None:
         score_sheet(db, exam, sheet, answers, sheet.detected_roll, alignment=alignment)
 
 
-def rwl_bucket(rows: list[SheetQuestionResult], exam: Exam, name: str, subject_id, start_q: int, end_q: int) -> dict:
-    tally = {"R": 0, "W": 0, "L": 0, "I": 0}
+def rwl_bucket(rows: list[SheetQuestionResult], exam: Exam, name: str, subject_id, start_q: int, end_q: int, *, rules=None, grace=None) -> dict:
+    tally = dict.fromkeys("RWLIP", 0)
     for row in rows:
         if row.rwl in tally:
             tally[row.rwl] += 1
     right, wrong, left, invalid = tally["R"], tally["W"], tally["L"], tally["I"]
     total = len(rows)
-    attempted = right + wrong + invalid
-    score = right * exam.correct_marks + wrong * exam.wrong_marks + left * exam.unattempted_marks + invalid * exam.wrong_marks
-    max_score = total * exam.correct_marks
+    attempted = right + wrong + invalid + tally["P"]
+    rules = rules_for(exam) if rules is None else rules
+    if rules:
+        grace = grace_questions(exam) if grace is None else grace
+        score = sum(question_award(rules[row.question_no], row.marked, row.correct, grace=row.question_no in grace)[1] for row in rows)
+        max_score = sum(rules[row.question_no].correct_marks for row in rows)
+    else:
+        score = right * exam.correct_marks + wrong * exam.wrong_marks + left * exam.unattempted_marks + invalid * exam.wrong_marks
+        max_score = total * exam.correct_marks
     accuracy = (right / attempted * 100) if attempted else 0.0
     return {
         "subject_id": subject_id,
@@ -263,6 +283,7 @@ def rwl_bucket(rows: list[SheetQuestionResult], exam: Exam, name: str, subject_i
         "wrong": wrong,
         "left": left,
         "invalid": invalid,
+        "partial": tally["P"],
         "attempted": attempted,
         "total": total,
         "accuracy": round(accuracy, 2),
@@ -298,6 +319,8 @@ def build_analytics(exam: Exam) -> dict:
     results = []
     mappings = sorted(exam.subject_maps, key=lambda m: m.start_q)
     slots = _mapping_slots(mappings)
+    rules = rules_for(exam)
+    grace = grace_questions(exam) if rules else set()
     for sheet in sheets:
         student = sheet.student
         subjects = []
@@ -311,9 +334,10 @@ def build_analytics(exam: Exam) -> dict:
                     mapping.subject_id,
                     mapping.start_q,
                     mapping.end_q,
+                    rules=rules, grace=grace,
                 )
             )
-        overall = rwl_bucket(qrows, exam, "Overall", None, 1, exam.layout.total_questions)
+        overall = rwl_bucket(qrows, exam, "Overall", None, 1, exam.layout.total_questions, rules=rules, grace=grace)
         pct = (sheet.raw_score / sheet.max_score * 100) if sheet.max_score else 0
         results.append(
             {
@@ -326,6 +350,7 @@ def build_analytics(exam: Exam) -> dict:
                 "wrong": sheet.wrong_count,
                 "left": sheet.left_count,
                 "invalid": sheet.invalid_count,
+                "partial": sheet.partial_count or 0,
                 "score": sheet.raw_score,
                 "max_score": sheet.max_score,
                 "percentage": round(pct, 2),
@@ -341,14 +366,14 @@ def build_analytics(exam: Exam) -> dict:
     appeared = len(results)
     scores = [r["score"] for r in results]
     all_rows = [q for s in sheets for q in s.question_results]
-    overall = rwl_bucket(all_rows, exam, "Overall", None, 1, exam.layout.total_questions if exam.layout else 0)
+    overall = rwl_bucket(all_rows, exam, "Overall", None, 1, exam.layout.total_questions if exam.layout else 0, rules=rules, grace=grace)
     subject_stats = []
     for mapping, subset in zip(mappings, _split_by_mapping(all_rows, mappings, slots)):
         subject_stats.append(
-            rwl_bucket(subset, exam, mapping.subject.name, mapping.subject_id, mapping.start_q, mapping.end_q)
+            rwl_bucket(subset, exam, mapping.subject.name, mapping.subject_id, mapping.start_q, mapping.end_q, rules=rules, grace=grace)
         )
 
-    item = defaultdict(lambda: {"R": 0, "W": 0, "L": 0, "I": 0, "correct": ""})
+    item = defaultdict(lambda: {"R": 0, "W": 0, "L": 0, "I": 0, "P": 0, "correct": ""})
     for row in all_rows:
         item[row.question_no][row.rwl] += 1
         item[row.question_no]["correct"] = row.correct
@@ -360,6 +385,7 @@ def build_analytics(exam: Exam) -> dict:
             "wrong": data["W"],
             "left": data["L"],
             "invalid": data["I"],
+            "partial": data["P"],
             "difficulty": round(1 - (data["R"] / max(appeared, 1)), 3),
         }
         for q, data in sorted(item.items())
@@ -371,6 +397,7 @@ def build_analytics(exam: Exam) -> dict:
     return {
         "exam_id": exam.id,
         "exam_name": exam.name,
+        "marking_scheme": getattr(exam, "marking_scheme", None) or "standard",
         "published": exam.status == "published",
         "excluded_sheets": len(exam.sheets) - len(sheets),
         "appeared": appeared,

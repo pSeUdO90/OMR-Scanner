@@ -139,3 +139,10 @@ operations so a site can skip intermediate database versions. For layouts, use
 complete exported OMR Studio document in `studio`. Use a new component version
 for every change; each payload must be at most 512 KiB. Keep school data and
 activation files out of the update repository.
+
+When LAN hosting is configured but no active Private-network IPv4 address is available, the desktop launcher starts OMR on localhost only. It leaves Windows network profiles, firewall rules and LAN configuration files unchanged. Restart on an available Private network to resume LAN hosting.
+
+
+## Local version policy
+
+Keep unpublished local changes under 2026.015. Increase the version only when publishing a new online release, as requested by the software owner.

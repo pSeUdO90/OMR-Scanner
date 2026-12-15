@@ -1,0 +1,72 @@
+import base64,hashlib,hmac,json
+import pytest
+from fastapi.testclient import TestClient as RawClient
+from conftest import TestClient
+from app.main import app
+from app.database import SessionLocal
+from app import online_tagging as service
+
+def test_catalog_contains_no_students_marks_accounts_or_keys():
+    client=TestClient(app)
+    from test_exam_syllabus_selection import make_layout
+    layout=make_layout(client)
+    subject=client.post('/api/subjects',json={'name':'Online export physics','code':'OEP'}).json()
+    syllabus=client.post('/api/syllabus/curricula',json={'name':'Online export syllabus','version':'2026'}).json()
+    chapter=client.post(f'/api/syllabus/curricula/{syllabus["id"]}/nodes',json={'name':'Measurements','subject_id':subject['id']}).json()
+    topic=client.post(f'/api/syllabus/curricula/{syllabus["id"]}/nodes',json={'name':'SI units','subject_id':subject['id'],'parent_id':chapter['id']}).json()
+    response=client.post('/api/exams',json={'name':'Export exam','exam_date':'2026-12-14','layout_id':layout['id'],'syllabus_id':syllabus['id'],'subject_maps':[{'subject_id':subject['id'],'start_q':1,'end_q':2}],'answer_key':{'1':'A'}})
+    assert response.status_code==200,response.text
+    with SessionLocal() as db:catalog=service.build_catalog(db)
+    exported=next(e for e in catalog['exams'] if e['id']==response.json()['id'])
+    assert exported['name']=='Export exam' and exported['syllabus_id']==syllabus['id']
+    nodes=next(c for c in catalog['syllabi'] if c['id']==syllabus['id'])['nodes']
+    assert next(n for n in nodes if n['id']==topic['id'])['parent_id']==chapter['id']
+    assert set(catalog)=={'schema','subjects','syllabi','exams'}
+    for exam in catalog['exams']:
+        assert set(exam)=={'id','name','exam_date','status','total_questions','syllabus_id','subject_maps','assigned_teacher_emails'}
+    for syllabus in catalog['syllabi']:
+        assert 'nodes' in syllabus
+        for node in syllabus['nodes']:assert 'parent_id' in node and 'path' in node
+
+def test_publishing_secret_stays_private_and_blank_keeps_saved_value(tmp_path,monkeypatch):
+    monkeypatch.setattr(service,'CONFIG_PATH',tmp_path/'private/config.json')
+    client=TestClient(app);url='https://omr.jeeneetprep.in/publish.php';secret='p'*64
+    saved=client.put('/api/online-tagging/config',json={'url':url,'publish_secret':secret})
+    assert saved.status_code==200,saved.text
+    read=client.get('/api/online-tagging/config');assert read.json()['configured'] and secret not in read.text
+    assert client.put('/api/online-tagging/config',json={'url':url,'publish_secret':''}).status_code==200
+    assert service.read_config()['publish_secret']==secret
+    assert client.put('/api/online-tagging/config',json={'url':'http://evil.example/','publish_secret':secret}).status_code==400
+    assert RawClient(app).post('/api/online-tagging/push',json={}).status_code==401
+
+def test_signature_matches_relay_protocol():
+    body=service.sign({'action':'publish_catalog','catalog':{'name':'Unicode Physics Î”'}},'s'*64,timestamp=123)
+    assert json.loads(base64.b64decode(body['payload']))['catalog']['name']=='Unicode Physics Î”'
+    assert body['signature']==hmac.new(('s'*64).encode(),('123.'+body['payload']).encode(),hashlib.sha256).hexdigest()
+
+def test_unconfigured_push_fails_without_touching_database(tmp_path,monkeypatch):
+    monkeypatch.setattr(service,'CONFIG_PATH',tmp_path/'missing.json')
+    client=TestClient(app);response=client.post('/api/online-tagging/push',json={})
+    assert response.status_code==400 and 'Configure' in response.text
+
+
+def test_push_sends_only_signed_catalog_and_does_not_follow_foreign_redirect(tmp_path,monkeypatch):
+    import httpx
+    monkeypatch.setattr(service,'CONFIG_PATH',tmp_path/'private/config.json')
+    service.save_config('https://omr.jeeneetprep.in/publish.php','p'*64)
+    sent=[]
+    class Remote:
+        def __init__(self,**kwargs):pass
+        def __enter__(self):return self
+        def __exit__(self,*args):pass
+        def post(self,url,json):
+            sent.append(json)
+            return httpx.Response(302,headers={'location':'https://evil.invalid/collect'},request=httpx.Request('POST',url))
+        def get(self,url):raise AssertionError('Foreign redirect must not be requested')
+    monkeypatch.setattr(service.httpx,'Client',Remote)
+    with SessionLocal() as db:
+        from fastapi import HTTPException
+        with pytest.raises(HTTPException) as error:service.push_catalog(db)
+        assert error.value.status_code==502
+    payload=json.loads(base64.b64decode(sent[0]['payload']))
+    assert payload['action']=='publish_catalog' and set(payload['catalog'])=={'schema','subjects','exams','syllabi'}

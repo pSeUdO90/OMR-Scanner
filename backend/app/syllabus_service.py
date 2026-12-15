@@ -1,5 +1,6 @@
 from __future__ import annotations
 import csv
+import hashlib
 from io import BytesIO, StringIO
 import json
 import unicodedata
@@ -16,9 +17,10 @@ def norm(value):
 
 
 def clean_name(value):
+    has_reserved_character=any(c in value for c in ('|','\x00','\x1f'))
     value=' '.join(value.split())
-    if not value or len(value)>160 or any(c in value for c in ('>','|','\x00','\x1f')):
-        raise HTTPException(400,'Use a name of 1–160 characters without > or |.')
+    if not value or len(value)>160 or has_reserved_character:
+        raise HTTPException(400,'Use a name of 1–160 characters without vertical bars (|) or reserved control characters.')
     return value
 
 
@@ -26,6 +28,17 @@ def curriculum(db, curriculum_id):
     row=db.get(Curriculum,curriculum_id)
     if not row:raise HTTPException(404,'Syllabus not found')
     return row
+
+
+def chapter_key(name, class_name='', branch='', unit=''):
+    if not any((class_name, branch, unit)):
+        return norm(name)
+    context='\x1f'.join(map(norm,[class_name,branch,unit,name]))
+    return norm(name)[:100]+'\x1f'+hashlib.sha256(context.encode()).hexdigest()
+
+
+def path_parts(subject, class_name, branch, unit, names):
+    return [subject]+([f'Class {class_name}'] if class_name else [])+([branch] if branch else [])+([unit] if unit else [])+names
 
 
 def catalog(db:Session,curriculum_id:int, *, subject_id:int|None=None):
@@ -42,15 +55,17 @@ def catalog(db:Session,curriculum_id:int, *, subject_id:int|None=None):
             p=by_id.get(parent)
             if p is None or len(chain)>3:raise HTTPException(409,'Syllabus hierarchy requires repair')
             chain.insert(0,p);parent=p.parent_id
-        parts=[subjects.get(n.subject_id,'Unknown subject')]+[p.name for p in chain]
+        chapter=chain[0]
+        parts=path_parts(subjects.get(n.subject_id,'Unknown subject'),chapter.class_name,chapter.branch,chapter.unit,[p.name for p in chain])
         result.append({'id':n.id,'curriculum_id':c.id,'subject_id':n.subject_id,'subject_name':parts[0],
+                       'class_name':chapter.class_name,'branch':chapter.branch,'unit':chapter.unit,
                        'parent_id':n.parent_id,'level':n.level,'name':n.name,'description':n.description,
                        'archived':n.archived,'effective_archived':c.archived or any(p.archived for p in chain),
                        'path':' > '.join(parts),'ancestors':[p.id for p in chain[:-1]]})
     return sorted(result,key=lambda n:norm(n['path']))
 
 
-def read_table(filename,data,required,max_rows=5000):
+def read_table(filename,data,required,max_rows=5000,*,sheet_name=None,aliases=None):
     if not data or len(data)>5_000_000:raise HTTPException(400,'Upload a CSV or XLSX file no larger than 5 MB.')
     try:
         if filename.lower().endswith('.xlsx'):
@@ -58,7 +73,7 @@ def read_table(filename,data,required,max_rows=5000):
                 if sum(x.file_size for x in archive.infolist())>30_000_000:raise ValueError('Workbook is too large')
             wb=load_workbook(BytesIO(data),read_only=True,data_only=False)
             try:
-                sheet=wb.worksheets[0]
+                sheet=wb[sheet_name] if sheet_name and sheet_name in wb.sheetnames else wb.worksheets[0]
                 rows=[]
                 for cells in sheet.iter_rows():
                     if len(rows)>max_rows:raise ValueError('Too many rows')
@@ -69,7 +84,7 @@ def read_table(filename,data,required,max_rows=5000):
             rows=list(csv.reader(StringIO(data.decode('utf-8-sig'))))
         else:raise ValueError('Use a .csv or .xlsx file')
         if not rows:raise ValueError('The file is empty')
-        headers=[norm(h) for h in rows[0]]
+        headers=[(aliases or {}).get(norm(h),norm(h)) for h in rows[0]]
         if len(set(headers))!=len(headers):raise ValueError('Column headings must be unique')
         if not set(required).issubset(headers):raise ValueError('Required columns: '+', '.join(required))
         if len(rows)>max_rows+1:raise ValueError(f'Maximum {max_rows} rows per import')
@@ -84,8 +99,8 @@ def read_table(filename,data,required,max_rows=5000):
     except Exception as exc:raise HTTPException(400,f'Could not import file: {exc}') from exc
 
 
-def workbook(headers,rows,catalog_rows=None):
-    wb=Workbook();ws=wb.active;ws.title='Data';ws.append(headers)
+def workbook(headers,rows,catalog_rows=None,*,sheet_name="Data"):
+    wb=Workbook();ws=wb.active;ws.title=sheet_name;ws.append(headers)
     def append(sheet,row):
         sheet.append(row)
         for cell in sheet[sheet.max_row]:

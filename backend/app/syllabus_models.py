@@ -28,6 +28,9 @@ class SyllabusNode(Base):
     name: Mapped[str] = mapped_column(String(160))
     name_key: Mapped[str] = mapped_column(String(200))
     description: Mapped[str] = mapped_column(Text, default='')
+    class_name: Mapped[str] = mapped_column(String(40), default='')
+    branch: Mapped[str] = mapped_column(String(160), default='')
+    unit: Mapped[str] = mapped_column(String(80), default='')
     archived: Mapped[bool] = mapped_column(Boolean, default=False)
 
 

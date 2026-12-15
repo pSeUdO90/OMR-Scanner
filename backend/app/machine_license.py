@@ -51,7 +51,17 @@ def physical_macs(force=False):
         if not force and time.monotonic()-_hardware_cache[0]<60 and _hardware_cache[1]:
             return _hardware_cache[1]
         if os.name!='nt':
-            raise LicenseError('This OMR distribution requires Windows hardware identification.')
+            from .hosting_config import hosted
+            if not hosted():
+                raise LicenseError('This OMR distribution requires Windows hardware identification.')
+            found=set()
+            for interface in Path('/sys/class/net').glob('*'):
+                if interface.name=='lo':continue
+                try:found.add(normalize((interface/'address').read_text().strip()))
+                except (OSError,ValueError):continue
+            if not found:raise LicenseError('Cannot read this server network identity. No access was granted.')
+            _hardware_cache=(time.monotonic(),frozenset(found))
+            return _hardware_cache[1]
         code=("$ErrorActionPreference='Stop'; @(Get-NetAdapter -Physical -IncludeHidden | "
               "Select-Object PermanentAddress,MacAddress) | ConvertTo-Json -Compress")
         try:

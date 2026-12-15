@@ -11,6 +11,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session, aliased
 
 from ..database import get_db
+from ..marking import question_award, rules_for
 from ..models import AppUser, Exam, ExamSheet, OmrLayout, SheetQuestionResult, Student, Subject
 from ..permissions import user_can
 from ..profile_models import CohortSnapshot
@@ -21,9 +22,9 @@ from ..syllabus_service import catalog, mapping_rows
 
 router = APIRouter(prefix="/api/exams", tags=["student-scorecards"])
 
-AnswerOutcome = Literal["right", "wrong", "blank", "invalid"]
-QuestionOutcome = Literal["right", "wrong", "blank", "invalid", "grace"]
-OUTCOMES: dict[str, AnswerOutcome] = {"R": "right", "W": "wrong", "L": "blank", "I": "invalid"}
+AnswerOutcome = Literal["right", "wrong", "blank", "invalid", "partial"]
+QuestionOutcome = Literal["right", "wrong", "blank", "invalid", "partial", "grace"]
+OUTCOMES: dict[str, AnswerOutcome] = {"R": "right", "W": "wrong", "L": "blank", "I": "invalid", "P": "partial"}
 RecordId = Annotated[int, Path(gt=0, le=2**63 - 1)]
 
 
@@ -47,12 +48,13 @@ class Evidence(BaseModel):
     wrong: int
     blank: int
     invalid: int
+    partial: int = 0
     total: int
     valid_accuracy: float | None
 
 
 class ScoreBreakdown(Evidence):
-    # Total includes grace; the four answer buckets and valid accuracy do not.
+    # Total includes grace; the answer buckets and valid accuracy do not.
     grace: int
     score: float
     max_score: float
@@ -87,6 +89,7 @@ class TopicEvidence(Concept):
 class RevisionPriority(Concept):
     wrong_questions: list[int]
     blank_questions: list[int]
+    partial_questions: list[int] | None = None
     direct_questions: int
 
 
@@ -103,12 +106,14 @@ class StudentScorecard(BaseModel):
     revision_priorities: list[RevisionPriority]
 
 
-def _counts(questions: list[Question]) -> dict:
+def _counts(questions: list[Question], *, advanced: bool) -> dict:
     counts = dict.fromkeys(OUTCOMES.values(), 0)
     for q in questions:
         if q.outcome != "grace":
             counts[q.outcome] += 1
-    valid = counts["right"] + counts["wrong"]
+    valid = counts["right"] + counts["wrong"] + counts["partial"]
+    if not advanced:
+        counts.pop("partial")
     return {
         **counts,
         "total": len(questions),
@@ -116,9 +121,9 @@ def _counts(questions: list[Question]) -> dict:
     }
 
 
-def _breakdown(questions: list[Question], *, score: float, max_score: float) -> ScoreBreakdown:
+def _breakdown(questions: list[Question], *, score: float, max_score: float, advanced: bool) -> ScoreBreakdown:
     return ScoreBreakdown(
-        **_counts(questions),
+        **_counts(questions, advanced=advanced),
         grace=sum(q.outcome == "grace" for q in questions),
         score=score,
         max_score=max_score,
@@ -143,10 +148,11 @@ def _concepts_for_exam(db: Session, exam_id: int) -> tuple[dict[int, list[int]],
 
 
 def _revision_key(priority: RevisionPriority) -> tuple:
-    return (-len(priority.wrong_questions), -len(priority.blank_questions), priority.path, priority.id)
+    return (-len(priority.wrong_questions), -len(priority.blank_questions),
+            -len(priority.partial_questions or []), priority.path, priority.id)
 
 
-def _topic_report(questions: list[Question], active: set[int]) -> tuple[list[TopicEvidence], list[RevisionPriority]]:
+def _topic_report(questions: list[Question], active: set[int], *, advanced: bool) -> tuple[list[TopicEvidence], list[RevisionPriority]]:
     direct = defaultdict(list)
     linked = defaultdict(list)
     included = {}
@@ -163,24 +169,26 @@ def _topic_report(questions: list[Question], active: set[int]) -> tuple[list[Top
         evidence.append(TopicEvidence(
             id=concept.id,
             path=concept.path,
-            direct=Evidence(**_counts(own)),
-            linked=Evidence(**_counts(linked[concept.id])),
+            direct=Evidence(**_counts(own, advanced=advanced)),
+            linked=Evidence(**_counts(linked[concept.id], advanced=advanced)),
         ))
         wrong = [q.question_no for q in own if q.outcome == "wrong"]
         blank = [q.question_no for q in own if q.outcome == "blank"]
+        partial = [q.question_no for q in own if q.outcome == "partial"]
         # A shared or invalid answer never singles out a concept for revision.
-        if concept.id in active and (wrong or blank):
+        if concept.id in active and (wrong or blank or partial):
             priorities.append(RevisionPriority(
                 id=concept.id,
                 path=concept.path,
                 wrong_questions=wrong,
                 blank_questions=blank,
                 direct_questions=len(own),
+                **({"partial_questions": partial} if advanced else {}),
             ))
     return evidence, sorted(priorities, key=_revision_key)[:5]
 
 
-@router.get("/{exam_id}/scorecards/{sheet_id}", response_model=StudentScorecard)
+@router.get("/{exam_id}/scorecards/{sheet_id}", response_model=StudentScorecard, response_model_exclude_unset=True)
 def get_student_scorecard(
     exam_id: RecordId,
     sheet_id: RecordId,
@@ -234,9 +242,11 @@ def get_student_scorecard(
         raise HTTPException(409, unavailable)
     try:
         grace = grace_questions(exam)
+        rules = rules_for(exam)
     except (ValueError, TypeError, AttributeError) as exc:
         raise HTTPException(409, unavailable) from exc
-    if any(row.rwl not in OUTCOMES for row, _ in answer_rows):
+    advanced = bool(rules)
+    if any(row.rwl not in OUTCOMES or (row.rwl == "P" and not advanced) for row, _ in answer_rows):
         raise HTTPException(409, unavailable)
 
     links_by_question, concepts, active = _concepts_for_exam(db, exam_id)
@@ -250,7 +260,17 @@ def get_student_scorecard(
         "grace": exam.correct_marks,
     }
     for row, subject_name in answer_rows:
-        outcome = "grace" if row.question_no in grace else OUTCOMES[row.rwl]
+        is_grace = row.question_no in grace
+        outcome = "grace" if is_grace else OUTCOMES[row.rwl]
+        if advanced:
+            try:
+                status, award = question_award(rules[row.question_no], row.marked or "", row.correct or "", grace=is_grace)
+            except (ValueError, TypeError, KeyError) as exc:
+                raise HTTPException(409, unavailable) from exc
+            if status != row.rwl:
+                raise HTTPException(409, unavailable)
+        else:
+            award = marks[outcome]
         subject_name = subject_name or ("Unassigned" if row.subject_id is None else "Unknown subject")
         node_ids = links_by_question.get(row.question_no, []) if outcome != "grace" else []
         mapped = [concepts[node_id] for node_id in node_ids if node_id in concepts]
@@ -260,14 +280,14 @@ def get_student_scorecard(
             marked=row.marked or None,
             correct=row.correct if row.correct and row.correct != "GG" else None,
             outcome=outcome,
-            marks=marks[outcome],
+            marks=award,
             concepts=mapped,
             evidence_type=("linked" if len(node_ids) > 1 else "direct") if mapped else None,
         )
         questions.append(question)
         subjects.setdefault((row.subject_id, subject_name), []).append(question)
 
-    topic_rows, priorities = _topic_report(questions, active)
+    topic_rows, priorities = _topic_report(questions, active, advanced=advanced)
     enrolment = snapshot or student
     percentage = sheet.raw_score / sheet.max_score * 100 if sheet.max_score else None
     response.headers["Cache-Control"] = "private, no-store"
@@ -278,15 +298,17 @@ def get_student_scorecard(
             section=enrolment.section, session=enrolment.session,
         ),
         sheet_id=sheet.id,
-        overall=_breakdown(questions, score=sheet.raw_score, max_score=sheet.max_score),
+        overall=_breakdown(questions, score=sheet.raw_score, max_score=sheet.max_score, advanced=advanced),
         percentage=round(percentage, 2) if percentage is not None and isfinite(percentage) else None,
         subjects=[
             SubjectBreakdown(
                 subject_id=subject_id, subject_name=name,
                 **_breakdown(
                     subset, score=round(sum(q.marks for q in subset), 2),
-                    max_score=round(len(subset) * exam.correct_marks, 2),
-                ).model_dump(),
+                    max_score=round(sum(rules[q.question_no].correct_marks for q in subset) if advanced
+                                    else len(subset) * exam.correct_marks, 2),
+                    advanced=advanced,
+                ).model_dump(exclude_unset=True),
             )
             for (subject_id, name), subset in subjects.items()
         ],

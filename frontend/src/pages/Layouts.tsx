@@ -5,6 +5,7 @@ import { DeleteButton, EditLink } from "../components/ActionButtons";
 import { BulkBar } from "../components/BulkSelect";
 import { useConfirm } from "../components/ConfirmProvider";
 import PageTitle from "../components/PageTitle";
+import { UploadBar, useUpload } from "../components/TaskProgress";
 
 export default function Layouts() {
   const [rows, setRows] = useState<Layout[]>([]);
@@ -12,6 +13,7 @@ export default function Layouts() {
   const [msg, setMsg] = useState("");
   const [selected, setSelected] = useState<Set<number>>(new Set());
   const confirm = useConfirm();
+  const upload = useUpload();
 
   const load = () => {
     api.get("/api/layouts").then((list) => setRows(list as Layout[]));
@@ -53,7 +55,7 @@ export default function Layouts() {
       <PageTitle icon="layouts" subtitle="Create and edit sheets in A4 OMR Studio. Saved sheets appear below.">
         OMR layouts
       </PageTitle>
-      <p className="card">
+      <div className="card">
         <Link className="btn-view" to="/layouts/studio">Open A4 OMR Studio</Link>
         <Link className="btn-view" style={{ marginLeft: "0.6rem" }} to="/layouts/pdf-import">Import layout from PDF</Link>
         <label className="btn-view" style={{ marginLeft: "0.6rem", cursor: "pointer" }}>
@@ -61,6 +63,7 @@ export default function Layouts() {
           <input
             type="file"
             accept="application/json,.json"
+            disabled={Boolean(upload.progress)}
             hidden
             onChange={async (e) => {
               const file = e.target.files?.[0];
@@ -70,7 +73,7 @@ export default function Layouts() {
               try {
                 const body = new FormData();
                 body.append("file", file);
-                const created = await api.post("/api/layouts/studio/import", body) as Layout;
+                const created = await upload.send<Layout>("/api/layouts/studio/import", body);
                 setMsg(`Imported “${created.name}”.`);
                 load();
               } catch (error) {
@@ -80,7 +83,8 @@ export default function Layouts() {
           />
         </label>
         <span className="muted"> Design, print, export JSON, import a saved OMR JSON, and save to this list.</span>
-      </p>
+        <UploadBar progress={upload.progress} label="Uploading OMR layout" processing="Validating and importing the layout…" />
+      </div>
       {msg && <p>{msg}</p>}
       {err && <p className="error">{err}</p>}
       <div className="card">

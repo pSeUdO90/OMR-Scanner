@@ -9,6 +9,7 @@ type Evidence = {
   wrong: number;
   blank: number;
   invalid: number;
+  partial?: number;
   total: number;
   valid_accuracy: number | null;
 };
@@ -16,7 +17,7 @@ type Evidence = {
 type ScoreBreakdown = Evidence & { grace: number; score: number; max_score: number };
 type SubjectBreakdown = ScoreBreakdown & { subject_id: number | null; subject_name: string };
 type Concept = { id: number; path: string };
-type Outcome = "right" | "wrong" | "blank" | "invalid" | "grace";
+type Outcome = "right" | "wrong" | "blank" | "invalid" | "partial" | "grace";
 type Question = {
   question_no: number;
   subject_name: string;
@@ -37,7 +38,7 @@ type Scorecard = {
   questions: Question[];
   mapped_questions: number;
   topics: (Concept & { direct: Evidence; linked: Evidence })[];
-  revision_priorities: (Concept & { wrong_questions: number[]; blank_questions: number[]; direct_questions: number })[];
+  revision_priorities: (Concept & { wrong_questions: number[]; blank_questions: number[]; partial_questions?: number[]; direct_questions: number })[];
 };
 
 const outcomes: Record<Outcome, string> = {
@@ -45,17 +46,19 @@ const outcomes: Record<Outcome, string> = {
   wrong: "Wrong",
   blank: "Blank",
   invalid: "Invalid",
+  partial: "Partial credit",
   grace: "Grace awarded",
 };
 
 const percentage = (value: number | null) => value === null ? "—" : `${value}%`;
 const displayMarked = (value: string | null) => value === "MULTI" ? "Multiple marks" : value || "Blank";
 
-function SubjectRow({ name, result }: { name: string; result: ScoreBreakdown }) {
+function SubjectRow({ name, result, advanced }: { name: string; result: ScoreBreakdown; advanced: boolean }) {
   return (
     <tr>
       <th scope="row">{name}</th>
       <td>{result.right}</td><td>{result.wrong}</td><td>{result.blank}</td><td>{result.invalid}</td>
+      {advanced && <td>{result.partial ?? 0}</td>}
       <td>{result.grace}</td><td>{result.score} / {result.max_score}</td>
       <td>{percentage(result.valid_accuracy)}</td>
     </tr>
@@ -68,17 +71,17 @@ function TopicCell({ evidence }: { evidence: Evidence }) {
     <td>
       <strong>{evidence.total} {evidence.total === 1 ? "question" : "questions"}</strong>
       <br />{evidence.right} right · {evidence.wrong} wrong · {evidence.blank} blank · {evidence.invalid} invalid
+      {evidence.partial !== undefined && <> · {evidence.partial} partial</>}
       {evidence.valid_accuracy !== null && <><br />{percentage(evidence.valid_accuracy)} valid-answer accuracy</>}
     </td>
   );
 }
 
-function Questions({ questions }: { questions: Question[] }) {
+function QuestionTable({ questions }: { questions: Question[] }) {
   return (
-    <section aria-labelledby="scorecard-questions">
-      <h3 id="scorecard-questions">Question review</h3>
+    <section className="subject-question-table">
       <div className="table-scroll">
-        <table className="scorecard-questions" aria-labelledby="scorecard-questions">
+        <table className="scorecard-questions">
           <thead>
             <tr>
               <th scope="col">Q</th><th scope="col">Subject</th><th scope="col">Your mark</th>
@@ -106,8 +109,15 @@ function Questions({ questions }: { questions: Question[] }) {
   );
 }
 
+function Questions({questions}:{questions:Question[]}){
+  const groups=new Map<string,Question[]>();
+  for(const q of questions){const name=q.subject_name||'Unassigned';groups.set(name,[...(groups.get(name)||[]),q]);}
+  return <section><h3>Question review by subject</h3>{[...groups].map(([name,rows],i)=><details className="subject-question-review" key={name} open={i===0}><summary>{name} · {rows.length} questions</summary><QuestionTable questions={rows}/></details>)}</section>;
+}
+
 function ScorecardDocument({ data }: { data: Scorecard }) {
   const { exam, student, overall, subjects, topics, revision_priorities, questions } = data;
+  const advanced = overall.partial !== undefined;
   const classSection = [student.class_name && `Class ${student.class_name}`, student.section && `Section ${student.section}`].filter(Boolean).join(" · ");
   return (
     <article className="card student-scorecard-document" aria-label="Student scorecard">
@@ -128,18 +138,18 @@ function ScorecardDocument({ data }: { data: Scorecard }) {
 
       <section aria-labelledby="scorecard-breakdown">
         <h3 id="scorecard-breakdown">Subject breakdown</h3>
-        <p>Grace is included in marks but counted separately from correct answers. Accuracy is right ÷ (right + wrong); blanks, invalid marks and grace are excluded.</p>
+        <p>Grace is included in marks but counted separately from correct answers. Accuracy is {advanced ? "right ÷ (right + wrong + partial)" : "right ÷ (right + wrong)"}; blanks, invalid marks and grace are excluded.</p>
         <div className="table-scroll">
           <table aria-labelledby="scorecard-breakdown">
             <thead>
               <tr>
                 <th scope="col">Subject</th><th scope="col">Right</th><th scope="col">Wrong</th><th scope="col">Blank</th>
-                <th scope="col">Invalid</th><th scope="col">Grace</th><th scope="col">Score</th><th scope="col">Accuracy</th>
+                <th scope="col">Invalid</th>{advanced && <th scope="col">Partial</th>}<th scope="col">Grace</th><th scope="col">Score</th><th scope="col">Accuracy</th>
               </tr>
             </thead>
             <tbody>
-              <SubjectRow name="Overall" result={overall} />
-              {subjects.map(subject => <SubjectRow key={subject.subject_id ?? "unassigned"} name={subject.subject_name} result={subject} />)}
+              <SubjectRow name="Overall" result={overall} advanced={advanced} />
+              {subjects.map(subject => <SubjectRow key={subject.subject_id ?? "unassigned"} name={subject.subject_name} result={subject} advanced={advanced} />)}
             </tbody>
           </table>
         </div>
@@ -157,10 +167,11 @@ function ScorecardDocument({ data }: { data: Scorecard }) {
                     <strong>{priority.path}</strong> · {priority.direct_questions} directly mapped {priority.direct_questions === 1 ? "question" : "questions"}
                     {priority.wrong_questions.length > 0 && <div>Review your answers: {priority.wrong_questions.map(q => `Q${q}`).join(", ")}.</div>}
                     {priority.blank_questions.length > 0 && <div>Try the questions you left blank: {priority.blank_questions.map(q => `Q${q}`).join(", ")}.</div>}
+                    {!!priority.partial_questions?.length && <div>Review the options missed for full credit: {priority.partial_questions.map(q => `Q${q}`).join(", ")}.</div>}
                   </li>
                 ))}
               </ol>
-            ) : <p>No wrong or blank answers on directly mapped questions in active concepts. Use the question review to check shared or invalid marks.</p>}
+            ) : <p>No {advanced ? "wrong, blank or partially correct" : "wrong or blank"} answers on directly mapped questions in active concepts. Use the question review to check shared or invalid marks.</p>}
           </>
         ) : <p>No concept mappings are available for this exam’s non-grace questions. Use the question review to plan revision.</p>}
       </section>

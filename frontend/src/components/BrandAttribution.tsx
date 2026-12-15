@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 
-export default function BrandAttribution() {
+export function useAppVersion() {
   const [version, setVersion] = useState<string | null>(null);
 
   useEffect(() => {
@@ -19,7 +19,11 @@ export default function BrandAttribution() {
     })();
     return () => request.abort();
   }, []);
+  return version;
+}
 
+export default function BrandAttribution() {
+  const version = useAppVersion();
   return (
     <span className="brand-attribution">
       <span className="brand-credit">Designed by SID</span>

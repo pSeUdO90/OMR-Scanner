@@ -1,5 +1,5 @@
 import { FormEvent, ReactNode, Suspense, lazy, useState } from "react";
-import { Navigate, Route, Routes } from "react-router-dom";
+import { Navigate, Route, Routes, useSearchParams } from "react-router-dom";
 import { api } from "./api";
 import { AuthUser, useAuth } from "./auth";
 import { APP_NAME, useBrandingLogo } from "./branding";
@@ -9,6 +9,7 @@ import Dashboard from "./pages/Dashboard";
 import Students from "./pages/Students";
 import StudentView from "./pages/StudentView";
 import SyllabusLibrary from "./pages/SyllabusLibrary";
+import SyllabusMapping from "./pages/SyllabusMapping";
 import Subjects from "./pages/Subjects";
 import Layouts from "./pages/Layouts";
 import OmrStudio from "./pages/OmrStudio";
@@ -25,9 +26,11 @@ import Settings from "./pages/Settings";
 import Users from "./pages/Users";
 import Login from "./pages/Login";
 
+const OldExams = lazy(() => import("./pages/OldExams"));
 const Teachers = lazy(() => import("./pages/Teachers"));
 const QuestionBank = lazy(() => import("./pages/QuestionBank"));
 const StudentScorecard = lazy(() => import("./pages/StudentScorecard"));
+const UpdateHistory = lazy(() => import("./pages/UpdateHistory"));
 
 function can(user: AuthUser, tab: string, action = "view") {
   return (user.permissions?.[tab] || []).includes(action);
@@ -36,6 +39,11 @@ function can(user: AuthUser, tab: string, action = "view") {
 function Guard({ tab, user, children }: { tab: string; user: AuthUser; children: ReactNode }) {
   if (!can(user, tab, "view")) return <Navigate to="/" replace />;
   return <>{children}</>;
+}
+
+function ExamWorkspace({user}:{user:AuthUser}){
+  const [params]=useSearchParams();const tab=params.get('tab');
+  return <Guard tab={tab==='results'?'reports':tab==='evaluation'?'evaluation':'exams'} user={user}><ExamDetail/></Guard>;
 }
 
 function ForcePasswordChange({ user }: { user: AuthUser }) {
@@ -113,6 +121,7 @@ export default function App() {
           <Route path="/classes" element={<Guard tab="students" user={user}><Classes /></Guard>} />
           <Route path="/students/:id" element={<Guard tab="students" user={user}><StudentView /></Guard>} />
           <Route path="/subjects" element={<Guard tab="subjects" user={user}><Subjects /></Guard>} />
+          <Route path="/syllabus-mapping" element={<Guard tab="exams" user={user}><SyllabusMapping/></Guard>} />
           <Route path="/syllabus" element={<Guard tab="subjects" user={user}><SyllabusLibrary /></Guard>} />
           <Route path="/question-bank" element={<Guard tab={isTeacher ? "question_bank" : "exams"} user={user}><QuestionBank /></Guard>} />
           <Route path="/layouts" element={<Guard tab="layouts" user={user}><Layouts /></Guard>} />
@@ -123,14 +132,16 @@ export default function App() {
           <Route path="/layouts/:id" element={<Guard tab="layouts" user={user}><LayoutDetail /></Guard>} />
           <Route path="/exams" element={<Guard tab="exams" user={user}><Exams /></Guard>} />
           <Route path="/exams/create" element={can(user,'exams','edit')?<Exams createOnly/>:<Navigate to="/exams" replace/>} />
+          <Route path="/exams/history" element={<Guard tab="students" user={user}><OldExams /></Guard>} />
           <Route path="/exams/templates" element={<Guard tab="exams" user={user}><ExamTemplates /></Guard>} />
           <Route path="/exams/evaluation" element={<Guard tab="evaluation" user={user}><Evaluation /></Guard>} />
-          <Route path="/exams/:id" element={<Guard tab="exams" user={user}><ExamDetail /></Guard>} />
+          <Route path="/exams/:id" element={<ExamWorkspace user={user}/>} />
           <Route path="/exams/:id/results" element={<Guard tab="reports" user={user}><Results /></Guard>} />
           <Route path="/exams/:id/scorecards/:sheetId" element={<Guard tab="reports" user={user}><StudentScorecard /></Guard>} />
           <Route path="/evaluation" element={<Guard tab="evaluation" user={user}><Evaluation /></Guard>} />
           <Route path="/reports" element={<Guard tab="reports" user={user}><Reports /></Guard>} />
           <Route path="/settings" element={<Guard tab="settings" user={user}><Settings /></Guard>} />
+          <Route path="/settings/update-history" element={<Guard tab="settings" user={user}><UpdateHistory /></Guard>} />
           <Route path="/users" element={<Guard tab="users" user={user}><Users /></Guard>} />
           {isTeacher && <Route path="*" element={<Navigate to="/question-bank" replace />} />}
         </Routes>

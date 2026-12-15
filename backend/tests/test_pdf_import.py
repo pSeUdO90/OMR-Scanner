@@ -105,7 +105,7 @@ def test_api_save_reopen_print_evaluate_and_protect_layout_used_by_exam():
     roll='8'+uuid4().hex[:7].translate(str.maketrans('abcdef','123456'))
     student=client.post('/api/students',json={'roll_no':roll,'name':'PDF workflow test'})
     assert student.status_code==200,student.text
-    exam=client.post('/api/exams',json={'name':'PDF workflow','exam_date':date.today().isoformat(),'exam_type':'Mock','layout_id':layout_id})
+    exam=client.post_exam(json={'name':'PDF workflow','exam_date':date.today().isoformat(),'exam_type':'Mock','layout_id':layout_id})
     assert exam.status_code==200,exam.text
     prefix=f"/api/exams/{exam.json()['id']}"
     assert client.put(prefix+'/answer-key',json={'key_string':'A'*180}).status_code==200

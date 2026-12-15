@@ -13,7 +13,7 @@ export function getToken() {
 export function setToken(token: string) {
   if (token) {
     localStorage.setItem(TOKEN_KEY, token);
-    document.cookie = `omr_token=${encodeURIComponent(token)}; path=/; SameSite=Lax`;
+    document.cookie = `omr_token=${encodeURIComponent(token)}; path=/; SameSite=Lax${typeof location !== "undefined" && location.protocol === "https:" ? "; Secure" : ""}`;
   } else {
     localStorage.removeItem(TOKEN_KEY);
     document.cookie = "omr_token=; path=/; max-age=0; SameSite=Lax";
@@ -39,7 +39,7 @@ export function setUnauthorizedHandler(handler: (() => void) | null) {
   unauthorizedHandler = handler;
 }
 
-const json = async <T,>(res: Response): Promise<T> => {
+const json = async <T,>(res: Pick<Response, "text" | "status" | "url" | "ok" | "statusText">): Promise<T> => {
   const text = await res.text();
   let data: unknown = text;
   try {
@@ -95,7 +95,82 @@ const headersFor = (body?: unknown) => {
   return headers;
 };
 
+export type UploadProgress = { percent?: number; processing: boolean };
+export type SheetProgress = { completed: number; total: number };
+type EvaluationResult = { evaluated: number; errors: { sheet_id: number; error: string }[] };
+
+function upload<T>(path: string, body: FormData | object, onProgress: (progress: UploadProgress) => void, method: "POST" | "PUT" = "POST") {
+  return new Promise<T>((resolve, reject) => {
+    const request = new XMLHttpRequest();
+    request.upload.onprogress = ({ lengthComputable, loaded, total }) => {
+      onProgress({ processing: false, percent: lengthComputable && total > 0 ? Math.min(99, Math.floor(loaded / total * 100)) : undefined });
+    };
+    request.upload.onload = () => onProgress({ processing: true });
+    request.onload = () => {
+      json<T>({
+        text: async () => request.responseText,
+        status: request.status,
+        statusText: request.statusText,
+        ok: request.status >= 200 && request.status < 300,
+        url: request.responseURL || path,
+      }).then((data) => {
+        toastSuccess(path, "Task completed", data);
+        return data;
+      }).then(resolve, reject);
+    };
+    request.onerror = () => reject(new Error("Upload failed. Check your connection and try again."));
+    request.onabort = () => reject(new Error("Upload cancelled."));
+    request.open(method, path);
+    for (const [name, value] of Object.entries(headersFor(body))) request.setRequestHeader(name, value);
+    onProgress({ processing: false });
+    request.send(body instanceof FormData ? body : JSON.stringify(body));
+  });
+}
+
+// Unlike randomUUID(), getRandomValues() also works on the app's plain HTTP LAN addresses.
+export function newProgressId() {
+  const hex = Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) => byte.toString(16).padStart(2, "0")).join("");
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}
+
+async function evaluateSheets(examId: number, ids: number[], onProgress: (progress: SheetProgress) => void, stopWatching?: AbortSignal) {
+  const id = newProgressId();
+  const path = `/api/exams/${examId}/evaluate`;
+  const controller = new AbortController();
+  let timer: ReturnType<typeof setTimeout>;
+  const stop = () => {
+    controller.abort();
+    clearTimeout(timer);
+  };
+  const poll = async () => {
+    try {
+      const response = await fetch(`${path}/progress/${id}`, { headers: headersFor(), signal: controller.signal, cache: "no-store" });
+      if (response.ok) {
+        const progress: SheetProgress | null = await response.json();
+        if (progress && !controller.signal.aborted) onProgress(progress);
+      } else if (response.status < 500) {
+        // For older servers or revoked access, leave the original evaluation request in charge.
+        stop();
+      }
+    } catch {
+      // A missed progress poll does not mean that scoring has failed.
+    } finally {
+      if (!controller.signal.aborted) timer = setTimeout(poll, 500);
+    }
+  };
+  stopWatching?.addEventListener("abort", stop, { once: true });
+  if (!stopWatching?.aborted) timer = setTimeout(poll, 350);
+  try {
+    return await api.post<EvaluationResult>(`${path}?progress_id=${id}`, { ids });
+  } finally {
+    stop();
+    stopWatching?.removeEventListener("abort", stop);
+  }
+}
+
 export const api = {
+  upload,
+  evaluateSheets,
   get: <T = unknown,>(path: string) => fetch(path, { headers: headersFor() }).then(json<T>),
   postPdf: async (path: string, body: object, signal?: AbortSignal): Promise<Blob> => {
     const res = await fetch(path, {
@@ -210,11 +285,21 @@ export type Layout = {
 };
 
 export type Exam = {
+  teacher_ids?: number[];
+  syllabus_id?: number | null;
   id: number;
   name: string;
   exam_date: string;
   exam_type: string;
   duration_minutes: number;
+  marking_scheme?: "standard" | "iit_jee_adv";
+  marking_sections?: {
+    start_q: number;
+    end_q: number;
+    kind: "single" | "multiple" | "numeric" | "match";
+    correct_marks?: number | null;
+    wrong_marks?: number | null;
+  }[];
   correct_marks: number;
   wrong_marks: number;
   unattempted_marks: number;

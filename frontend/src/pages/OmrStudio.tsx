@@ -3,6 +3,7 @@ import { Link, useNavigate, useParams } from "react-router-dom";
 import { api, Layout } from "../api";
 import { DeleteButton } from "../components/ActionButtons";
 import { useConfirm } from "../components/ConfirmProvider";
+import { TaskProgress } from "../components/TaskProgress";
 import OmrCanvas from "../omrStudio/OmrCanvas";
 import { mappingFromDom, mappingFromGeometry } from "../omrStudio/exportMapping";
 import { cloneGeometry, columnWidth, rowHeight, updateGeometrySpacing, gridBounds, moveGridTo, setGridEnd, resizeGrid, centerGrid, type GridResizeAnchor, type SheetGeometry } from "../omrStudio/geometry";
@@ -199,6 +200,7 @@ export default function OmrStudio() {
   const [msg, setMsg] = useState("");
   const [err, setErr] = useState("");
   const [printing, setPrinting] = useState(false);
+  const [importing, setImporting] = useState(false);
   const [printFile, setPrintFile] = useState<{ url: string; filename: string } | null>(null);
   const [qaOpen, setQaOpen] = useState(false);
   const [inUse, setInUse] = useState(false);
@@ -379,24 +381,23 @@ export default function OmrStudio() {
     setMsg("JSON File Downloaded.");
   };
 
-  const importJsonFile = (file: File | undefined) => {
-    if (!file || inUse) return;
+  const importJsonFile = async (file: File | undefined) => {
+    if (!file || inUse || importing) return;
     setErr("");
-    const reader = new FileReader();
-    reader.onload = () => {
-      try {
-        const parsed = JSON.parse(String(reader.result || ""));
-        const snapshot = parseStudioImportJson(parsed);
-        setConfig(snapshot.config);
-        setGeometry(snapshot.geometry);
-        setBlocks(snapshot.blocks);
-        setSelectedId(null);
-        setMsg(`Imported “${snapshot.config.title}” from OMR JSON.`);
-      } catch (error) {
-        setErr(error instanceof Error ? error.message : "Could not import OMR JSON");
-      }
-    };
-    reader.readAsText(file);
+    setMsg("");
+    setImporting(true);
+    try {
+      const snapshot = parseStudioImportJson(JSON.parse(await file.text()));
+      setConfig(snapshot.config);
+      setGeometry(snapshot.geometry);
+      setBlocks(snapshot.blocks);
+      setSelectedId(null);
+      setMsg(`Imported “${snapshot.config.title}” from OMR JSON.`);
+    } catch (error) {
+      setErr(error instanceof Error ? error.message : "Could not import OMR JSON");
+    } finally {
+      setImporting(false);
+    }
   };
 
   const sheetPayload = () => ({
@@ -572,7 +573,7 @@ export default function OmrStudio() {
           <details className="os-menu" ref={documentMenu}>
             <summary>File</summary>
             <div className="os-menu-items">
-              <button type="button" disabled={inUse} onClick={() => withMenuClosed(() => importRef.current?.click())}>Import OMR JSON</button>
+              <button type="button" disabled={inUse || importing} onClick={() => withMenuClosed(() => importRef.current?.click())}>Import OMR JSON</button>
               <button type="button" onClick={() => withMenuClosed(exportJson)}>Export OMR JSON</button>
               <button type="button" disabled={inUse} onClick={() => withMenuClosed(() => {
                 if (!checkLayout()) return;
@@ -598,6 +599,7 @@ export default function OmrStudio() {
             This layout is used by an exam. Copy it from OMR Layouts to make changes.
           </p>
         )}
+        {importing && <TaskProgress label="Reading OMR JSON…" />}
         {msg && <p role="status">{msg}</p>}
         {printFile && <p role="status">
           Print PDF ready. <a href={printFile.url} target="_blank" rel="noreferrer">Open PDF</a>

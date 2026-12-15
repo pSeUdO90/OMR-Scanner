@@ -7,6 +7,7 @@ import FieldMapper from "../components/FieldMapper";
 import SampleFieldOverlay from "../components/SampleFieldOverlay";
 import SubjectMapsEditor, { SubjectMapRow } from "../components/SubjectMapsEditor";
 import PageTitle from "../components/PageTitle";
+import { UploadBar, useUpload } from "../components/TaskProgress";
 
 export default function LayoutDetail() {
   const { id } = useParams();
@@ -17,6 +18,7 @@ export default function LayoutDetail() {
   const [err, setErr] = useState("");
   const [msg, setMsg] = useState("");
   const fileRef = useRef<HTMLInputElement>(null);
+  const upload = useUpload();
   const [form, setForm] = useState({
     name: "",
     description: "",
@@ -71,7 +73,8 @@ export default function LayoutDetail() {
     const file = fileRef.current?.files?.[0];
     if (file) data.append("sample", file);
     try {
-      await api.put(`/api/layouts/${id}`, data);
+      if (file) await upload.send(`/api/layouts/${id}`, data, "PUT");
+      else await api.put(`/api/layouts/${id}`, data);
       setMsg("Layout updated.");
       load();
     } catch (error) {
@@ -169,8 +172,9 @@ export default function LayoutDetail() {
           <label>Description<input value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} /></label>
           <SubjectMapsEditor maps={maps} setMaps={setMaps} subjects={subjects} />
           <p className="muted">Replace the sample OMR (PDF or JPG) if needed.</p>
-          <input ref={fileRef} type="file" accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/*" />
-          <p><button type="submit">Save layout</button></p>
+          <input ref={fileRef} type="file" accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/*" disabled={Boolean(upload.progress)} />
+          <p><button type="submit" disabled={Boolean(upload.progress)}>Save layout</button></p>
+          <UploadBar progress={upload.progress} label="Uploading sample OMR" processing="Reading the sample and saving the layout…" />
           {msg && <p>{msg}</p>}
           {err && <p className="error">{err}</p>}
         </form>

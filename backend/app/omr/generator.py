@@ -13,6 +13,7 @@ from .layouts import (
     timing_mark_y,
 )
 from .option_watermark import draw_option_watermark
+from .studio_options import MarkedChoices, option_is_marked
 from .studio_render import generate_studio_sheet
 
 
@@ -50,9 +51,9 @@ def _fill_bubble(
         draw_option_watermark(canvas, label, cx, cy, 2 * r)
 
 
-def _draw_answer_bubble(canvas: np.ndarray, option: dict, marked: str) -> None:
+def _draw_answer_bubble(canvas: np.ndarray, option: dict, marked: MarkedChoices) -> None:
     label = option["label"]
-    _fill_bubble(canvas, option["x"], option["y"], option["r"], label == marked, label=label)
+    _fill_bubble(canvas, option["x"], option["y"], option["r"], option_is_marked(label, marked), label=label)
 
 
 def _grid_digits(value: str, cols: int) -> str:
@@ -139,7 +140,7 @@ def prefill_on_layout_sample(
 def generate_designed_sheet(
     layout: dict,
     roll: str = "",
-    answers: dict[int, str] | None = None,
+    answers: dict[int, MarkedChoices] | None = None,
     *,
     student_name: str = "",
     test_id: str = "",
@@ -247,7 +248,7 @@ def _draw_name_block(canvas: np.ndarray, grid: dict, student_name: str) -> None:
 def generate_sheet(
     layout: dict,
     roll: str,
-    answers: dict[int, str],
+    answers: dict[int, MarkedChoices],
     *,
     student_name: str = "",
     test_id: str = "",

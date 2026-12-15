@@ -1,3 +1,4 @@
+import HeaderSync from "./HeaderSync";
 import { ReactNode, useEffect, useRef, useState } from 'react';
 import { NavLink, useLocation } from 'react-router-dom';
 import type { AuthUser } from '../auth';
@@ -10,9 +11,11 @@ export const NAV_ITEMS = [
   {to:'/teachers',tab:'students',label:'Teachers',icon:'users' as const},
   {to:'/classes',tab:'students',label:'Classes & Sections',icon:'classes' as const},
   {to:'/subjects',tab:'subjects',label:'Subjects',icon:'subjects' as const},
+  {to:'/syllabus-mapping',tab:'exams',label:'Syllabus mapping',icon:'syllabus' as const},
   {to:'/syllabus',tab:'subjects',label:'Syllabus library',icon:'syllabus' as const},
   {to:'/question-bank',tab:'exams',label:'Question Bank',icon:'exams' as const},
   {to:'/layouts',tab:'layouts',label:'OMR layouts',icon:'layouts' as const},
+  {to:'/exams/history',tab:'students',label:'Old exams & marks',icon:'exams' as const},
   {to:'/exams',tab:'exams',label:'Exams',icon:'exams' as const},
   {to:'/reports',tab:'reports',label:'Reports',icon:'reports' as const},
   {to:'/settings',tab:'settings',label:'Settings',icon:'settings' as const},
@@ -29,6 +32,7 @@ function sectionName(path:string){
   if(path.startsWith('/layouts/studio'))return 'A4 OMR Studio';
   if(path.startsWith('/layouts/pdf-import'))return 'PDF layout import';
   if(/^\/layouts\/\d+/.test(path))return 'Layout details';
+  if(path==='/settings/update-history')return 'Update History';
   return NAV_ITEMS.find(item=>item.to===path)?.label||'Workspace';
 }
 export default function WorkspaceShell({user,logoSrc,onProfile,onLogout,children}:{user:AuthUser;logoSrc:string;onProfile:()=>void;onLogout:()=>void;children:ReactNode}){
@@ -69,11 +73,11 @@ export default function WorkspaceShell({user,logoSrc,onProfile,onLogout,children
       <div className={'workspace-nav-row'+(mobileOpen?' mobile-open':'')}><nav className="workspace-nav" id="main-navigation" aria-label="Main navigation">
         {isTeacher&&<NavLink to="/question-bank"><NavIcon name="exams"/><span>Question Bank</span></NavLink>}
         {can('dashboard')&&<NavLink to="/" end><NavIcon name="dashboard"/><span>Overview</span></NavLink>}
-        {dropdown('Master','syllabus',[{to:'/students',label:'Students',tab:'students'},{to:'/teachers',label:'Teachers',tab:'students'},{to:'/classes',label:'Classes & Sections',tab:'students'},{to:'/subjects',label:'Subjects',tab:'subjects'},{to:'/layouts',label:'OMR Layouts',tab:'layouts'},{to:'/syllabus',label:'Syllabus',tab:'subjects'}])}
-        {dropdown('Exams','exams',[{to:'/exams',label:'All exams',tab:'exams'},{to:'/exams/create',label:'Create',tab:'exams',action:'edit'},{to:'/exams/evaluation',label:'Evaluation',tab:'evaluation'},{to:'/exams/templates',label:'Exam templates',tab:'exams'},{to:'/question-bank',label:'Question Bank',tab:'exams'}])}
+        {dropdown('Master','syllabus',[{to:'/students',label:'Students',tab:'students'},{to:'/teachers',label:'Teachers',tab:'students'},{to:'/classes',label:'Classes & Sections',tab:'students'},{to:'/subjects',label:'Subjects',tab:'subjects'},{to:'/layouts',label:'OMR Layouts',tab:'layouts'},{to:'/syllabus',label:'Syllabus library',tab:'subjects'}])}
+        {dropdown('Exams','exams',[{to:'/exams',label:'All exams',tab:'exams'},{to:'/exams/create',label:'Create',tab:'exams',action:'edit'},{to:'/exams/history',label:'Old exams & marks',tab:'students'},{to:'/exams/evaluation',label:'Evaluation',tab:'evaluation'},{to:'/exams/templates',label:'Exam templates',tab:'exams'},{to:'/syllabus-mapping',label:'Syllabus mapping',tab:'exams'},{to:'/question-bank',label:'Question Bank',tab:'exams'}])}
         {can('reports')&&<NavLink to="/reports"><NavIcon name="reports"/><span>Reports</span></NavLink>}
-        {dropdown('Settings','settings',[{to:'/settings',label:'General settings',tab:'settings'},{to:'/users',label:'Users',tab:'users'}])}
-      </nav><span className="current-workspace-page">{sectionName(location.pathname)}</span></div>
+        {dropdown('Settings','settings',[{to:'/settings',label:'General settings',tab:'settings'},{to:'/settings/update-history',label:'Update History',tab:'settings'},{to:'/users',label:'Users',tab:'users'}])}
+      </nav><div className="workspace-page-actions">{user.role==='admin'&&<HeaderSync/>}<span className="current-workspace-page">{sectionName(location.pathname)}</span></div></div>
     </header>
     <main className="main" id="main-content" tabIndex={-1} ref={main}><div className="workspace-content">{children}</div></main>
   </div>;

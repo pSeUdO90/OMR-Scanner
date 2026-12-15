@@ -1,4 +1,10 @@
 import json
+import os
+import time
+import threading
+from collections import deque
+from .hosting_config import hosted, settings
+from fastapi.middleware.trustedhost import TrustedHostMiddleware
 import re
 from pathlib import Path
 
@@ -12,7 +18,7 @@ from sqlalchemy.exc import OperationalError
 
 from .database import Base, SessionLocal, engine
 from .routers import auth, exams, layouts, students, subjects, syllabus, question_mapping, performance, academics, exam_templates
-from .routers import question_bank, question_tagging, student_scorecards, teachers
+from .routers import question_bank, question_tagging, student_scorecards, teachers, student_reports, historical_exams, online_tagging
 from .academic import seed_existing
 from .security import user_from_token
 from . import machine_license
@@ -23,6 +29,8 @@ from .seed import seed_reference_data
 def _ensure_columns() -> None:
     with engine.begin() as conn:
         cols = {row[1] for row in conn.execute(text("PRAGMA table_info(exams)")).fetchall()}
+        if cols and "teacher_ids" not in cols:
+            conn.execute(text("ALTER TABLE exams ADD COLUMN teacher_ids JSON NOT NULL DEFAULT '[]'"))
         if cols and "sample_path" not in cols:
             conn.execute(text("ALTER TABLE exams ADD COLUMN sample_path VARCHAR(500) DEFAULT ''"))
         layout_cols = {row[1] for row in conn.execute(text("PRAGMA table_info(omr_layouts)")).fetchall()}
@@ -42,6 +50,10 @@ def _ensure_columns() -> None:
             conn.execute(text("ALTER TABLE exams ADD COLUMN grace_marks FLOAT DEFAULT 0"))
         if cols and "grace_questions_json" not in cols:
             conn.execute(text("ALTER TABLE exams ADD COLUMN grace_questions_json TEXT DEFAULT '[]'"))
+        if cols and "marking_scheme" not in cols:
+            conn.execute(text("ALTER TABLE exams ADD COLUMN marking_scheme VARCHAR(20) NOT NULL DEFAULT 'standard'"))
+        if cols and "marking_sections" not in cols:
+            conn.execute(text("ALTER TABLE exams ADD COLUMN marking_sections JSON NOT NULL DEFAULT '[]'"))
         if cols and "class_name" not in cols:
             conn.execute(text("ALTER TABLE exams ADD COLUMN class_name VARCHAR(40) DEFAULT ''"))
         if cols and "class_names" not in cols:
@@ -55,6 +67,10 @@ def _ensure_columns() -> None:
             conn.execute(text("ALTER TABLE exam_sheets ADD COLUMN assigned_manually BOOLEAN DEFAULT 0"))
         if sheet_cols and "alignment_json" not in sheet_cols:
             conn.execute(text("ALTER TABLE exam_sheets ADD COLUMN alignment_json TEXT DEFAULT '{}'"))
+        if sheet_cols and "partial_count" not in sheet_cols:
+            conn.execute(text("ALTER TABLE exam_sheets ADD COLUMN partial_count INTEGER NOT NULL DEFAULT 0"))
+        if sheet_cols and "numeric_responses" not in sheet_cols:
+            conn.execute(text("ALTER TABLE exam_sheets ADD COLUMN numeric_responses JSON NOT NULL DEFAULT '{}'"))
         user_cols = {row[1] for row in conn.execute(text("PRAGMA table_info(app_users)")).fetchall()}
         if user_cols and "must_change_password" not in user_cols:
             conn.execute(text("ALTER TABLE app_users ADD COLUMN must_change_password BOOLEAN DEFAULT 0"))
@@ -65,6 +81,16 @@ def _ensure_columns() -> None:
             conn.execute(text("ALTER TABLE app_settings ADD COLUMN role_permissions_json TEXT DEFAULT '{}'"))
         if setting_cols and "logo_path" not in setting_cols:
             conn.execute(text("ALTER TABLE app_settings ADD COLUMN logo_path VARCHAR(500) DEFAULT ''"))
+        syllabus_cols = {row[1] for row in conn.execute(text('PRAGMA table_info(syllabus_nodes)')).fetchall()}
+        for column in ('class_name', 'branch', 'unit'):
+            if syllabus_cols and column not in syllabus_cols:
+                conn.execute(text(f"ALTER TABLE syllabus_nodes ADD COLUMN {column} VARCHAR(160) DEFAULT ''"))
+        teacher_cols = {row[1] for row in conn.execute(text('PRAGMA table_info(teachers)')).fetchall()}
+        for column, declaration in [('subject_id','INTEGER REFERENCES subjects(id)'),('user_id','INTEGER REFERENCES app_users(id)'),('phone',"VARCHAR(40) DEFAULT ''"),('email',"VARCHAR(254) DEFAULT ''")]:
+            if teacher_cols and column not in teacher_cols:
+                conn.execute(text(f'ALTER TABLE teachers ADD COLUMN {column} {declaration}'))
+        if teacher_cols:
+            conn.execute(text('CREATE UNIQUE INDEX IF NOT EXISTS uq_teacher_login ON teachers(user_id) WHERE user_id IS NOT NULL'))
         _ensure_indexes(conn)
 
 
@@ -93,15 +119,24 @@ def init_db() -> None:
         Base.metadata.create_all(bind=engine, checkfirst=True)
         _ensure_columns()
     except OperationalError:
-        pass
+        if hosted():raise
     with SessionLocal() as db:
         seed_reference_data(db)
         seed_existing(db)
 
 
+HOSTING_SETTINGS=settings()
 init_db()
+if hosted():
+    from .models import AppUser
+    from .security import verify_password
+    with SessionLocal() as db:
+        users=db.query(AppUser).filter(AppUser.is_active.is_(True)).all()
+        if any(verify_password('admin',u.password_hash) or verify_password('password',u.password_hash) for u in users):
+            raise RuntimeError('Change default account passwords in the desktop app before hosting. No account was modified.')
 
-app = FastAPI(title="GV OMR App - Designed by SID", version="1.0.0")
+app = FastAPI(title="GV OMR App - Designed by SID", version="1.0.0",
+    docs_url=None if hosted() else '/docs',redoc_url=None if hosted() else '/redoc',openapi_url=None if hosted() else '/openapi.json')
 
 
 @app.on_event("startup")
@@ -112,15 +147,21 @@ def check_machine_license():
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=HOSTING_SETTINGS["origins"],
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
 )
+if hosted():
+    app.add_middleware(TrustedHostMiddleware,allowed_hosts=HOSTING_SETTINGS['hosts'])
+
 app.include_router(auth.router)
 app.include_router(syllabus.router)
 app.include_router(question_mapping.router)
 app.include_router(performance.router)
+app.include_router(student_reports.router)
+app.include_router(historical_exams.router)
+app.include_router(online_tagging.router)
 app.include_router(students.router)
 app.include_router(subjects.router)
 app.include_router(layouts.router)
@@ -132,12 +173,39 @@ app.include_router(question_bank.router)
 app.include_router(question_tagging.router)
 app.include_router(student_scorecards.router)
 
-PUBLIC_API = {"/api/health", "/api/auth/login", "/api/branding/logo", "/api/branding/version"}
+PUBLIC_API = {"/api/health", "/api/ready", "/api/auth/login", "/api/branding/logo", "/api/branding/version"}
 
 # Reachable while an account still owes a password change, so the user can see
 # who they are, set a new password, and sign out. Everything else waits.
 PASSWORD_CHANGE_API = {"/api/auth/me", "/api/auth/password", "/api/auth/logout"}
 
+
+_login_attempts={}
+_login_lock=threading.Lock()
+
+@app.middleware('http')
+async def hosting_protection(request:Request,call_next):
+    if hosted() and request.url.path=='/api/auth/login' and request.method=='POST':
+        address=request.client.host if request.client else 'unknown'
+        now=time.monotonic()
+        with _login_lock:
+            for key in list(_login_attempts):
+                if not _login_attempts[key] or now-_login_attempts[key][-1]>=60:del _login_attempts[key]
+            attempts=_login_attempts.get(address)
+            if attempts is not None:
+                while attempts and now-attempts[0]>=60:attempts.popleft()
+            if (attempts is not None and len(attempts)>=10) or (attempts is None and len(_login_attempts)>=4096):
+                return JSONResponse({'detail':'Too many login attempts. Retry after one minute.'},status_code=429,headers={'Retry-After':'60'})
+            if attempts is None:attempts=deque();_login_attempts[address]=attempts
+            while attempts and now-attempts[0]>=60:attempts.popleft()
+            attempts.append(now)
+    response=await call_next(request)
+    if hosted():
+        response.headers['X-Content-Type-Options']='nosniff'
+        response.headers['Referrer-Policy']='no-referrer'
+        if request.url.path.startswith('/api/'):
+            response.headers['Cache-Control']='no-store'
+    return response
 
 @app.middleware("http")
 async def require_api_login(request: Request, call_next):
@@ -180,6 +248,15 @@ async def enforce_machine_license(request: Request, call_next):
 @app.get("/api/health")
 def health():
     return {"ok": True, "service": "omr-reader"}
+
+
+@app.get('/api/ready')
+def ready():
+    try:
+        with engine.connect() as connection:connection.execute(text('SELECT 1'))
+        return {'ok':True}
+    except Exception:
+        return JSONResponse({'ok':False},status_code=503)
 
 
 ROOT = Path(__file__).resolve().parents[2]

@@ -378,6 +378,7 @@ def config_from_pdf_project(raw, slug="imported-pdf"):
 
 def generate_pdf_layout_sheet(layout, roll="", answers=None, *, test_id="", test_no="", exam_date=""):
     from .generator import date_digits
+    from .studio_options import option_is_marked
     p = validate_pdf_project(layout["pdf_project"])
     scale = DPI/25.4
     image = Image.new("RGB", (round(p["page"]["width"]*scale),round(p["page"]["height"]*scale)), "white")
@@ -439,7 +440,7 @@ def generate_pdf_layout_sheet(layout, roll="", answers=None, *, test_id="", test
             label = printed_question_number(b["firstQuestion"] + r, typography, default_digits=1) if is_answer_grid else b["rowLabels"][r]
             text(label,row_x,b["y"]+b["rowOffsets"][r]+row_size*.35,row_size,row_style,"rs",family=row_font)
         for x,y,r,c in _targets(b):
-            filled = b["kind"]=="mcq" and (answers or {}).get(b["firstQuestion"]+r)==b["options"][c]
+            filled = b["kind"]=="mcq" and option_is_marked(b["options"][c], (answers or {}).get(b["firstQuestion"]+r))
             filled |= b["kind"] in {"digit","date"} and c<len(digits) and digits[c]==b["rowLabels"][r]
             draw.ellipse(((x-b["bubbleWidth"]/2)*scale,(y-b["bubbleHeight"]/2)*scale,(x+b["bubbleWidth"]/2)*scale,(y+b["bubbleHeight"]/2)*scale),outline="black",fill="black" if filled else None,width=max(1,round(.15*scale)))
             if not filled:

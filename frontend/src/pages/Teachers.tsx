@@ -1,3 +1,4 @@
+import {useConfirm} from '../components/ConfirmProvider';
 import { type FormEvent, useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import type { RegisteredClass } from "../academics";
@@ -17,6 +18,7 @@ type Teacher = {
   name: string;
   staff_code: string | null;
   is_active: boolean;
+  subject_id:number|null;subject_name:string;phone:string;email:string;user_id:number|null;username:string;login_active:boolean;must_change_password:boolean;
   assignments: (Assignment & { class_name: string; section_name: string | null })[];
 };
 
@@ -24,6 +26,7 @@ type TeacherInput = {
   name: string;
   staff_code: string | null;
   assignments: Assignment[];
+  subject_id:number|null;phone:string;email:string;
 };
 
 type DraftAssignment = {
@@ -46,6 +49,9 @@ function TeacherEditor({
   onCancel: () => void;
 }) {
   const [name, setName] = useState(teacher?.name ?? "");
+  const [phone,setPhone]=useState(teacher?.phone??''),[email,setEmail]=useState(teacher?.email??''),[subjectId,setSubjectId]=useState(teacher?.subject_id??0);
+  const [subjects,setSubjects]=useState<{id:number;name:string;code:string}[]>([]),[subjectError,setSubjectError]=useState('');
+  useEffect(()=>{let cancelled=false;api.get<{id:number;name:string;code:string}[]>('/api/teachers/teaching-subjects').then(v=>{if(!cancelled)setSubjects(v);}).catch(e=>{if(!cancelled)setSubjectError(e.message);});return()=>{cancelled=true;};},[]);
   const [staffCode, setStaffCode] = useState(teacher?.staff_code ?? "");
   const [assignments, setAssignments] = useState<DraftAssignment[]>(() =>
     (teacher?.assignments ?? []).map(({ class_id, section_id }, rowId) => ({ class_id, section_id, rowId })),
@@ -69,20 +75,23 @@ function TeacherEditor({
       class_id === null ? [] : [{ class_id, section_id }],
     );
     if (selected.length !== assignments.length) return;
-    onSave({ name, staff_code: staffCode.trim() || null, assignments: selected });
+    onSave({ name, staff_code: staffCode.trim() || null, assignments: selected,subject_id:subjectId||null,phone,email });
   }
 
   return (
     <form className="card" onSubmit={submit} aria-labelledby="teacher-editor-heading">
       <h3 id="teacher-editor-heading">{teacher ? `Edit ${teacher.name}` : "Add teacher"}</h3>
       <div className="row">
-        <label>Teacher name
+        <label>Full Name
           <input ref={nameInput} value={name} onChange={(event) => setName(event.target.value)} maxLength={160} required disabled={busy} />
         </label>
         <label>Staff code (optional)
           <input value={staffCode} onChange={(event) => setStaffCode(event.target.value)} maxLength={40} disabled={busy} />
         </label>
       </div>
+      {subjectError&&<p className="error">{subjectError}</p>}
+      <div className="row"><label>Subject<select value={subjectId} disabled={busy} onChange={e=>setSubjectId(Number(e.target.value))}><option value={0}>Choose subject</option>{subjects.map(s=><option key={s.id} value={s.id}>{s.name}{s.code?` (${s.code})`:''}</option>)}</select></label><label>Phone No.<input type="tel" required minLength={7} maxLength={40} value={phone} disabled={busy} onChange={e=>setPhone(e.target.value)}/></label><label>Mail ID<input type="email" required maxLength={80} value={email} disabled={busy} onChange={e=>setEmail(e.target.value)}/></label></div>
+      <p className="muted">Mail ID is the login username. The phone number, exactly as entered, is the mandatory initial password. The teacher must change it at first login.</p>
       <h4>Class and section assignments</h4>
       <p className="muted">Choose an entire class or one of its sections. A teacher can have multiple assignments.</p>
       {classes?.length === 0 && <p className="muted">To add assignments, first register a class in <Link to="/classes">Classes &amp; Sections</Link>.</p>}
@@ -131,7 +140,7 @@ function TeacherEditor({
       </p>
       {duplicate && <p className="error" role="alert">Remove duplicate assignments before saving.</p>}
       <div className="row-actions">
-        <button type="submit" disabled={busy || duplicate || !name.trim()}>{busy ? "Saving…" : "Save teacher"}</button>
+        <button type="submit" disabled={busy || duplicate || !name.trim() || !email.trim() || !phone.trim()}>{busy ? "Saving…" : "Save teacher"}</button>
         <button type="button" className="secondary" onClick={onCancel} disabled={busy}>Cancel</button>
       </div>
     </form>
@@ -215,7 +224,7 @@ export default function Teachers() {
   const query = search.trim().toLocaleLowerCase();
   const visible = (rows ?? []).filter((row) =>
     (status === "all" || row.is_active === (status === "active")) &&
-    [row.name, row.staff_code ?? ""].some((value) => value.toLocaleLowerCase().includes(query)),
+    [row.name,row.subject_name,row.phone,row.email,row.username, row.staff_code ?? ""].some((value) => value.toLocaleLowerCase().includes(query)),
   );
 
   return (
@@ -263,6 +272,7 @@ export default function Teachers() {
                 <h3>{row.name}</h3>
                 <StatusBadge status={row.is_active ? "active" : "inactive"} />
               </div>
+              <p><strong>Subject:</strong> {row.subject_name||"Not allotted"}</p><p><strong>Phone:</strong> {row.phone||"Not supplied"}<br/><strong>Mail:</strong> {row.email||"Not supplied"}</p>
               {row.staff_code && <p className="record-kind">Staff code: {row.staff_code}</p>}
               <div className="class-section-chips">
                 {row.assignments.map((assignment) => (
@@ -272,6 +282,8 @@ export default function Teachers() {
                 ))}
                 {!row.assignments.length && <span className="muted">No assignments</span>}
               </div>
+              <p><strong>Login:</strong> {row.username||"Not configured"}{row.user_id?` · ${row.login_active?"Active":"Inactive"}`:""}</p>
+              {user?.role==="admin"&&<TeacherAccount teacher={row} onChanged={()=>setLoadAttempt(value=>value+1)}/>}
               {editable && <div className="record-card-actions">
                 <button type="button" className="secondary" aria-label={`Edit ${row.name}`} disabled={busy || editor !== null}
                   onClick={() => openEditor(row)}>Edit</button>
@@ -288,4 +300,24 @@ export default function Teachers() {
       </>}
     </>
   );
+}
+
+
+function TeacherAccount({teacher,onChanged}:{teacher:Teacher;onChanged:()=>void}){
+  const confirm=useConfirm();
+  const [link,setLink]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState('');
+  const [temporary,setTemporary]=useState<{username:string;password:string}|null>(null),[show,setShow]=useState(false);
+  return <details className="teacher-login-panel" onToggle={e=>{if(!e.currentTarget.open){setTemporary(null);setShow(false);}}}><summary>Login credentials & password reset</summary>
+    {error&&<p className="error" role="alert">{error}</p>}
+    {teacher.user_id?<><p>Username: <strong>{teacher.username}</strong>. Passwords are never retrieved or displayed from stored accounts.</p><button type="button" className="secondary" disabled={busy} onClick={async()=>{
+      if(!await confirm({title:'Reset teacher password',message:`Reset the login password for ${teacher.name}? The password will be reset to the saved phone number. Existing sessions will end and a password change will be required.`,confirmLabel:'Reset password'}))return;
+      setBusy(true);setError('');try{setTemporary(await api.post<{username:string;password:string}>(`/api/teachers/${teacher.id}/login/reset`,{}));onChanged();}catch(e){setError(message(e,'Reset failed'));}finally{setBusy(false);}
+    }}>Reset password</button></>:<><p>Save the teacher's subject first. Create a subject-scoped teacher account or link an existing teacher login for that subject.</p>
+      <label>Login username (Mail ID)<input readOnly value={teacher.email}/></label>
+      <p>Initial password: the saved phone number, exactly as entered. Both mail ID and phone number are required.</p>
+      <label className="inline-check"><input type="checkbox" checked={link} onChange={e=>setLink(e.target.checked)}/>Link an existing teacher login with this email</label>
+      <button type="button" disabled={busy||!teacher.subject_id||!teacher.email||!teacher.phone} onClick={async()=>{setBusy(true);setError('');try{const value=await api.put<{username:string;password:string}>(`/api/teachers/${teacher.id}/login`,{link_existing:link});if(value.password)setTemporary(value);onChanged();}catch(e){setError(message(e,'Login setup failed'));}finally{setBusy(false);}}}>{link?'Link existing login':'Create teacher login'}</button>
+    </>}
+    {temporary&&<div role="status"><p>Username: <strong>{temporary.username}</strong>. Share the temporary password privately. It must be changed at the next login.</p><label>Temporary password<input readOnly type={show?'text':'password'} value={temporary.password}/></label><button type="button" className="secondary" onClick={()=>setShow(!show)}>{show?'Hide':'Show'} temporary password</button><button type="button" className="secondary" onClick={()=>setTemporary(null)}>Dismiss credentials</button></div>}
+  </details>;
 }

@@ -76,7 +76,7 @@ def test_positioned_grid_save_reopen_print_import_and_evaluate(profile,tmp_path)
         student=client.post('/api/students',json={'roll_no':roll,'name':'Movable grid QA','class_name':name,'section':'A'})
         assert student.status_code==200,student.text
         student_id=student.json()['id']
-        exam=client.post('/api/exams',json={'name':name,'exam_date':date.today().isoformat(),'exam_type':'Mock','layout_id':layout_id,'class_name':name,'section':'A'})
+        exam=client.post_exam(json={'name':name,'exam_date':date.today().isoformat(),'exam_type':'Mock','layout_id':layout_id,'class_name':name,'section':'A'})
         assert exam.status_code==200,exam.text
         exam_id=exam.json()['id'];prefix=f'/api/exams/{exam_id}'
         assert client.put(prefix+'/answer-key',json={'key_string':key}).status_code==200

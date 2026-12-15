@@ -11,7 +11,7 @@ from ..syllabus_models import Curriculum, SyllabusNode, ExamSyllabus,QuestionCon
 from ..profile_models import ConceptLearningState
 from ..academic import lock_for_change
 import json
-from ..syllabus_service import catalog, clean_name, curriculum, norm, read_table, workbook
+from ..syllabus_service import catalog, clean_name, curriculum, norm, read_table, workbook, chapter_key
 
 router=APIRouter(prefix='/api/syllabus',tags=['syllabus'],dependencies=[Depends(require_resource_permission)])
 
@@ -42,6 +42,9 @@ class NodeEdit(Input):
     name:str=Field(min_length=1,max_length=160)
     description:str=Field(default='',max_length=2000)
     archived:StrictBool=False
+    class_name:str|None=Field(default=None,max_length=40)
+    unit:str|None=Field(default=None,max_length=80)
+    branch:str|None=Field(default=None,max_length=160)
 
 
 def out(c):
@@ -83,10 +86,10 @@ def delete_syllabus(curriculum_id:int,db:Session=Depends(get_db)):
     db.delete(row);db.commit();return {'ok':True}
 
 
-def commit(db):
+def commit(db, conflict='That syllabus or concept already exists. Refresh and use the existing entry.'):
     try:db.commit()
     except IntegrityError:
-        db.rollback();raise HTTPException(409,'That syllabus or concept already exists. Refresh and use the existing entry.')
+        db.rollback();raise HTTPException(409,conflict)
 
 
 @router.get('/curricula')
@@ -143,33 +146,60 @@ def create_node(curriculum_id:int,payload:NodeIn,db:Session=Depends(get_db)):
 def edit_node(node_id:int,payload:NodeEdit,db:Session=Depends(get_db)):
     row=db.get(SyllabusNode,node_id)
     if not row:raise HTTPException(404,'Concept not found')
-    row.name=clean_name(payload.name);row.name_key=norm(row.name);row.description=payload.description;row.archived=payload.archived
-    commit(db);return next(n for n in catalog(db,row.curriculum_id) if n['id']==row.id)
+    name=clean_name(payload.name)
+    context={field:clean_name(value) if value.strip() else ''
+             for field in ('class_name','branch','unit') if (value:=getattr(payload,field)) is not None}
+    if context and row.level!='chapter':
+        raise HTTPException(400,'Edit Class, Unit and Branch on the chapter. Topics and subtopics inherit them.')
+    # Update the same chapter row and its import key. Descendants inherit context
+    # from that row, so their IDs, parents and all existing mappings stay intact.
+    for field,value in context.items():setattr(row,field,value)
+    row.name=name;row.description=payload.description;row.archived=payload.archived
+    if row.level=='chapter':
+        row.name_key=chapter_key(name,row.class_name,row.branch,row.unit)
+        commit(db,'A chapter with this name already exists in this subject, class, unit and branch.')
+    else:
+        row.name_key=norm(name)
+        commit(db)
+    return next(n for n in catalog(db,row.curriculum_id) if n['id']==row.id)
 
 
 @router.get('/template.xlsx')
 def import_template():
-    return Response(workbook(['Subject','Chapter','Topic','Subtopic'],[]),media_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',headers={'Content-Disposition':'attachment; filename=syllabus-template.xlsx'})
+    return Response(workbook(['Subject','Class','Branch','Unit','Chapter','Topic','Sub-Topic'],[],sheet_name='Combined'),media_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',headers={'Content-Disposition':'attachment; filename=syllabus-template.xlsx'})
 
 
 @router.get('/curricula/{curriculum_id}/export.xlsx')
 def export_library(curriculum_id:int,db:Session=Depends(get_db)):
     nodes=catalog(db,curriculum_id);by_id={n['id']:n for n in nodes};rows=[]
+    parent_ids={n['parent_id'] for n in nodes if n['parent_id']}
     for n in nodes:
         chain=[by_id[x] for x in n['ancestors']]+[n]
         levels={x['level']:x['name'] for x in chain}
-        rows.append([n['subject_name'],levels.get('chapter',''),levels.get('topic',''),levels.get('subtopic','')])
-    return Response(workbook(['Subject','Chapter','Topic','Subtopic'],rows,nodes),media_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',headers={'Content-Disposition':'attachment; filename=syllabus-library.xlsx'})
+        if n['id'] in parent_ids:continue
+        rows.append([n['subject_name'],n['class_name'],n['branch'],n['unit'],levels.get('chapter',''),levels.get('topic',''),levels.get('subtopic','')])
+    return Response(workbook(['Subject','Class','Branch','Unit','Chapter','Topic','Sub-Topic'],rows,nodes,sheet_name='Combined'),media_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',headers={'Content-Disposition':'attachment; filename=syllabus-library.xlsx'})
+
+
+def library_import_key(subject_id, class_name, branch, unit):
+    # Keep metadata slots and concept names separate from their display path.
+    return subject_id, norm(class_name), norm(branch), norm(unit)
 
 
 @router.post('/curricula/{curriculum_id}/import')
 async def import_library(curriculum_id:int,preview:bool=True,file:UploadFile=File(...),db:Session=Depends(get_db)):
     c=curriculum(db,curriculum_id)
     if c.archived:raise HTTPException(409,'Unarchive the syllabus before importing')
-    rows=read_table(file.filename or '',await file.read(),['subject','chapter','topic','subtopic'])
+    rows=read_table(file.filename or '',await file.read(),['subject','chapter','topic','subtopic'],sheet_name='Combined',aliases={'sub-topic':'subtopic','sub topic':'subtopic','nmc unit':'unit'})
     subjects={}
     for s in db.query(Subject).all():subjects.setdefault(norm(s.name),[]).append(s)
-    nodes=catalog(db,c.id);paths={norm(n['path']):n for n in nodes}
+    nodes=catalog(db,c.id)
+    by_id={n['id']:n for n in nodes}
+    paths={}
+    for n in nodes:
+        key=library_import_key(n['subject_id'],n['class_name'],n['branch'],n['unit'])
+        names=tuple(norm(by_id[parent_id]['name']) for parent_id in n['ancestors'])+(norm(n['name']),)
+        paths[key+names]=n
     plan={};errors=[]
     for line,data in rows:
         try:
@@ -177,21 +207,26 @@ async def import_library(curriculum_id:int,preview:bool=True,file:UploadFile=Fil
             if len(matches)!=1:raise HTTPException(400,'Subject must match one existing subject; create missing subjects on the Subjects page')
             subject=matches[0]
             if not data['chapter'] or data['subtopic'] and not data['topic']:raise HTTPException(400,'Include Chapter, and include Topic before Subtopic')
-            parts=[subject.name]
+            meta={key:clean_name(data.get(key,'')) if data.get(key,'').strip() else '' for key in ['class','branch','unit']}
+            if len(meta['class'])>40 or len(meta['branch'])>160 or len(meta['unit'])>80:raise HTTPException(400,'Class, Branch or Unit is too long')
+            key=library_import_key(subject.id,meta['class'],meta['branch'],meta['unit'])
             for level in ('chapter','topic','subtopic'):
                 if not data[level]:break
-                parts.append(clean_name(data[level]));key=norm(' > '.join(parts))
+                name=clean_name(data[level])
+                key+=(norm(name),)
                 existing=paths.get(key)
                 if existing and existing['effective_archived']:raise HTTPException(400,'This path is archived; unarchive it before importing')
-                if not existing:plan[key]=(subject.id,level,parts.copy())
+                if not existing:plan[key]=(level,name,meta)
         except HTTPException as exc:errors.append({'row':line,'message':exc.detail})
     if len(nodes)+len(plan)>15000:errors.append({'row':0,'message':'A syllabus may contain at most 15,000 concepts'})
     result={'rows':len(rows),'new_concepts':len(plan),'errors':errors,'valid':not errors,'imported':False}
     if preview or errors:return result
-    created={norm(n['path']):n['id'] for n in nodes}
-    for key,(subject_id,level,parts) in sorted(plan.items(),key=lambda item:len(item[1][2])):
-        parent_id=created[norm(' > '.join(parts[:-1]))] if level!='chapter' else None
-        node=SyllabusNode(curriculum_id=c.id,subject_id=subject_id,parent_id=parent_id,parent_key=parent_id or 0,level=level,name=parts[-1],name_key=norm(parts[-1]))
+    created={key:n['id'] for key,n in paths.items()}
+    for key,(level,name,meta) in sorted(plan.items(),key=lambda item:len(item[0])):
+        parent_id=created[key[:-1]] if level!='chapter' else None
+        node=SyllabusNode(curriculum_id=c.id,subject_id=key[0],parent_id=parent_id,parent_key=parent_id or 0,
+                          level=level,name=name,name_key=chapter_key(name,meta['class'],meta['branch'],meta['unit']) if level=='chapter' else key[-1],
+                          class_name=meta['class'],branch=meta['branch'],unit=meta['unit'])
         db.add(node)
         try:db.flush()
         except IntegrityError:db.rollback();raise HTTPException(409,'The library changed during import. Preview the file again.')

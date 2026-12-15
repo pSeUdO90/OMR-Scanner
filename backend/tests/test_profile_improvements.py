@@ -78,7 +78,7 @@ def test_comparable_trends_need_six_and_split_marking_rules(setup_library):
     client,c,subjects,nodes,exams=setup_library;extra=[]
     with SessionLocal() as db:layout=db.get(Exam,exams[0]).layout_id
     for i in range(4):
-        result=client.post('/api/exams',json={'name':f'Trend QA {i}','exam_date':f'2026-12-{i+7:02d}','exam_type':'Mock','layout_id':layout})
+        result=client.post('/api/exams',json={'name':f'Trend QA {i}','exam_date':f'2026-12-{i+7:02d}','exam_type':'Mock','layout_id':layout,'syllabus_id':c['id']})
         assert result.status_code==200,result.text
         extra.append(result.json()['id'])
     sid,_=make_student_and_results(client,subjects,exams+extra,[['W','W']]*3+[['R','R']]*3)

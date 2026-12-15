@@ -9,9 +9,9 @@ from sqlalchemy.orm import Session, joinedload, selectinload
 
 from ..academic import AcademicClass, AcademicSection, key, lock_for_change
 from ..database import get_db
-from ..models import AppUser
+from ..models import AppUser, Subject, UserSession
 from ..permissions import user_can
-from ..security import get_current_user
+from ..security import get_current_user, require_admin, hash_password
 from ..teacher_models import Teacher, TeacherAssignment
 
 router = APIRouter(prefix="/api/teachers", tags=["teachers"])
@@ -33,7 +33,26 @@ class TeacherIn(BaseModel):
 
     name: str = Field(min_length=1, max_length=160)
     staff_code: str | None = Field(default=None, max_length=40)
+    subject_id: AcademicId | None = None
+    phone: str = Field(min_length=7, max_length=40)
+    email: str = Field(min_length=3, max_length=80)
     assignments: list[AssignmentIn] = Field(default_factory=list)
+
+    @field_validator('email')
+    @classmethod
+    def email_format(cls, value):
+        value=value.strip().lower()
+        if not __import__('re').fullmatch(r'[^\s@]+@[^\s@]+\.[^\s@]+',value):
+            raise ValueError('Enter a valid email address')
+        return value
+
+    @field_validator('phone')
+    @classmethod
+    def phone_format(cls, value):
+        value=value.strip()
+        if (not 7<=sum(c.isdigit() for c in value)<=15 or any(c not in '0123456789+() -. ' for c in value)):
+            raise ValueError('Enter a phone number with 7–15 digits')
+        return value
 
     @field_validator("name", "staff_code", mode="before")
     @classmethod
@@ -64,6 +83,14 @@ class TeacherOut(BaseModel):
     name: str
     staff_code: str | None
     is_active: bool
+    subject_id: int | None = None
+    subject_name: str = ''
+    phone: str = ''
+    email: str = ''
+    user_id: int | None = None
+    username: str = ''
+    login_active: bool = False
+    must_change_password: bool = False
     assignments: list[AssignmentOut]
 
 
@@ -82,7 +109,7 @@ def require_teacher_edit(
 
 
 def _teachers():
-    return select(Teacher).options(
+    return select(Teacher).options(joinedload(Teacher.subject), joinedload(Teacher.login_user),
         selectinload(Teacher.assignments).options(
             joinedload(TeacherAssignment.academic_class),
             joinedload(TeacherAssignment.academic_section),
@@ -103,6 +130,11 @@ def _teacher_out(teacher: Teacher) -> TeacherOut:
         name=teacher.name,
         staff_code=teacher.staff_code,
         is_active=teacher.is_active,
+        subject_id=teacher.subject_id,subject_name=teacher.subject.name if teacher.subject else '',
+        phone=teacher.phone,email=teacher.email,user_id=teacher.user_id,
+        username=teacher.login_user.username if teacher.login_user else '',
+        login_active=bool(teacher.login_user and teacher.login_user.is_active),
+        must_change_password=bool(teacher.login_user and teacher.login_user.must_change_password),
         assignments=[
             AssignmentOut(
                 class_id=row.class_id,
@@ -145,6 +177,22 @@ def _save_teacher(db: Session, teacher: Teacher, payload: TeacherIn) -> TeacherO
         if db.scalar(duplicates) is not None:
             raise HTTPException(409, "That staff code is already in use")
 
+    if payload.subject_id is not None and not db.get(Subject,payload.subject_id):
+        raise HTTPException(400,'Select an existing subject')
+    if teacher.user_id:
+        account=db.get(AppUser,teacher.user_id)
+        if not payload.subject_id or account.role!='teacher':
+            raise HTTPException(409,'Keep a teaching subject for the linked teacher login; manage other account roles in Users')
+        if account.teacher_subject_id!=payload.subject_id:
+            account.teacher_subject_id=payload.subject_id
+            db.query(UserSession).filter_by(user_id=account.id).delete()
+        if account.username!=payload.email:
+            if db.scalar(select(AppUser.id).where(func.lower(AppUser.username)==payload.email,AppUser.id!=account.id)):
+                raise HTTPException(409,'That email address is already used by another login')
+            account.username=payload.email
+            db.query(UserSession).filter_by(user_id=account.id).delete()
+        account.display_name=payload.name
+    teacher.subject_id=payload.subject_id;teacher.phone=payload.phone;teacher.email=payload.email
     teacher.name = payload.name
     teacher.staff_code = payload.staff_code
     teacher.staff_code_key = code_key
@@ -191,3 +239,54 @@ def set_teacher_status(teacher_id: TeacherId, payload: TeacherStatusIn, db: Sess
     result = _teacher_out(teacher)
     db.commit()
     return result
+
+
+class TeacherLoginIn(BaseModel):
+    model_config=ConfigDict(extra='forbid',str_strip_whitespace=True)
+    link_existing: bool = False
+
+
+@router.put('/{teacher_id}/login')
+def teacher_login(teacher_id:TeacherId,payload:TeacherLoginIn,db:Session=Depends(get_db),admin:AppUser=Depends(require_admin)):
+    lock_for_change(db)
+    row=_teacher(db,teacher_id)
+    if not row.subject_id:
+        raise HTTPException(400,'Choose and save the teacher subject before configuring login')
+    if row.user_id:
+        raise HTTPException(409,'This teacher already has a login; use Users to edit it or Reset password below')
+    if not row.email or not row.phone:
+        raise HTTPException(400,'Save a valid mail ID and phone number before configuring login')
+    username=row.email.strip().lower()
+    account=db.query(AppUser).filter(func.lower(AppUser.username)==username).one_or_none()
+    temporary=''
+    if payload.link_existing:
+        if not account or account.role!='teacher' or account.teacher_subject_id!=row.subject_id:
+            raise HTTPException(400,'Choose an existing teacher login assigned to this subject')
+        if db.query(Teacher.id).filter_by(user_id=account.id).first():raise HTTPException(409,'That account is linked to another teacher')
+    else:
+        if account:raise HTTPException(409,'Username already exists; link the matching teacher account or choose another username')
+        temporary=row.phone
+        account=AppUser(username=username,display_name=row.name,password_hash=hash_password(temporary),role='teacher',teacher_subject_id=row.subject_id,is_active=True,must_change_password=True)
+        db.add(account);db.flush()
+    row.user_id=account.id
+    try:db.commit()
+    except IntegrityError as exc:
+        db.rollback();raise HTTPException(409,'This username or teacher login was linked while you were editing. Refresh and retry.') from exc
+    return {'username':account.username,'password':temporary,'must_change_password':account.must_change_password}
+
+
+@router.post('/{teacher_id}/login/reset')
+def teacher_reset_password(teacher_id:TeacherId,db:Session=Depends(get_db),admin:AppUser=Depends(require_admin)):
+    row=_teacher(db,teacher_id)
+    if not row.user_id or not row.login_user or row.login_user.role!='teacher':raise HTTPException(409,'Link a teacher login first')
+    if not row.phone:raise HTTPException(400,'Save the phone number before resetting the password')
+    row.login_user.password_hash=hash_password(row.phone)
+    row.login_user.must_change_password=True
+    db.query(UserSession).filter_by(user_id=row.user_id).delete()
+    db.commit()
+    return {'ok':True,'username':row.login_user.username,'password':row.phone}
+
+
+@router.get('/teaching-subjects',dependencies=[Depends(require_teacher_view)])
+def teacher_subject_options(db:Session=Depends(get_db)):
+    return [{'id':s.id,'name':s.name,'code':s.code} for s in db.query(Subject).order_by(Subject.name)]

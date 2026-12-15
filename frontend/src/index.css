@@ -350,24 +350,31 @@ button:disabled, .btn:disabled {
   white-space: normal;
   text-align: center;
 }
+.task-progress {
+  display: grid;
+  gap: 0.35rem;
+  margin: 0.65rem 0;
+  color: var(--ink);
+  font-size: 0.85rem;
+}
+.task-progress progress {
+  display: block;
+  width: 100%;
+  height: 0.55rem;
+  accent-color: #148778;
+}
+.task-progress progress:indeterminate {
+  appearance: none;
+  background: linear-gradient(90deg, transparent, #148778, transparent) 0 center / 40% 100% no-repeat #e5eeef;
+  animation: task-progress-sweep 1.25s ease-in-out infinite alternate;
+}
+.task-progress progress:indeterminate::-webkit-progress-bar { background: transparent; }
+@keyframes task-progress-sweep { to { background-position: 100% center; } }
+@media (prefers-reduced-motion: reduce) {
+  .task-progress progress:indeterminate { animation: none; background-position: center; }
+}
 .process-progress {
   margin-top: 0.65rem;
-}
-.process-progress .muted { margin-bottom: 0.3rem; }
-.process-bar {
-  height: 0.45rem;
-  background: var(--surface-soft);
-  border: 1px solid var(--line);
-  border-radius: 999px;
-  overflow: hidden;
-  margin-bottom: 0.45rem;
-}
-.process-bar span {
-  display: block;
-  height: 100%;
-  background: var(--cyan);
-  width: 0;
-  transition: width 0.2s ease;
 }
 .process-progress ul {
   list-style: none;
@@ -1077,3 +1084,16 @@ progress { display:block; width:100%; max-width:450px; height:.7rem; accent-colo
   html.performance-report-active .profile-summary-print table { width:100%; font-size:10pt; }
   html.performance-report-active .profile-summary-print th, html.performance-report-active .profile-summary-print td { border:1px solid #bbb; padding:3mm; color:#000; }
 }
+
+.exam-layout-choice{display:flex;align-items:center;gap:10px;position:relative}.exam-layout-choice.selected{background:#e2f5ec!important;color:#164f40!important;border:3px solid #248f73!important;box-shadow:0 0 0 3px #c7ebdf;font-weight:750}.selected-layout-badge{display:inline-block;background:#24775f;color:#fff;border-radius:20px;padding:3px 9px;font-size:.75rem}.exam-selected-layout{padding:12px 16px;background:#edf8f3;border-left:4px solid #248f73;border-radius:8px}.exam-tab-content{margin-top:18px}
+
+.subject-question-review{margin:12px 0;border:1px solid #d8e3e8;border-radius:10px;padding:12px}.subject-question-review>summary{cursor:pointer;font-weight:700;color:#285966}.subject-question-table{margin-top:12px}@media print{.subject-question-review{break-inside:auto}.subject-question-review::details-content{display:block!important;content-visibility:visible!important}.subject-question-review:not([open])>*:not(summary){display:block!important}}
+
+/* Compact exam setup and evaluation controls. */
+.subject-range-head,.subject-range-row{display:grid;grid-template-columns:minmax(140px,2fr) repeat(3,minmax(64px,1fr));gap:10px;align-items:center}
+.subject-range-head{font-size:.76rem;color:var(--muted,#657b8e);margin:8px 0 4px}
+.subject-range-row{margin:5px 0}.subject-range-row label{margin:0;min-width:0}.subject-range-row input,.subject-range-row select{width:100%;min-height:34px;padding:6px 9px;margin:0}
+.sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
+.exam-teacher-select{margin-top:16px}.exam-teacher-select details{max-width:660px;border:1px solid #dbe5eb;border-radius:10px;background:#f7fafc;padding:10px 12px}.exam-teacher-select summary{cursor:pointer;font-weight:600}.teacher-checklist{max-height:240px;overflow:auto;padding-top:8px}.teacher-checklist label{display:flex;align-items:center;gap:9px;padding:6px;margin:0}.teacher-checklist input{width:16px;min-height:16px}.teacher-checklist small{display:block;color:#657b8e}.exam-teacher-select>small{display:block;margin-top:5px;color:#657b8e}
+.eval-actions-compact{gap:10px!important;align-items:start}.eval-actions-compact .eval-compact-card{padding:14px!important;min-height:0!important}.eval-actions-compact h3{font-size:.95rem;margin:0 0 8px}.eval-actions-compact p{font-size:.8rem;line-height:1.4;margin:0 0 8px}.eval-actions-compact button{padding:8px 11px;min-height:34px;font-size:.8rem}.eval-actions-compact input{min-height:34px;padding:7px 9px}.eval-actions-compact label{font-size:.8rem}.exam-tagging-status{padding:14px!important;margin-bottom:10px}.exam-tagging-status h3{margin:0;font-size:.95rem}.tagging-teacher-row{display:flex;gap:12px;align-items:center;flex-wrap:wrap;padding:7px 0;font-size:.85rem}.tagging-complete,.tagging-pending{padding:3px 9px;border-radius:20px;font-weight:600}.tagging-complete{background:#ddf5e7;color:#17643b}.tagging-pending{background:#fff0cf;color:#835500}
+@media(max-width:560px){.subject-range-head,.subject-range-row{grid-template-columns:minmax(100px,1.5fr) repeat(3,minmax(45px,1fr));gap:5px}.subject-range-row input,.subject-range-row select{font-size:.8rem;padding:5px}.eval-actions-compact{grid-template-columns:1fr!important}}

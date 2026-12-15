@@ -79,7 +79,7 @@ export default function Subjects() {
       <p><Link to="/syllabus">Open syllabus library: chapters, topics and subtopics</Link></p>
       {canEdit && <form className="card row" onSubmit={onSubmit} aria-label={editingId === null ? "Add subject" : "Edit subject"}>
         <label>Name<input ref={nameInput} value={name} onChange={(e) => setName(e.target.value)} maxLength={80} required disabled={busy} /></label>
-        <label>Code<input value={code} onChange={(e) => setCode(e.target.value)} maxLength={20} disabled={busy} /></label>
+        <label>Subject Code<input placeholder="e.g. PHY, CHEM, BOT, ZOO" value={code} onChange={(e) => setCode(e.target.value)} maxLength={20} disabled={busy} /></label>
         <button disabled={busy}>{editingId === null ? "Add subject" : "Save changes"}</button>
         {editingId !== null && <button className="secondary" type="button" disabled={busy} onClick={() => {
           clearForm();
@@ -116,7 +116,7 @@ export default function Subjects() {
             <span className="record-icon"><Icon path={iconPaths.subjects} size={22}/></span>
             {canDelete && <label className="record-select"><input type="checkbox" aria-label={`Select ${s.name}`} checked={selected.has(s.id)} onChange={(event) => setSelected(toggleId(selected,s.id,event.target.checked))}/></label>}
             <h3>{s.name}</h3>
-            <p className="record-kind">SUBJECT · {s.code || 'No code'}</p>
+            <p className="record-kind">Subject Code: {s.code || 'Not set'}</p>
             <p className="muted">Manage chapters, topics and linked concepts in the syllabus library.</p>
             <div className="record-card-actions"><Link className="btn secondary" to="/syllabus">Open syllabus</Link>{subjectActions(s)}</div>
           </article>)}
@@ -128,7 +128,7 @@ export default function Subjects() {
                 indeterminate={rows.some((s) => selected.has(s.id))}
                 onChange={(on) => setSelected(setAll(rows.map((s) => s.id), on))}
               />}
-              <th>Name</th><th>Code</th>{(canEdit || canDelete) && <th>Actions</th>}
+              <th>Name</th><th>Subject Code</th>{(canEdit || canDelete) && <th>Actions</th>}
             </tr>
           </thead>
           <tbody>

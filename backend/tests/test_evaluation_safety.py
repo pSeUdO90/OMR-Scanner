@@ -1,5 +1,7 @@
 import json
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date
+from threading import Event
 from types import SimpleNamespace
 from uuid import uuid4
 
@@ -192,7 +194,7 @@ def api_exam():
     client = TestClient(app)
     layout = client.post('/api/layouts/design', json={"name": uuid4().hex, "total_questions": 2, "columns": 1, "options": "ABCDE"}).json()
     payload = dict(name=uuid4().hex, exam_date="2026-11-28", layout_id=layout['id'])
-    response = client.post('/api/exams', json=payload)
+    response = client.post_exam(json=payload)
     assert response.status_code == 200, response.text
     prefix = f"/api/exams/{response.json()['id']}"
     yield client, prefix, payload
@@ -265,6 +267,67 @@ def test_api_all_failed_sheets_remain_draft(api_exam):
     assert response.json()['evaluated'] == 0 and len(response.json()['errors']) == 1
     assert client.get(prefix).json()['status'] == 'draft'
     assert client.post(prefix+'/publish').status_code == 400
+
+
+def test_evaluation_progress_counts_failures_and_is_private(api_exam, monkeypatch):
+    from fastapi.testclient import TestClient as RawClient
+    from app.database import SessionLocal
+    from app.routers import exams
+
+    client, prefix, _ = api_exam
+    exam_id = int(prefix.rsplit("/", 1)[1])
+    assert client.put(prefix + "/answer-key", json={"key_string": "AE"}).status_code == 200
+    with SessionLocal() as db:
+        sheets = [ExamSheet(exam_id=exam_id, filename=name, stored_path=name, status="uploaded")
+                  for name in ("first.png", "second.png")]
+        db.add_all(sheets)
+        db.commit()
+        ids = [sheet.id for sheet in sheets]
+
+    username = uuid4().hex
+    other_user = client.post("/api/users", json={"username": username, "password": "pass123", "role": "admin"}).json()
+    other = RawClient(app)
+    auth = other.post("/api/auth/login", json={"username": username, "password": "pass123"})
+    assert auth.status_code == 200
+    other.headers["Authorization"] = "Bearer " + auth.json()["token"]
+
+    job = uuid4()
+    progress_url = f"{prefix}/evaluate/progress/{job}"
+    paused = Event()
+    release = Event()
+    def read_image(path):
+        if path == "second.png":
+            paused.set()
+            release.wait(timeout=15)
+        raise ValueError(f"{path} could not be read")
+
+    monkeypatch.setattr(exams, "load_image", read_image)
+    try:
+        assert client.get(progress_url).json() is None
+        assert RawClient(app).get(progress_url).status_code == 401
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            request = pool.submit(client.post, f"{prefix}/evaluate?progress_id={job}", json={"ids": ids})
+            try:
+                assert paused.wait(timeout=10)
+                response = client.get(progress_url)
+                assert response.json() == {"completed": 1, "total": 2}
+                assert response.headers["cache-control"] == "no-store"
+                assert other.get(progress_url).json() is None
+                assert client.get(f"/api/exams/{exam_id + 1}/evaluate/progress/{job}").json() is None
+                assert client.post(f"{prefix}/evaluate?progress_id={job}", json={"ids": ids}).status_code == 409
+            finally:
+                release.set()
+            finished = request.result(timeout=10)
+        assert finished.status_code == 200
+        assert finished.json() == {"evaluated": 0, "errors": [
+            {"sheet_id": ids[0], "error": "first.png could not be read"},
+            {"sheet_id": ids[1], "error": "second.png could not be read"},
+        ]}
+        assert client.get(progress_url).json() is None
+        assert client.post(f"{prefix}/evaluate?progress_id={job}", json={"ids": []}).status_code == 400
+        assert client.get(progress_url).json() is None
+    finally:
+        client.delete(f"/api/users/{other_user['id']}")
 
 
 def test_publish_requires_confirmed_unique_students(api_exam):

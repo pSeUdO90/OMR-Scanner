@@ -4,6 +4,7 @@ from collections import defaultdict
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from .marking import JEE_ADV
 from .models import Exam, Subject
 from .scoring import grace_questions
 from .syllabus_models import ExamSyllabus, QuestionMapping, SyllabusNode
@@ -43,12 +44,15 @@ def build_topic_diagnostics(db: Session, exam: Exam, item_analysis: list[dict]) 
         return " → ".join([subject, *reversed(labels)])
 
     result = []
+    outcomes = ("right", "wrong", "left", "invalid")
+    if getattr(exam, "marking_scheme", None) == JEE_ADV:
+        outcomes += ("partial",)
     for node_id, questions in grouped.items():
         if node_id not in nodes:
             continue
-        totals = {outcome: sum(row[outcome] for row in questions) for outcome in ("right", "wrong", "left", "invalid")}
+        totals = {outcome: sum(row.get(outcome, 0) for row in questions) for outcome in outcomes}
         responses = sum(totals.values())
-        if responses and (totals["wrong"] or totals["left"]):
+        if responses and (totals["wrong"] or totals["left"] or totals.get("partial")):
             result.append({
                 "concept_id": node_id,
                 "path": path(node_id),
@@ -57,7 +61,7 @@ def build_topic_diagnostics(db: Session, exam: Exam, item_analysis: list[dict]) 
                 **totals,
             })
     return sorted(result, key=lambda row: (
-        -(row["wrong"] + row["left"]) / row["responses"],
+        -(row["wrong"] + row["left"] + row.get("partial", 0)) / row["responses"],
         -len(row["questions"]),
         row["path"].casefold(),
     ))

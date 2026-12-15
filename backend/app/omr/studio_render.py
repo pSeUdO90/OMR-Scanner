@@ -12,7 +12,7 @@ import numpy as np
 from PIL import Image, ImageDraw
 
 from .option_watermark import draw_option_watermark
-from .studio_options import studio_block_options
+from .studio_options import MarkedChoices, option_is_marked, studio_block_options
 from .studio_typography import (
     LABEL_SIZE_MM,
     QUESTION_SIZE_MM,
@@ -630,7 +630,7 @@ def _draw_name_block(canvas: np.ndarray, block: dict, g: dict, text: _StudioText
 
 
 def _draw_mcq_block(
-    canvas: np.ndarray, block: dict, g: dict, text: _StudioText, options: str, answers: dict[int, str], decorations: dict,
+    canvas: np.ndarray, block: dict, g: dict, text: _StudioText, options: str, answers: dict[int, MarkedChoices], decorations: dict,
     design: _BlockDecoration, tint: tuple[int, int, int], padding: tuple[float, float, float],
 ) -> None:
     start_q = int(block.get("startQ") or 1)
@@ -670,11 +670,11 @@ def _draw_mcq_block(
         marked = answers.get(start_q + r)
         for c, option in enumerate(options):
             x, y = _cell_center(block["col0"] + 1 + c, block["row0"] + r, g)
-            _circle(canvas, x, y, radius, filled=option == marked, label=option if design.show_watermarks else "")
+            _circle(canvas, x, y, radius, filled=option_is_marked(option, marked), label=option if design.show_watermarks else "")
 
 
 def generate_studio_sheet(
-    config: dict, roll: str = "", answers: dict[int, str] | None = None, *,
+    config: dict, roll: str = "", answers: dict[int, MarkedChoices] | None = None, *,
     student_name: str = "", test_id: str = "", test_no: str = "", exam_date: str = "",
     print_prefill_fields: bool = False,
 ) -> np.ndarray:

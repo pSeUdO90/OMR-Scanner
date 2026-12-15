@@ -8,16 +8,18 @@ import tempfile
 from contextlib import ExitStack
 from io import BytesIO, StringIO
 from pathlib import Path
-from uuid import uuid4
+from threading import Lock
+from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
-from fastapi.responses import FileResponse, StreamingResponse
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from openpyxl import Workbook
 from openpyxl.styles import Font
 from PIL import Image
 from sqlalchemy.orm import Session, joinedload, selectinload
 from starlette.concurrency import run_in_threadpool
 
+from ..exam_teachers import set_teachers, tagging_status
 from ..database import UPLOAD_DIR, get_db
 from ..permissions import require_resource_permission
 from ..exam_audit import ExamAuditEvent, record_exam_change
@@ -25,6 +27,7 @@ from ..exam_diagnostics import build_topic_diagnostics
 from ..exam_result_sheets import add_formatted_result_sheets
 from ..exam_roster import ExamRoster, capture_roster, require_reconciled_roster, roster_view, set_absence
 from ..exam_validation import parse_key_text, validate_key, validate_marking, validate_subject_maps
+from ..marking import JEE_ADV, MarkingSection, numeric_value, required_numeric, rules_for, section_rules
 from ..models import Exam, ExamSheet, ExamSubjectMap, OmrLayout, SheetQuestionResult, Student, Subject
 from ..omr.analyze import analyze_layout_config
 from ..omr.generator import generate_sheet, prefill_on_layout_sample, uses_regenerated_studio_sheet
@@ -35,10 +38,11 @@ from ..windows_scanner import ScannerError, capture_feeder, list_scanners
 from ..omr.sample_file import sample_to_image_bytes, pdf_page_images
 from ..omr.a4_pdf import sheets_bgr_to_pdf
 from ..omr.studio_render import _digit_role, generate_studio_sheet
+from ..omr.studio_options import MarkedChoices
 from ..omr.studio_validation import validate_studio_layout
-from ..schemas import AnswerKeyIn, AssignSheetIn, ExamIn, ExamOut, GraceIn, SheetIdsIn, SheetOut, SubjectMapOut
+from ..schemas import AnswerKeyIn, AssignSheetIn, ExamIn, ExamCreateIn, ExamOut, GraceIn, NumericResponsesIn, SheetIdsIn, SheetOut, SubjectMapOut
 from ..scoring import assigned_students, bind_sheet_student, build_analytics, grace_questions, parse_question_numbers, rescore_stored_sheets, score_sheet
-from ..syllabus_models import QuestionMapping, ExamSyllabus, MappingAudit, StudyAction, PerformanceAttempt
+from ..syllabus_models import Curriculum, QuestionMapping, ExamSyllabus, MappingAudit, StudyAction, PerformanceAttempt
 from ..academic import exam_classes, lock_for_change, validate_exam_assignment
 from ..security import get_current_user
 from ..models import AppUser
@@ -55,7 +59,7 @@ def _unpublish(exam: Exam) -> None:
 def _validated_key(exam: Exam, key: dict, *, complete: bool = False) -> dict:
     try:
         validate_marking(exam.correct_marks, exam.wrong_marks, exam.unattempted_marks)
-        return validate_key(key, exam.layout, grace_questions(exam), complete=complete)
+        return validate_key(key, exam.layout, grace_questions(exam), complete=complete, rules=rules_for(exam))
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
 
@@ -73,9 +77,9 @@ def _save_key(db: Session, exam: Exam, key: dict, user: AppUser) -> None:
         exam.status = "evaluated"
 
 
-def _parse_key(text: str, options: str) -> dict:
+def _parse_key(text: str, exam: Exam) -> dict:
     try:
-        return parse_key_text(text, options)
+        return parse_key_text(text, exam.layout.options, structured_only=exam.marking_scheme == JEE_ADV)
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
 
@@ -106,7 +110,7 @@ def validate_custom_test_id(db: Session, value: str, layout: OmrLayout, *, exam:
         grid = config.get("test_id") or {}
         sizes = [int(grid["cols"])] if grid.get("cols") else []
     if sizes and len(value) > min(sizes):
-        raise HTTPException(400, f"The selected layout’s Test ID block has only {min(sizes)} columns.")
+        raise HTTPException(400, f"The selected layoutâ€™s Test ID block has only {min(sizes)} columns.")
     # Treat equivalent zero-padded IDs as duplicates, but keep the entered text.
     existing = db.query(Exam.test_id)
     if exam is not None:
@@ -131,7 +135,8 @@ def _exam_out(exam: Exam, *, with_analysis: bool = False) -> ExamOut:
         )
     sheets = exam.sheets or []
     return ExamOut(
-        id=exam.id,
+        id=exam.id,teacher_ids=exam.teacher_ids or [],tagging_status=tagging_status(exam),
+        syllabus_id=exam.syllabus_assignment.curriculum_id if exam.syllabus_assignment else None,
         name=exam.name,
         exam_date=exam.exam_date,
         exam_type=exam.exam_type,
@@ -139,6 +144,8 @@ def _exam_out(exam: Exam, *, with_analysis: bool = False) -> ExamOut:
         correct_marks=exam.correct_marks,
         wrong_marks=exam.wrong_marks,
         unattempted_marks=exam.unattempted_marks,
+        marking_scheme=exam.marking_scheme,
+        marking_sections=exam.marking_sections,
         layout_id=exam.layout_id,
         layout_name=exam.layout.name if exam.layout else "",
         total_questions=exam.layout.total_questions if exam.layout else 0,
@@ -217,8 +224,35 @@ def get_next_test_id(db: Session = Depends(get_db)):
     return {"test_id": allocate_test_id(db)}
 
 
+def _validate_exam_syllabus(db: Session, syllabus_id: int):
+    selected = db.get(Curriculum, syllabus_id)
+    if not selected or selected.archived:
+        raise HTTPException(400, "Choose an active syllabus from the Syllabus Library")
+    return selected
+
+
+def _set_exam_syllabus(db: Session, exam: Exam, syllabus_id: int):
+    assignment = db.get(ExamSyllabus, exam.id)
+    if assignment and assignment.curriculum_id == syllabus_id:
+        return
+    _validate_exam_syllabus(db, syllabus_id)
+    if db.query(QuestionMapping).filter(QuestionMapping.exam_id == exam.id).filter(
+        (QuestionMapping.primary_concept_id.is_not(None)) | QuestionMapping.concepts.any()
+    ).first():
+        raise HTTPException(409, "Clear existing concept tags before changing the syllabus. Scores are unaffected.")
+    if assignment:
+        assignment.curriculum_id = syllabus_id
+        assignment.revision += 1
+    else:
+        db.add(ExamSyllabus(exam_id=exam.id, curriculum_id=syllabus_id, revision=0))
+    db.flush()
+    db.expire(exam, ['syllabus_assignment'])
+
+
 @router.post("", response_model=ExamOut)
-def create_exam(payload: ExamIn, db: Session = Depends(get_db)):
+def create_exam(payload: ExamCreateIn, db: Session = Depends(get_db)):
+    lock_for_change(db)
+    _validate_exam_syllabus(db, payload.syllabus_id)
     classes, section = validate_exam_assignment(db, payload.class_name, payload.class_names, payload.section)
     layout = db.get(OmrLayout, payload.layout_id)
     if not layout:
@@ -227,7 +261,8 @@ def create_exam(payload: ExamIn, db: Session = Depends(get_db)):
         raise HTTPException(400, "Only finalized OMR layouts can be used in an exam")
     try:
         validate_marking(payload.correct_marks, payload.wrong_marks, payload.unattempted_marks)
-        key = validate_key(payload.answer_key, layout)
+        rules = section_rules(payload.marking_scheme, payload.marking_sections, layout)
+        key = validate_key(payload.answer_key, layout, rules=rules)
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
     test_id = (
@@ -242,6 +277,8 @@ def create_exam(payload: ExamIn, db: Session = Depends(get_db)):
         correct_marks=payload.correct_marks,
         wrong_marks=payload.wrong_marks,
         unattempted_marks=payload.unattempted_marks,
+        marking_scheme=payload.marking_scheme,
+        marking_sections=[row.model_dump() for row in payload.marking_sections],
         layout_id=payload.layout_id,
         answer_key_json=json.dumps(key),
         test_id=test_id,
@@ -254,7 +291,9 @@ def create_exam(payload: ExamIn, db: Session = Depends(get_db)):
     )
     db.add(exam)
     db.flush()
+    _set_exam_syllabus(db, exam, payload.syllabus_id)
     _replace_subject_maps(db, exam, payload.subject_maps, layout)
+    set_teachers(db, exam, payload.teacher_ids)
     db.commit()
     return _exam_out(_load_exam(db, exam.id))
 
@@ -336,6 +375,10 @@ def update_exam(exam_id: int, payload: ExamIn, db: Session = Depends(get_db)):
     exam = _load_exam(db, exam_id)
     if exam.status in ("evaluated", "published"):
         raise HTTPException(409, "Exam already evaluated. Only the answer key can be changed.")
+    if 'syllabus_id' in payload.model_fields_set:
+        if payload.syllabus_id is None:
+            raise HTTPException(400, "Choose a syllabus; an existing selection cannot be removed")
+        _set_exam_syllabus(db, exam, payload.syllabus_id)
     classes, section = validate_exam_assignment(
         db, payload.class_name, payload.class_names, payload.section, previous=exam_classes(exam)
     )
@@ -352,7 +395,16 @@ def update_exam(exam_id: int, payload: ExamIn, db: Session = Depends(get_db)):
         raise HTTPException(400, "Only finalized OMR layouts can be used in an exam")
     try:
         validate_marking(payload.correct_marks, payload.wrong_marks, payload.unattempted_marks)
-        validate_key(json.loads(exam.answer_key_json or "{}"), layout, grace_questions(exam))
+        # Older clients omit the new fields when editing other exam settings.
+        scheme = payload.marking_scheme if "marking_scheme" in payload.model_fields_set else exam.marking_scheme
+        if "marking_sections" in payload.model_fields_set:
+            sections = payload.marking_sections
+        elif scheme == JEE_ADV:
+            sections = [MarkingSection.model_validate(row) for row in exam.marking_sections]
+        else:
+            sections = []
+        rules = section_rules(scheme, sections, layout)
+        key = validate_key(json.loads(exam.answer_key_json or "{}"), layout, grace_questions(exam), rules=rules)
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
     test_id = exam.test_id
@@ -365,6 +417,13 @@ def update_exam(exam_id: int, payload: ExamIn, db: Session = Depends(get_db)):
     exam.correct_marks = payload.correct_marks
     exam.wrong_marks = payload.wrong_marks
     exam.unattempted_marks = payload.unattempted_marks
+    exam.marking_scheme = scheme
+    exam.marking_sections = [row.model_dump() for row in sections]
+    exam.answer_key_json = json.dumps(key)
+    if scheme == JEE_ADV or any(sheet.numeric_responses for sheet in exam.sheets):
+        numerical_questions = required_numeric(rules)
+        for sheet in exam.sheets:
+            sheet.numeric_responses = {q: value for q, value in (sheet.numeric_responses or {}).items() if q in numerical_questions}
     exam.test_id = test_id
     exam.layout_id = payload.layout_id
     exam.test_no = payload.test_no
@@ -373,6 +432,7 @@ def update_exam(exam_id: int, payload: ExamIn, db: Session = Depends(get_db)):
     exam.section = section
     exam.batch = payload.batch
     _replace_subject_maps(db, exam, payload.subject_maps, layout)
+    set_teachers(db, exam, payload.teacher_ids)
     db.commit()
     return _exam_out(_load_exam(db, exam.id))
 
@@ -381,12 +441,13 @@ def update_exam(exam_id: int, payload: ExamIn, db: Session = Depends(get_db)):
 def set_grace_marks(
     exam_id: int, payload: GraceIn, db: Session = Depends(get_db), user: AppUser = Depends(get_current_user),
 ):
+    lock_for_change(db)
     exam = _load_exam(db, exam_id)
     before = grace_questions(exam)
     try:
         questions = parse_question_numbers(payload.questions, max_question=exam.layout.total_questions)
         validate_key(json.loads(exam.answer_key_json or "{}"), exam.layout, questions,
-                     complete=any(s.answers_json and s.answers_json != "{}" for s in exam.sheets))
+                     complete=any(s.answers_json and s.answers_json != "{}" for s in exam.sheets), rules=rules_for(exam))
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
     key=json.loads(exam.answer_key_json or '{}')
@@ -477,8 +538,9 @@ def get_omr_sample(exam_id: int, db: Session = Depends(get_db)):
 async def upload_answer_key(
     exam_id: int, file: UploadFile = File(...), db: Session = Depends(get_db), user: AppUser = Depends(get_current_user),
 ):
-    exam = _load_exam(db, exam_id)
     raw = await file.read()
+    lock_for_change(db)
+    exam = _load_exam(db, exam_id)
     name = (file.filename or "").lower()
     key: dict[str, str] = {}
     if name.endswith((".png", ".jpg", ".jpeg", ".tif", ".tiff", ".webp", ".bmp")):
@@ -486,17 +548,23 @@ async def upload_answer_key(
         dest.parent.mkdir(parents=True, exist_ok=True)
         dest.write_bytes(raw)
         layout = parse_layout(exam.layout.config_json)
+        rules = rules_for(exam)
+        multiple = {q for q, rule in rules.items() if rule.kind == "multiple"}
+        numeric = required_numeric(rules)
+        preserve = json.loads(exam.answer_key_json or "{}")
         try:
-            result = evaluate_image(load_image(dest), layout)
+            image = load_image(dest)
+            result = evaluate_image(image, layout, multiple_questions=multiple) if multiple else evaluate_image(image, layout)
         except (OMRAlignmentError, ValueError) as exc:
             raise HTTPException(400, f"Could not read answer-key sheet: {exc}") from exc
-        key = {q: ans for q, ans in result["answers"].items() if ans and ans != "MULTI"}
+        key = {q: ans for q, ans in result["answers"].items() if q not in numeric and ans and ans != "MULTI"}
+        key.update({q: ans for q, ans in preserve.items() if q in numeric})
     else:
         try:
             text = raw.decode("utf-8-sig")
         except UnicodeDecodeError as exc:
             raise HTTPException(400, "Answer key text must use UTF-8") from exc
-        key = _parse_key(text, exam.layout.options)
+        key = _parse_key(text, exam)
     if not key:
         raise HTTPException(400, "Could not read an answer key from that file")
     _save_key(db, exam, key, user)
@@ -508,10 +576,11 @@ async def upload_answer_key(
 def set_answer_key(
     exam_id: int, payload: AnswerKeyIn, db: Session = Depends(get_db), user: AppUser = Depends(get_current_user),
 ):
+    lock_for_change(db)
     exam = _load_exam(db, exam_id)
     key = payload.answer_key or {}
     if payload.key_string is not None:
-        key = _parse_key(payload.key_string, exam.layout.options)
+        key = _parse_key(payload.key_string, exam)
     _save_key(db, exam, key, user)
     db.commit()
     return _exam_out(_load_exam(db, exam_id))
@@ -648,7 +717,10 @@ async def scan_sheets(exam_id: int, payload: FeederScanIn, request: Request, db:
         raise HTTPException(507, "Could not save the scanned batch. No sheets were added.") from error
 
 
-def _sheet_out(sheet: ExamSheet) -> SheetOut:
+def _sheet_out(sheet: ExamSheet, required: set[str] | None = None) -> SheetOut:
+    if required is None:
+        required = required_numeric(rules_for(sheet.exam), grace_questions(sheet.exam))
+    numeric = sheet.numeric_responses or {}
     return SheetOut(
         id=sheet.id,
         exam_id=sheet.exam_id,
@@ -664,6 +736,9 @@ def _sheet_out(sheet: ExamSheet) -> SheetOut:
         wrong_count=sheet.wrong_count,
         left_count=sheet.left_count,
         invalid_count=sheet.invalid_count,
+        partial_count=sheet.partial_count or 0,
+        numeric_responses=numeric,
+        needs_numeric=bool(required - numeric.keys()),
         has_overlay=bool(sheet.overlay_path and Path(sheet.overlay_path).exists()),
         assigned_manually=bool(getattr(sheet, "assigned_manually", False)),
     )
@@ -696,7 +771,7 @@ def _process_one_sheet(db: Session, exam: Exam, sheet: ExamSheet, layout: dict, 
     sheet.answers_json = "{}"
     sheet.overlay_path = ""
     sheet.raw_score = sheet.max_score = 0
-    sheet.right_count = sheet.wrong_count = sheet.left_count = sheet.invalid_count = 0
+    sheet.right_count = sheet.wrong_count = sheet.left_count = sheet.invalid_count = sheet.partial_count = 0
     db.query(SheetQuestionResult).filter(SheetQuestionResult.sheet_id == sheet.id).delete()
     sheet.error_message = ""
     return {
@@ -715,7 +790,43 @@ def _process_one_sheet(db: Session, exam: Exam, sheet: ExamSheet, layout: dict, 
 @router.get("/{exam_id}/sheets", response_model=list[SheetOut])
 def list_sheets(exam_id: int, db: Session = Depends(get_db)):
     exam = _load_exam(db, exam_id)
-    return [_sheet_out(sheet) for sheet in exam.sheets]
+    required = required_numeric(rules_for(exam), grace_questions(exam))
+    return [_sheet_out(sheet, required) for sheet in exam.sheets]
+
+
+@router.put("/{exam_id}/sheets/{sheet_id}/numeric-responses", response_model=SheetOut)
+def save_numeric_responses(
+    exam_id: int, sheet_id: int, payload: NumericResponsesIn,
+    db: Session = Depends(get_db), user: AppUser = Depends(get_current_user),
+):
+    lock_for_change(db)
+    exam = _load_exam(db, exam_id)
+    sheet = _get_sheet(db, exam_id, sheet_id)
+    rules = rules_for(exam)
+    allowed = required_numeric(rules)
+    if not allowed:
+        raise HTTPException(400, "This exam has no numerical-response questions.")
+    required = required_numeric(rules, grace_questions(exam))
+    if required - payload.responses.keys() or payload.responses.keys() - allowed:
+        raise HTTPException(400, "Enter or confirm blank for every numerical question without grace. Do not include option questions.")
+    numeric = dict(sheet.numeric_responses or {})
+    for q, value in payload.responses.items():
+        value = value.strip()
+        if value:
+            try:
+                numeric_value(value)
+            except ValueError as exc:
+                raise HTTPException(400, f"Question {q}: {exc}") from exc
+        numeric[q] = value
+    if numeric != sheet.numeric_responses:
+        sheet.numeric_responses = numeric
+        if sheet.status in ("evaluated", "unmatched") and sheet.max_score:
+            score_sheet(db, exam, sheet, json.loads(sheet.answers_json), sheet.detected_roll,
+                        alignment=json.loads(sheet.alignment_json or "{}"))
+            _unpublish(exam)
+        record_exam_change(db, exam_id, user, "numeric_responses", f"Saved numerical responses for sheet #{sheet.id}.")
+        db.commit()
+    return _sheet_out(sheet, required)
 
 
 @router.post("/{exam_id}/process-omr")
@@ -769,21 +880,55 @@ class ExamEvaluationSelection(SheetIdsIn):
     model_config = {"extra": "forbid", "strict": True}
 
 
+_evaluation_progress: dict[tuple[int, int, UUID], tuple[int, int] | None] = {}
+_evaluation_lock = Lock()
+
+
+@router.get("/{exam_id}/evaluate/progress/{progress_id}")
+def evaluation_progress(exam_id: int, progress_id: UUID, user: AppUser = Depends(get_current_user)):
+    with _evaluation_lock:
+        counts = _evaluation_progress.get((user.id, exam_id, progress_id))
+    data = {"completed": counts[0], "total": counts[1]} if counts else None
+    return JSONResponse(data, headers={"Cache-Control": "no-store"})
+
+
 @router.post("/{exam_id}/evaluate")
 def evaluate_exam(
     exam_id: int,
     db: Session = Depends(get_db),
     payload: ExamEvaluationSelection | bytes | None = None,
+    progress_id: UUID | None = None,
+    user: AppUser = Depends(get_current_user),
 ):
+    if progress_id is None:
+        return _evaluate_exam(exam_id, db, payload)
+
+    job = (user.id, exam_id, progress_id)
+    with _evaluation_lock:
+        if job in _evaluation_progress:
+            raise HTTPException(409, "This evaluation is already running")
+        _evaluation_progress[job] = None
+
+    def report(completed: int, total: int) -> None:
+        with _evaluation_lock:
+            _evaluation_progress[job] = (completed, total)
+
+    try:
+        return _evaluate_exam(exam_id, db, payload, report)
+    finally:
+        with _evaluation_lock:
+            _evaluation_progress.pop(job, None)
+
+
+def _evaluate_exam(exam_id, db, payload, report=None):
     # Older browser clients post "{}" as text/plain for actions without a payload.
     if isinstance(payload, bytes):
         if payload.strip() != b"{}":
             raise HTTPException(422, "Send sheet IDs as a JSON object")
         payload = None
     targeted = payload is not None and "ids" in payload.model_fields_set
-    if targeted:
-        # A concurrent retry must check eligibility after prior writes finish.
-        lock_for_change(db)
+    # Check eligibility and recorded numerical values after prior writes finish.
+    lock_for_change(db)
     exam = _load_exam(db, exam_id)
     key = json.loads(exam.answer_key_json or "{}")
     _validated_key(exam, key, complete=True)
@@ -802,13 +947,23 @@ def evaluate_exam(
             raise HTTPException(409, "Already evaluated sheets cannot be retried. Refresh the scan review and try again.")
 
     layout = parse_layout(exam.layout.config_json)
+    rules = rules_for(exam)
+    multiple = {q for q, rule in rules.items() if rule.kind == "multiple"}
+    required = required_numeric(rules, grace_questions(exam))
     evaluated = 0
     errors = []
-    for sheet in sheets:
+    if report:
+        report(0, len(sheets))
+    for completed, sheet in enumerate(sheets, 1):
+        if required - (sheet.numeric_responses or {}).keys():
+            errors.append({"sheet_id": sheet.id, "error": "Confirm all numerical responses in scan review before evaluating."})
+            if report:
+                report(completed, len(sheets))
+            continue
         try:
             with db.begin_nested():
                 image = load_image(sheet.stored_path)
-                result = evaluate_image(image, layout)
+                result = evaluate_image(image, layout, multiple_questions=multiple) if multiple else evaluate_image(image, layout)
                 overlay_path = str(Path(sheet.stored_path).with_name(f"overlay-{sheet.id}-detected.png"))
                 save_image(overlay_path, result["overlay"])
                 sheet.overlay_path = overlay_path
@@ -818,7 +973,9 @@ def evaluate_exam(
             sheet.status = "error"
             sheet.error_message = str(exc)
             errors.append({"sheet_id": sheet.id, "error": str(exc)})
-    has_existing_scores = targeted and any(
+        if report:
+            report(completed, len(sheets))
+    has_existing_scores = (targeted or bool(rules)) and any(
         sheet.status == "evaluated"
         or (sheet.status == "unmatched" and sheet.answers_json not in (None, "", "{}"))
         for sheet in exam.sheets
@@ -879,22 +1036,20 @@ def exam_results(exam_id: int, db: Session = Depends(get_db)):
     return result
 
 
-@router.get("/{exam_id}/results.csv")
-def exam_results_csv(exam_id: int, db: Session = Depends(get_db)):
-    exam = _load_exam(db, exam_id, with_results=True)
-    analytics = build_analytics(exam)
-    buf = StringIO()
-    writer = csv.writer(buf)
+def _rank_export_rows(analytics):
     subject_names = [s["subject_name"] for s in analytics["subjects"]]
-    writer.writerow(
+    fields = [("R", "right"), ("W", "wrong"), ("L", "left")]
+    advanced = analytics["marking_scheme"] == JEE_ADV
+    if advanced:
+        fields.append(("P", "partial"))
+    yield (
         ["Rank", "Roll No", "Name", "Class", "Section", "Right", "Wrong", "Left", "Invalid", "Score", "Max", "Percentage"]
-        + [f"{name} R" for name in subject_names]
-        + [f"{name} W" for name in subject_names]
-        + [f"{name} L" for name in subject_names]
+        + (["Partial"] if advanced else [])
+        + [f"{name} {label}" for label, _ in fields for name in subject_names]
     )
     for row in analytics["results"]:
         by_subject = {s["subject_name"]: s for s in row["subjects"]}
-        writer.writerow(
+        yield (
             [
                 row["rank"],
                 row["roll_no"],
@@ -909,10 +1064,17 @@ def exam_results_csv(exam_id: int, db: Session = Depends(get_db)):
                 row["max_score"],
                 row["percentage"],
             ]
-            + [by_subject.get(name, {}).get("right", "") for name in subject_names]
-            + [by_subject.get(name, {}).get("wrong", "") for name in subject_names]
-            + [by_subject.get(name, {}).get("left", "") for name in subject_names]
+            + ([row["partial"]] if advanced else [])
+            + [by_subject.get(name, {}).get(key, "") for _, key in fields for name in subject_names]
         )
+
+
+@router.get("/{exam_id}/results.csv")
+def exam_results_csv(exam_id: int, db: Session = Depends(get_db)):
+    exam = _load_exam(db, exam_id, with_results=True)
+    analytics = build_analytics(exam)
+    buf = StringIO()
+    csv.writer(buf).writerows(_rank_export_rows(analytics))
     data = buf.getvalue().encode("utf-8")
     filename = f"{exam.name.replace(' ', '_')}_rwl.csv"
     return StreamingResponse(
@@ -926,39 +1088,14 @@ def exam_results_csv(exam_id: int, db: Session = Depends(get_db)):
 def exam_results_xlsx(exam_id: int, request: Request, db: Session = Depends(get_db)):
     exam = _load_exam(db, exam_id, with_results=True)
     analytics = build_analytics(exam)
+    advanced = analytics["marking_scheme"] == JEE_ADV
     wb = Workbook()
     ranks = wb.active
     ranks.title = "Rank list"
-    subject_names = [s["subject_name"] for s in analytics["subjects"]]
-    headers = ["Rank", "Roll No", "Name", "Class", "Section", "Right", "Wrong", "Left", "Invalid", "Score", "Max", "Percentage"]
-    headers += [f"{name} R" for name in subject_names]
-    headers += [f"{name} W" for name in subject_names]
-    headers += [f"{name} L" for name in subject_names]
-    ranks.append(headers)
+    for row in _rank_export_rows(analytics):
+        ranks.append(row)
     for cell in ranks[1]:
         cell.font = Font(bold=True)
-    for row in analytics["results"]:
-        by_subject = {s["subject_name"]: s for s in row["subjects"]}
-        ranks.append(
-            [
-                row["rank"],
-                row["roll_no"],
-                row["name"],
-                row["class_name"],
-                row["section"],
-                row["right"],
-                row["wrong"],
-                row["left"],
-                row["invalid"],
-                row["score"],
-                row["max_score"],
-                row["percentage"],
-            ]
-            + [by_subject.get(name, {}).get("right", "") for name in subject_names]
-            + [by_subject.get(name, {}).get("wrong", "") for name in subject_names]
-            + [by_subject.get(name, {}).get("left", "") for name in subject_names]
-        )
-
     overall = wb.create_sheet("Overall RWL")
     overall.append(["Exam", analytics["exam_name"]])
     overall.append(["Appeared", analytics["appeared"]])
@@ -966,21 +1103,23 @@ def exam_results_xlsx(exam_id: int, request: Request, db: Session = Depends(get_
     overall.append(["Highest", analytics["highest_score"]])
     overall.append(["Lowest", analytics["lowest_score"]])
     overall.append([])
-    overall.append(["Subject", "Right", "Wrong", "Left", "Invalid", "Accuracy", "Score", "Max"])
+    overall.append(["Subject", "Right", "Wrong", "Left", "Invalid", "Accuracy", "Score", "Max"] + (["Partial"] if advanced else []))
     for cell in overall[7]:
         cell.font = Font(bold=True)
     rwl_rows = [analytics["overall_rwl"], *analytics["subjects"]]
     for item in rwl_rows:
         overall.append(
             [item["subject_name"], item["right"], item["wrong"], item["left"], item["invalid"], item["accuracy"], item["score"], item["max_score"]]
+            + ([item["partial"]] if advanced else [])
         )
 
     items = wb.create_sheet("Item analysis")
-    items.append(["Question", "Key", "Right", "Wrong", "Left", "Invalid", "Difficulty"])
+    items.append(["Question", "Key", "Right", "Wrong", "Left", "Invalid", "Difficulty"] + (["Partial"] if advanced else []))
     for cell in items[1]:
         cell.font = Font(bold=True)
     for item in analytics["item_analysis"]:
-        items.append([item["question_no"], item["correct"], item["right"], item["wrong"], item["left"], item["invalid"], item["difficulty"]])
+        items.append([item["question_no"], item["correct"], item["right"], item["wrong"], item["left"], item["invalid"], item["difficulty"]]
+                     + ([item["partial"]] if advanced else []))
 
     add_formatted_result_sheets(wb, exam, analytics, str(request.base_url).rstrip("/"))
 
@@ -1105,13 +1244,19 @@ def make_sample_sheet(
     key = json.loads(exam.answer_key_json or "{}")
     parsed: dict[int, str] = {}
     if answers:
-        parsed = {int(q): a for q, a in _validated_key(exam, _parse_key(answers, exam.layout.options)).items()}
+        parsed = {int(q): a for q, a in _validated_key(exam, _parse_key(answers, exam)).items()}
     elif key:
         parsed = {int(k): v for k, v in key.items()}
+    rules = rules_for(exam)
+    sample_marks: dict[int, MarkedChoices] = {
+        q: frozenset(a) if rules and rules[q].kind == "multiple" else a
+        for q, a in parsed.items()
+        if a != "GG" and (not rules or rules[q].kind != "numeric")
+    }
     image = generate_sheet(
         layout,
         roll,
-        parsed,
+        sample_marks,
         test_id=exam.test_id or "",
         test_no=exam.test_no or "",
         exam_date=str(exam.exam_date),
@@ -1170,3 +1315,35 @@ def prefilled_omr_pdf(exam_id: int, db: Session = Depends(get_db)):
         media_type="application/pdf",
         headers={"Content-Disposition": f"attachment; filename={filename}"},
     )
+
+
+@router.get('/{exam_id}/tagging-status')
+def exam_tagging_status(exam_id:int,online:bool=True,db:Session=Depends(get_db)):
+    exam=_load_exam(db,exam_id);remote=None;warning=''
+    if online:
+        from ..online_tagging import fetch_tagging_status
+        try:remote=fetch_tagging_status()
+        except HTTPException:warning='Online tagging status could not be refreshed. Counts below use local mappings.'
+    return {'teachers':tagging_status(exam,remote),'teacher_ids':exam.teacher_ids or [],'subject_ids':[m.subject_id for m in exam.subject_maps],'warning':warning}
+
+
+@router.get('/assignment/teacher-options')
+def exam_teacher_options(db:Session=Depends(get_db)):
+    from ..teacher_models import Teacher
+    return [{'id':t.id,'name':t.name,'subject_id':t.subject_id,'subject_name':t.subject.name if t.subject else ''}
+            for t in db.query(Teacher).order_by(Teacher.name) if t.is_active and t.login_user and t.login_user.is_active and t.login_user.role=='teacher']
+
+
+class TeacherAllotmentIn(BaseModel):
+    teacher_ids:list[int]=Field(max_length=100)
+
+@router.put('/{exam_id}/teacher-allotment')
+def update_teacher_allotment(exam_id:int,payload:TeacherAllotmentIn,db:Session=Depends(get_db)):
+    lock_for_change(db);exam=_load_exam(db,exam_id);set_teachers(db,exam,payload.teacher_ids);db.commit()
+    from ..online_tagging import read_config,push_catalog
+    warning=''
+    if read_config().get('publish_secret'):
+        try:push_catalog(db)
+        except HTTPException:warning='Allotments saved locally. Online update failed; use Push exam & syllabus data before teachers continue.'
+    else:warning='Allotments saved locally. Configure and push online data to apply website access.'
+    return {'ok':True,'warning':warning}

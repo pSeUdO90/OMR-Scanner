@@ -146,3 +146,25 @@ def test_launcher_starts_and_stops_the_batch_and_its_server(launcher, monkeypatc
     assert not launcher.STATE.exists()
     with pytest.raises(OSError), socket.create_connection(("127.0.0.1", port), timeout=0.5):
         pass
+
+
+def test_configured_lan_without_private_address_starts_local_only(launcher, monkeypatch, tmp_path):
+    (tmp_path / "Start OMR LAN.bat").touch()
+    monkeypatch.setattr(launcher, "lan_ipv4_addresses", lambda: ())
+    shared = launcher.startup_lan_mode(tmp_path)
+    assert shared is False
+    env = {}
+    command = launcher.server_command(tmp_path, tmp_path / "python.exe", 5180, env, shared=shared)
+    assert "127.0.0.1" in command and "0.0.0.0" not in command
+    assert env == {} and (tmp_path / "Start OMR LAN.bat").exists()
+
+
+def test_configured_lan_still_uses_available_private_network(launcher, monkeypatch, tmp_path):
+    (tmp_path / "Start OMR LAN.bat").touch()
+    monkeypatch.setattr(launcher, "lan_ipv4_addresses", lambda: ("192.168.1.2",))
+    assert launcher.startup_lan_mode(tmp_path) is True
+
+
+def test_local_startup_never_queries_private_network(launcher, monkeypatch, tmp_path):
+    monkeypatch.setattr(launcher, "lan_ipv4_addresses", lambda: pytest.fail("Unexpected network query"))
+    assert launcher.startup_lan_mode(tmp_path) is False

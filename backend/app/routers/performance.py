@@ -8,6 +8,7 @@ from fastapi.responses import Response
 from pydantic import BaseModel, ConfigDict, Field, StrictInt
 from sqlalchemy.orm import Session, joinedload, selectinload
 from ..database import get_db
+from ..marking import JEE_ADV
 from ..models import AppUser, Exam, ExamSheet, Student, Subject
 from ..permissions import require_resource_permission
 from ..security import get_current_user
@@ -20,16 +21,16 @@ from ..profile_analytics import enrich
 router=APIRouter(prefix='/api/students',tags=['student-performance'],dependencies=[Depends(require_resource_permission)])
 
 
-def empty_bucket():return {'right':0,'wrong':0,'left':0,'invalid':0}
+def empty_bucket():return {'right':0,'wrong':0,'left':0,'invalid':0,'partial':0}
 
 
 def increment(bucket,outcome):
-    key={'R':'right','W':'wrong','L':'left','I':'invalid'}.get(outcome)
+    key={'R':'right','W':'wrong','L':'left','I':'invalid','P':'partial'}.get(outcome)
     if key:bucket[key]+=1
 
 
 def bucket(values):
-    total=sum(values.values());attempted=values['right']+values['wrong']+values['invalid']
+    total=sum(values.values());attempted=values['right']+values['wrong']+values['invalid']+values['partial']
     return {**values,'total':total,'attempted':attempted,'accuracy':round(values['right']/attempted*100,2) if attempted else None,
             'attempt_rate':round(attempted/total*100,2) if total else None}
 
@@ -70,7 +71,7 @@ def collect(db,student_id,curriculum_id=None,exam_type=None,from_date=None,to_da
         counters=empty_bucket()
         for q in sheet.question_results:
             if q.question_no in grace:excluded+=1;continue
-            if q.rwl not in ('R','W','L','I'):continue
+            if q.rwl not in ('R','W','L','I','P'):continue
             increment(counters,q.rwl)
             tag=mapping.get((exam.id,q.question_no));ids=[link.node_id for link in tag.concepts] if tag else []
             all_ids=set()
@@ -130,11 +131,13 @@ def build_performance(db,student_id,curriculum_id=None,exam_type=None,from_date=
     def pct(rows):
         total=sum(h['max_score'] for h in rows)
         return round(sum(h['score'] for h in rows)/total*100,2) if total else None
-    actions=[]
+    actions=[];action_catalogues={}
     for action in db.query(StudyAction).filter_by(student_id=student_id).order_by(StudyAction.created_at.desc()).all():
         node=db.get(SyllabusNode,action.node_id)
         if not node or curriculum_id and node.curriculum_id!=curriculum_id:continue
-        action_nodes=catalog(db,node.curriculum_id);path=next((n['path'] for n in action_nodes if n['id']==node.id),f'Concept #{node.id}')
+        if node.curriculum_id not in action_catalogues:
+            action_catalogues[node.curriculum_id]={n['id']:n['path'] for n in catalog(db,node.curriculum_id)}
+        path=action_catalogues[node.curriculum_id].get(node.id,f'Concept #{node.id}')
         retest=empty_bucket()
         for q in questions:
             if q['exam_id']==action.retest_exam_id and action.node_id in q['all_concept_ids']:increment(retest,q['outcome'])
@@ -158,8 +161,8 @@ def performance(student_id:int,curriculum_id:int|None=None,exam_type:str|None=No
 
 @router.get('/{student_id}/performance/questions')
 def performance_questions(student_id:int,node_id:int|None=None,curriculum_id:int|None=None,exam_type:str|None=None,from_date:date|None=None,to_date:date|None=None,
-                         evidence:Literal['all','direct','linked']='all',outcome:Literal['all','R','W','L','I']='all',exam_id:int|None=None,
-                         page:int=1,db:Session=Depends(get_db)):
+                         evidence:Literal['all','direct','linked']='all',outcome:Literal['all','R','W','L','I','P']='all',exam_id:int|None=None,
+                         page:int=1,subject_id:int|None=None,db:Session=Depends(get_db)):
     if page<1:raise HTTPException(400,'Page must be at least 1')
     if node_id and not db.get(SyllabusNode,node_id):raise HTTPException(404,'Concept not found')
     _,questions,*_=collect(db,student_id,curriculum_id,exam_type,from_date,to_date)
@@ -167,7 +170,7 @@ def performance_questions(student_id:int,node_id:int|None=None,curriculum_id:int
     for q in questions:
         r=reviews.get((q['exam_id'],q['question_no']))
         q['reflection']={'reason':r.reason,'confidence':r.confidence,'note':r.note} if r else {'reason':'not_reviewed','confidence':'not_recorded','note':''}
-    rows=[q for q in questions if (not node_id or node_id in q['all_concept_ids']) and (evidence=='all' or q['linked']==(evidence=='linked')) and (outcome=='all' or q['outcome']==outcome) and (not exam_id or q['exam_id']==exam_id)]
+    rows=[q for q in questions if (not node_id or node_id in q['all_concept_ids']) and (evidence=='all' or q['linked']==(evidence=='linked')) and (outcome=='all' or q['outcome']==outcome) and (not exam_id or q['exam_id']==exam_id) and (not subject_id or q['subject_id']==subject_id)]
     return {'total':len(rows),'page':page,'questions':rows[(page-1)*50:page*50]}
 
 
@@ -281,11 +284,14 @@ def update_action(student_id:int,action_id:int,payload:ActionIn,db:Session=Depen
 def export_performance(student_id:int,curriculum_id:int|None=None,exam_type:str|None=None,from_date:date|None=None,to_date:date|None=None,
                        cohort:Literal['same_exam','class','section','session']='same_exam',db:Session=Depends(get_db)):
     doc=build_performance(db,student_id,curriculum_id,exam_type,from_date,to_date,cohort)
+    advanced=any(h.get('marking_scheme')==JEE_ADV for h in doc['history'])
     rows=[]
     for t in doc['topics']:
-        rows.append([t['path'],t['level'],t['direct']['total'],t['direct']['accuracy'],t['direct']['attempt_rate'],t['direct_tests'],
-                     t['linked']['total'],t['linked']['accuracy'],t['linked_tests'],t['last_tested'],t['evidence']])
-    data=workbook(['Concept','Level','Direct questions','Direct accuracy %','Direct attempt %','Direct tests','Shared linked questions','Shared linked accuracy %','Linked tests','Last tested','Evidence'],rows)
+        rows.append([t['path'],t['level'],t['direct']['total'],t['valid_accuracy'],t['direct']['attempt_rate'],t['direct_tests'],
+                     t['linked']['total'],t['linked']['accuracy'],t['linked_tests'],t['last_tested'],t['evidence'],
+                     *([t['direct']['partial'],t['linked']['partial']] if advanced else [])])
+    data=workbook(['Concept','Level','Direct questions','Valid direct accuracy %','Direct attempt %','Direct tests','Shared linked questions','Linked fully-correct / attempted %','Linked tests','Last tested','Evidence',
+                   *(['Direct partial','Linked partial'] if advanced else [])],rows)
     from io import BytesIO
     from openpyxl import load_workbook
     wb=load_workbook(BytesIO(data));wb.active.title='Concept evidence'
@@ -299,15 +305,34 @@ def export_performance(student_id:int,curriculum_id:int|None=None,exam_type:str|
         for column in ws.columns:ws.column_dimensions[column[0].column_letter].width=25
     a=doc['analytics']
     sheet('Summary',['Metric','Value'],[[key.replace('_',' ').title(),value] for key,value in a['identity'].items()]+[['Finalised tests',doc['tests']],['Valid-answer accuracy %',a['valid_accuracy']],['Mapping coverage %',a['mapping_percentage']],
-        ['Unmapped learning questions',a['unmapped_questions']],['Grace excluded from learning',doc['excluded_grace_questions']],['Overall target %',a['goals']['target_percentage']],['Peer group',cohort]])
-    sheet('Exam history',['Exam','Date','Type','Score','Maximum','Score %','Valid accuracy %','Attempt %','Mapping %','Selected cohort size','Rank','Percentile','Median %','Gap above median','Membership basis'],
+        ['Unmapped learning questions',a['unmapped_questions']],['Grace excluded from learning',doc['excluded_grace_questions']],['Overall target %',a['goals']['target_percentage']],['Peer group',cohort],
+        *([['Partial responses',doc['overall']['partial']]] if advanced else [])])
+    sheet('Exam history',['Exam','Date','Type','Score','Maximum','Score %','Valid accuracy %','Attempt %','Mapping %','Selected cohort size','Rank','Percentile','Median %','Gap above median','Membership basis',
+                         *(['Partial'] if advanced else [])],
         [[h['exam_name'],h['exam_date'],h['exam_type'],h['score'],h['max_score'],h['percentage'],h['valid_accuracy'],h['learning']['attempt_rate'],h['mapping_percentage'],
-          h['comparison']['size'],h['comparison']['rank'],h['comparison']['percentile'],h['comparison']['median'],h['comparison']['gap_above_median'],h['comparison']['membership_basis']] for h in doc['history']])
+          h['comparison']['size'],h['comparison']['rank'],h['comparison']['percentile'],h['comparison']['median'],h['comparison']['gap_above_median'],h['comparison']['membership_basis'],
+          *([h['learning']['partial']] if advanced else [])] for h in doc['history']])
     sheet('Subject comparisons',['Exam','Subject','Valid accuracy %','Cohort size','Rank','Percentile','Median %'],[[r['exam_name'],r['subject_name'],r['accuracy'],r['size'],r['rank'],r['percentile'],r['median']] for r in a['subject_benchmarks']])
     sheet('Learning status',['Concept','Teaching','Learning status','Importance','Valid direct accuracy %','Direct tests','Wrong-test count','Retest due'],[[t['path'],t['teaching_status'],t['learning_status'],t['importance'],t['valid_accuracy'],t['direct_tests'],t['wrong_tests'],t['retest_due']] for t in doc['topics']])
     sheet('Revision plan',['Task','Concept','Status','Due','Note','Retest exam','Retest questions','Retest correct'],[[t['title'],t['path'],t['status'],t['due_date'],t['note'],t['retest_exam_id'],t['retest']['total'],t['retest']['right']] for t in doc['actions']])
     _,questions,*_=collect(db,student_id,curriculum_id,exam_type,from_date,to_date)
     reflections={(r.exam_id,r.question_no):r for r in db.query(QuestionReflection).filter_by(student_id=student_id).all()}
     sheet('Question review',['Exam','Question','Outcome','Linked','Reason','Reported confidence','Note'],[[q['exam_name'],q['question_no'],q['outcome'],q['linked'],r.reason,r.confidence,r.note] for q in questions if (r:=reflections.get((q['exam_id'],q['question_no'])))])
+    from ..report_evidence import build_report
+    report=build_report(db,student_id,doc,dict(curriculum_id=curriculum_id,exam_type=exam_type,from_date=from_date,to_date=to_date,cohort=cohort))
+    review=report['review'];current=bool(review and review['current'])
+    sheet('Historical tests',['Test ID','Test','Date','Type','Net marks','Maximum','Score %','Syllabus supplied','Comparison group','Evidence source'],
+        [[h['external_id'],h['name'],h['exam_date'],h['exam_type'],h['score'],h['max_score'],h['percentage'],h['syllabus'],h['comparison_group'],'Imported totals; not question evidence'] for h in report['historical_tests']])
+    sheet('Historical subjects',['Test ID','Test','Subject','Marks','Maximum','Subject score %','Syllabus supplied'],
+        [[h['external_id'],h['name'],s['name'],s['score'],s['max_score'],round(100*s['score']/s['max_score'],2),s['syllabus']] for h in report['historical_tests'] for s in h['subjects']])
+    sheet('SWOT observations',['Category','Observation','Supporting evidence','Evidence label','Included','Review status'],
+        [[i['category'],review['items'].get(i['id'],{}).get('text',i['text']) if current else i['text'],i['evidence'],i['confidence'],
+          review['items'].get(i['id'],{}).get('include',True) if current else True,'Reviewed' if current else 'Awaiting review / evidence changed'] for i in report['items']])
+    sheet('Report review',['Metric','Value'],[['Review status','Reviewed' if current else 'Awaiting review / evidence changed'],
+        ['Reviewed by',review['reviewed_by'] if review else ''],['Review date',review['reviewed_at'] if review else ''],
+        ['Teacher note (previous review if stale)',review['teacher_summary'] if review else ''],
+        ['New tests since last review',(report['since_review'] or {}).get('new_tests')],
+        ['Newly completed revision tasks',(report['since_review'] or {}).get('completed_tasks')],
+        ['Interpretation',report['explanation']]])
     buf=BytesIO();wb.save(buf);wb.close()
     return Response(buf.getvalue(),media_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',headers={'Content-Disposition':f'attachment; filename=student-{student_id}-profile.xlsx'})

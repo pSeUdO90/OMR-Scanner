@@ -36,7 +36,7 @@ def setup_library():
     layout_id=response.json()['id']
     exams=[]
     for _ in range(2):
-        response=client.post('/api/exams',json={'name':name+' '+uuid4().hex[:4],'exam_date':'2026-12-06','exam_type':'Mock','layout_id':layout_id})
+        response=client.post('/api/exams',json={'name':name+' '+uuid4().hex[:4],'exam_date':'2026-12-06','exam_type':'Mock','layout_id':layout_id,'syllabus_id':cid})
         assert response.status_code==200,response.text
         exams.append(response.json()['id'])
     yield client,c.json(),subjects,nodes,exams
@@ -108,6 +108,42 @@ def test_library_import_preview_is_idempotent_and_invalid_batch_does_not_write(s
     assert client.get(f'/api/syllabus/curricula/{c["id"]}/nodes').json()==initial
     assert upload(content,False).json()['imported']
     assert upload(content,False).json()['new_concepts']==0
+
+
+def test_edit_chapter_context_preserves_exam_links_and_updates_import_key(setup_library):
+    client,c,subjects,nodes,exams=setup_library
+    chapter,topic,subtopic=nodes[:3]
+    eid=exams[0]
+    base=f'/api/syllabus/curricula/{c["id"]}'
+    def edit(node,**changes):
+        body={key:node[key] for key in ('name','description','archived')}
+        return client.put(f'/api/syllabus/nodes/{node["id"]}',json={**body,**changes})
+
+    mapped=save(client,c['id'],eid,0,[{'question_no':1,'concept_ids':[subtopic['id']]}])
+    assert mapped.status_code==200,mapped.text
+    context={'class_name':'12','unit':'Unit 7','branch':'Mechanics > Statics'}
+    edited=edit(chapter,**context)
+    assert edited.status_code==200,edited.text
+    catalogue={n['id']:n for n in client.get(base+'/nodes').json()}
+    for node in (chapter,topic,subtopic):
+        current=catalogue[node['id']]
+        assert {k:current[k] for k in context}==context
+        assert current['ancestors']==node['ancestors'] and current['parent_id']==node['parent_id']
+        assert 'Class 12 > Mechanics > Statics > Unit 7' in current['path']
+    assert client.get(f'/api/exams/{eid}/question-mapping').json()==mapped.json()
+
+    exported=client.get(base+'/export.xlsx')
+    preview=client.post(base+'/import',files={'file':('round-trip.xlsx',exported.content)})
+    assert preview.json()['valid'] and preview.json()['new_concepts']==0,preview.text
+    duplicate=client.post(base+'/nodes',json={'subject_id':subjects[0]['id'],'name':chapter['name']})
+    assert duplicate.status_code==200,duplicate.text
+    assert edit(duplicate.json(),**context).status_code==409
+    assert edit(topic,unit='Unit 9').status_code==400
+    assert edit(chapter,branch='').status_code==200
+    again={n['id']:n for n in client.get(base+'/nodes').json()}
+    assert again[subtopic['id']]['branch']=='' and again[subtopic['id']]['unit']=='Unit 7'
+    assert again[duplicate.json()['id']]['unit']==''
+    assert client.get(f'/api/exams/{eid}/question-mapping').json()==mapped.json()
 
 
 def test_excel_mapping_roundtrip_copy_and_deletion_cleanup(setup_library):

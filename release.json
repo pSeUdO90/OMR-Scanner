@@ -1,6 +1,6 @@
 {
   "product": "OMR Software",
   "display_name": "GV OMR App - Designed by SID",
-  "version": "2026.011",
-  "features": "Added Edit Test ID for new and draft exams. Added Edit on the Subjects page to change names and codes without breaking existing exam or syllabus links. RWL Excel now has padded counts, bold wrong counts and marks, and a separate print-ready Result sheet. Invalid responses receive the wrong-answer penalty and count under W in compact rank lists."
+  "version": "2026.015",
+  "features": "• Syllabus Library: edit chapter Class, Unit and Branch in the row without breaking exam links or question mappings. Import plain-text inequalities such as >= from Excel.\n• Settings → Update History: read detailed release notes and see what changed across versions.\n• Scanning and grading: track upload and evaluation progress; use IIT-JEE Advanced sections, numerical answers and partial credit.\n• Student reports: view evidence-based insights and import previous exam marks.\n• Exam setup: select a syllabus, use NEET/JEE presets, and allot teacher tagging by subject.\n• Hosting: sync exam tagging to Hostinger; keep Windows OMR usable locally when LAN hosting is unavailable."
 }

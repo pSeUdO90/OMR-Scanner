@@ -1,0 +1,1 @@
+{"name":"gv-omr-online-tagging","private":true,"type":"module","version":"2026.015","scripts":{"test":"node --test tests/logic.test.mjs tests/apps-script.test.mjs"}}

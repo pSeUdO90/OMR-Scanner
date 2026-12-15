@@ -190,6 +190,15 @@ def server_command(root, interpreter, port, env, *, shared=None):
             "--port", str(port), "--no-access-log"]
 
 
+def startup_lan_mode(root):
+    """Keep OMR usable locally when a configured LAN has no Private address.
+
+    Never change the Windows profile or expose the app on a Public interface.
+    A later restart can use LAN hosting when a Private connection is available.
+    """
+    return lan_enabled(root) and bool(lan_ipv4_addresses())
+
+
 def start(port):
     from app.machine_license import require_licensed_machine
     require_licensed_machine(ROOT, force=True)
@@ -197,7 +206,7 @@ def start(port):
     if saved:
         return saved["url"], Path(saved["data"])
     data = configured_data_root(ROOT)
-    shared = lan_enabled(ROOT)
+    shared = startup_lan_mode(ROOT)
     with socket.socket() as test:
         try:
             test.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
@@ -681,7 +690,7 @@ def run_window(port, no_browser):
             if first is None:
                 first = choice
 
-        ttk.Label(form, text="Release notes").pack(anchor="w", pady=(10, 4))
+        ttk.Label(form, text="What’s new in this version", style="Hint.TLabel").pack(anchor="w", pady=(10, 4))
         notes_frame = ttk.Frame(form, style="Panel.TFrame")
         notes_frame.pack(fill="both", expand=True)
         notes = tk.Text(notes_frame, height=8, width=56, wrap="word", borderwidth=0, padx=8, pady=6,

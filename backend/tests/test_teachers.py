@@ -37,7 +37,7 @@ def classes(admin):
 
 
 def create_teacher(admin, name, assignments=(), staff_code=None):
-    response = admin.post(TEACHERS, json={"name": name, "staff_code": staff_code, "assignments": list(assignments)})
+    response = admin.post(TEACHERS, json={"email":"staff@example.org","phone":"9876543210","name": name, "staff_code": staff_code, "assignments": list(assignments)})
     assert response.status_code == 201, response.text
     return response.json()
 
@@ -57,6 +57,7 @@ def test_teacher_directory_create_update_deactivate_and_reactivate(admin, classe
         "name": "Asha Patel",
         "staff_code": staff_code,
         "is_active": True,
+        "subject_id":None,"subject_name":"","phone":"9876543210","email":"staff@example.org","user_id":None,"username":"","login_active":False,"must_change_password":False,
         "assignments": [
             {"class_id": first["id"], "class_name": first["name"], "section_id": None, "section_name": None},
             {"class_id": first["id"], "class_name": first["name"], "section_id": first["sections"]["B"], "section_name": "B"},
@@ -72,7 +73,7 @@ def test_teacher_directory_create_update_deactivate_and_reactivate(admin, classe
     assert admin.delete(path).status_code == 405
 
     updated = admin.put(path, json={
-        "name": "Asha Rao",
+        "name": "Asha Rao", "email":"staff@example.org","phone":"9876543210",
         "staff_code": " ",
         "assignments": [assignment(first, "B"), assignment(second)],
     })
@@ -110,12 +111,12 @@ def test_teacher_input_validation_and_failed_edit_keeps_record(admin, classes):
         ({"assignments": [assignment(first, "A"), assignment(first, "A")]}, 400),
         ({"user_id": 1}, 422),
     ]:
-        response = admin.post(TEACHERS, json={"name": "Other Teacher", **fields})
+        response = admin.post(TEACHERS, json={"email":"staff@example.org","phone":"9876543210","name": "Other Teacher", **fields})
         assert response.status_code == expected, response.text
     assert admin.put(f"{path}/status", json={"is_active": "false"}).status_code == 422
-    assert admin.put(f"{TEACHERS}/{1 << 62}", json={"name": "Missing"}).status_code == 404
+    assert admin.put(f"{TEACHERS}/{1 << 62}", json={"email":"staff@example.org","phone":"9876543210","name": "Missing"}).status_code == 404
     assert admin.put(f"{TEACHERS}/{1 << 62}/status", json={"is_active": False}).status_code == 404
-    response = admin.put(path, json={"name": "Changed", "assignments": [
+    response = admin.put(path, json={"email":"staff@example.org","phone":"9876543210","name": "Changed", "assignments": [
         {"class_id": first["id"], "section_id": second["sections"]["B"]},
     ]})
     assert response.status_code == 400
@@ -164,7 +165,7 @@ def test_academic_deletion_protects_inactive_teacher_assignments(admin, classes)
     assert admin.delete(classes_api).status_code == 409
     assert admin.delete(f"{classes_api}/sections/{first['sections']['B']}").status_code == 409
     assert admin.delete(f"{classes_api}/sections/{first['sections']['A']}").status_code == 200
-    assert admin.put(teacher_path, json={"name": "Inactive teacher", "assignments": []}).status_code == 200
+    assert admin.put(teacher_path, json={"email":"staff@example.org","phone":"9876543210","name": "Inactive teacher", "assignments": []}).status_code == 200
     assert admin.delete(classes_api).status_code == 200
 
 
@@ -202,8 +203,8 @@ def test_teacher_permissions_are_independent(admin):
 
         set_grants([], ["view", "edit"])
         assert raw.get(TEACHERS).status_code == 403
-        assert raw.post(TEACHERS, json={"name": "Settings editor"}).status_code == 201
-        assert raw.put(path, json={"name": "Renamed by settings editor"}).status_code == 200
+        assert raw.post(TEACHERS, json={"email":"staff@example.org","phone":"9876543210","name": "Settings editor"}).status_code == 201
+        assert raw.put(path, json={"email":"staff@example.org","phone":"9876543210","name": "Renamed by settings editor"}).status_code == 200
         assert raw.put(f"{path}/status", json={"is_active": False}).status_code == 200
     finally:
         with SessionLocal() as db:

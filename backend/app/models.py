@@ -93,6 +93,7 @@ class OmrLayout(Base):
 
 
 class Exam(Base):
+    teacher_ids: Mapped[list[int]] = mapped_column(JSON, default=list, nullable=False)
     __tablename__ = "exams"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
@@ -103,6 +104,8 @@ class Exam(Base):
     correct_marks: Mapped[float] = mapped_column(Float, default=4.0)
     wrong_marks: Mapped[float] = mapped_column(Float, default=-1.0)
     unattempted_marks: Mapped[float] = mapped_column(Float, default=0.0)
+    marking_scheme: Mapped[str] = mapped_column(String(20), default="standard", server_default="standard")
+    marking_sections: Mapped[list[dict]] = mapped_column(JSON, default=list, server_default="[]")
     layout_id: Mapped[int] = mapped_column(ForeignKey("omr_layouts.id"), index=True)
     answer_key_json: Mapped[str] = mapped_column(Text, default="{}")
     sample_path: Mapped[str] = mapped_column(String(500), default="")
@@ -117,6 +120,8 @@ class Exam(Base):
     grace_questions_json: Mapped[str] = mapped_column(Text, default="[]")
     status: Mapped[str] = mapped_column(String(20), default="draft")
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.now)
+
+    syllabus_assignment: Mapped["ExamSyllabus | None"] = relationship("ExamSyllabus", viewonly=True, lazy="selectin")
 
     layout: Mapped[OmrLayout] = relationship()
     subject_maps: Mapped[list["ExamSubjectMap"]] = relationship(
@@ -159,6 +164,8 @@ class ExamSheet(Base):
     wrong_count: Mapped[int] = mapped_column(Integer, default=0)
     left_count: Mapped[int] = mapped_column(Integer, default=0)
     invalid_count: Mapped[int] = mapped_column(Integer, default=0)
+    partial_count: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    numeric_responses: Mapped[dict[str, str]] = mapped_column(JSON, default=dict, server_default="{}")
     overlay_path: Mapped[str] = mapped_column(String(500), default="")
     assigned_manually: Mapped[bool] = mapped_column(default=False)
     # How the page was straightened. Kept so a rescore, which never re-reads the

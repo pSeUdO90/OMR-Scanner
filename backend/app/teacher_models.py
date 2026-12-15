@@ -17,6 +17,13 @@ class Teacher(Base):
     staff_code_key: Mapped[str | None] = mapped_column(String, unique=True)
     is_active: Mapped[bool] = mapped_column(default=True)
 
+    subject_id: Mapped[int | None] = mapped_column(ForeignKey("subjects.id"), nullable=True)
+    phone: Mapped[str] = mapped_column(String(40), default='')
+    email: Mapped[str] = mapped_column(String(254), default='')
+    user_id: Mapped[int | None] = mapped_column(ForeignKey("app_users.id"), nullable=True, unique=True)
+    subject = relationship("Subject")
+    login_user = relationship("AppUser", backref="teacher_profiles")
+
     assignments: Mapped[list["TeacherAssignment"]] = relationship(
         back_populates="teacher", cascade="all, delete-orphan", order_by="TeacherAssignment.id"
     )

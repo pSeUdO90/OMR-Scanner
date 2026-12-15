@@ -209,7 +209,7 @@ def test_saved_numeric_pdf_print_is_read_reviewed_and_scored():
     assert reopened["texts"][0] == p["texts"][0]
     assert reopened["blocks"] == p["blocks"]
 
-    exam = client.post("/api/exams", json={"name": p["title"], "exam_date": date.today().isoformat(),
+    exam = client.post_exam(json={"name": p["title"], "exam_date": date.today().isoformat(),
                                          "exam_type": "Mock", "layout_id": layout_id})
     assert exam.status_code == 200, exam.text
     prefix = f"/api/exams/{exam.json()['id']}"

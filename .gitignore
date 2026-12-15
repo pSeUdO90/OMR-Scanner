@@ -21,3 +21,19 @@ OMR Activation.json
 
 # Verified Windows update packages and temporary release builds
 /.omr-releases/
+
+# Hosting secrets and persistent student data
+.env
+.env.*
+hosting/data/
+hosting/license/
+hosting/backup/
+hosting/exports/
+hosting/*.zip
+
+# Online tagging private configuration
+online-tagging/private/config.php
+online-tagging/private/rate-limits/
+online-tagging/tests/php-runtime/
+online-tagging/tests/qa-private/
+online-tagging/sheet-build/

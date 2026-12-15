@@ -2,50 +2,34 @@ import { useEffect, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { api, Student } from "../api";
 import PageTitle from "../components/PageTitle";
+import ReportResponseBar, { type ReportCounts } from "../components/ReportResponseBar";
 import StudentPerformance from "../components/StudentInsights";
+import type { MarkingScheme } from "../examMarking";
 
-type Rwl = {
+type Rwl = ReportCounts & {
   subject_name: string;
-  right: number;
-  wrong: number;
-  left: number;
-  invalid: number;
+  start_q?: number;
   accuracy: number;
   score: number;
   max_score: number;
   total: number;
 };
 
-type ExamHistory = {
+type ExamHistory = ReportCounts & {
   exam_id: number;
   exam_name: string;
   exam_date: string;
   exam_type: string;
+  marking_scheme?: MarkingScheme;
   test_id: string;
   test_no: string;
   status: string;
-  right: number;
-  wrong: number;
-  left: number;
-  invalid: number;
   score: number;
   max_score: number;
   percentage: number;
   overall_rwl: Rwl;
   subjects: Rwl[];
 };
-
-function Bar({ r }: { r: Rwl }) {
-  const t = Math.max(r.total, 1);
-  return (
-    <div className="bar" title={`R ${r.right} W ${r.wrong} L ${r.left}`}>
-      <span className="r" style={{ width: `${(r.right / t) * 100}%` }} />
-      <span className="w" style={{ width: `${(r.wrong / t) * 100}%` }} />
-      <span className="l" style={{ width: `${(r.left / t) * 100}%` }} />
-      <span className="i" style={{ width: `${(r.invalid / t) * 100}%` }} />
-    </div>
-  );
-}
 
 export default function StudentView() {
   const { id } = useParams();
@@ -79,7 +63,9 @@ export default function StudentView() {
       {view==='performance'&&<StudentPerformance key={student.id} studentId={student.id}/>}
       {view==='tests'&&<>
       {exams.length === 0 && <p className="muted">No evaluated exams yet for this student.</p>}
-      {exams.map((exam) => (
+      {exams.map((exam) => {
+        const advanced = exam.marking_scheme === "iit_jee_adv";
+        return (
         <div className="card" key={exam.exam_id}>
           <h3>
             <Link to={`/exams/${exam.exam_id}/results`}>{exam.exam_name}</Link>
@@ -95,18 +81,21 @@ export default function StudentView() {
             <span className="pill W">W {exam.wrong}</span>{" "}
             <span className="pill L">L {exam.left}</span>{" "}
             <span className="pill I">I {exam.invalid}</span>
+            {advanced && <>{" "}<span className="pill report-partial">Partial {exam.partial ?? 0}</span></>}
             {" · "}{exam.score}/{exam.max_score} ({exam.percentage}%)
           </p>
           <h4>Overall RWL</h4>
-          <Bar r={exam.overall_rwl} />
+          <ReportResponseBar counts={exam.overall_rwl} advanced={advanced} />
           {exam.subjects.map((s) => (
-            <div key={s.subject_name} style={{ marginTop: "0.7rem" }}>
+            <div key={`${s.subject_name}:${s.start_q ?? ""}`} style={{ marginTop: "0.7rem" }}>
               <strong>{s.subject_name}</strong> · accuracy {s.accuracy}% · {s.score}/{s.max_score}
-              <Bar r={s} />
+              {advanced && <> · Partial {s.partial ?? 0}</>}
+              <ReportResponseBar counts={s} advanced={advanced} />
             </div>
           ))}
         </div>
-      ))}
+        );
+      })}
       </>}
     </>
   );

@@ -38,6 +38,23 @@ class TestClient(FastAPITestClient):
         except Exception:
             pass
 
+    def post_exam(self, *, json):
+        """Create an exam in workflows that don't exercise syllabus selection."""
+        from app.database import SessionLocal
+        from app.syllabus_models import Curriculum
+
+        payload = dict(json)
+        if "syllabus_id" not in payload:
+            with SessionLocal() as db:
+                identity = "workflow test syllabus\x1f\x1fqa"
+                syllabus = db.query(Curriculum).filter_by(identity_key=identity).one_or_none()
+                if syllabus is None:
+                    syllabus = Curriculum(name="Workflow test syllabus", version="QA", identity_key=identity)
+                    db.add(syllabus)
+                    db.commit()
+                payload["syllabus_id"] = syllabus.id
+        return self.post("/api/exams", json=payload)
+
 
 import pytest
 

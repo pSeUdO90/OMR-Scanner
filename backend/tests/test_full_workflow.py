@@ -82,7 +82,7 @@ def test_scanned_upload_process_evaluate_publish_and_export(tmp_path, options):
             assert response.status_code == 200, response.text
             student_ids.append(response.json()["id"])
         subjects = {s["name"]: s["id"] for s in client.get("/api/subjects").json()}
-        exam = client.post("/api/exams", json={
+        exam = client.post_exam(json={
             "name": uuid4().hex, "exam_date": "2026-11-28", "layout_id": layout_id,
             "subject_maps": [
                 {"subject_id": subjects["Physics"], "start_q": 1, "end_q": 10},
@@ -227,7 +227,7 @@ def test_styled_prefilled_pdf_regenerates_sheet_at_saved_size_without_thumbnail(
         person = client.post("/api/students", json={"name": "Prefill student", "roll_no": roll, "session": batch})
         assert person.status_code == 200, person.text
         student_id = person.json()["id"]
-        response = client.post("/api/exams", json={
+        response = client.post_exam(json={
             "name": batch, "exam_date": "2026-11-28", "layout_id": layout_id, "batch": batch,
         })
         assert response.status_code == 200, response.text

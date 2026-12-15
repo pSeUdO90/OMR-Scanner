@@ -1,12 +1,15 @@
 import json
 from datetime import date
+from io import BytesIO
 from uuid import uuid4
 
 import pytest
 from fastapi.testclient import TestClient as AnonymousClient
+from openpyxl import load_workbook
 
 from app.database import SessionLocal
 from app.main import app
+from app.marking import JEE_ADV
 from app.models import AppUser, Exam, ExamSheet, ExamSubjectMap, OmrLayout, SheetQuestionResult, Student, Subject
 from app.permissions import save_role_permissions
 from app.scoring import score_sheet
@@ -263,3 +266,82 @@ def test_legacy_unmapped_exam_still_has_complete_printable_scores(scorecard_exam
     assert data["mapped_questions"] == 0
     assert data["topics"] == data["revision_priorities"] == []
     assert all(not q["concepts"] and q["evidence_type"] is None for q in data["questions"])
+
+
+def test_jee_partial_credit_is_visible_from_scorecard_to_excel_and_student_reports(scorecard_exam):
+    f = scorecard_exam
+    with SessionLocal() as db:
+        exam = db.get(Exam, f["exam"])
+        exam.marking_scheme = JEE_ADV
+        exam.marking_sections = [
+            {"start_q": q, "end_q": q, "kind": kind, **overrides}
+            for q, (kind, overrides) in enumerate([
+                ("single", {}), ("multiple", {}), ("numeric", {"correct_marks": 5}),
+                ("single", {"wrong_marks": -2}), ("single", {"correct_marks": 7}), ("multiple", {}),
+                ("numeric", {}), ("match", {"correct_marks": 6, "wrong_marks": -3}), ("multiple", {}),
+            ], start=1)
+        ]
+        exam.answer_key_json = json.dumps({
+            "1": "A", "2": "ABC", "3": "2.49:2.51", "4": "A", "6": "GG", "7": "0", "8": "A", "9": "AC",
+        })
+        sheet = db.get(ExamSheet, f["sheet"])
+        sheet.numeric_responses = {"3": "2.50", "7": ""}
+        score_sheet(db, exam, sheet, {"1": "A", "2": "AB", "4": "MULTI", "5": "D", "8": "B", "9": "AC"}, sheet.student.roll_no)
+        peer = db.get(ExamSheet, f["peer_sheet"])
+        peer.numeric_responses = {"3": "", "7": ""}
+        score_sheet(db, exam, peer, {"2": "ABC"}, peer.student.roll_no)
+        db.query(QuestionMapping).filter_by(exam_id=exam.id, question_no=2).one().primary_concept_id = f["forces"]
+        db.commit()
+    publish(f)
+    client = f["client"]
+    response = client.get(f["path"])
+    assert response.status_code == 200, response.text
+    card = response.json()
+    assert (card["overall"]["score"], card["overall"]["max_score"], card["percentage"]) == (20, 40, 50)
+    assert (card["overall"]["partial"], card["overall"]["valid_accuracy"], card["overall"]["grace"]) == (1, 60, 2)
+    assert [(q["outcome"], q["marks"]) for q in card["questions"]] == [
+        ("right", 3), ("partial", 2), ("right", 5), ("invalid", -2), ("grace", 7),
+        ("grace", 4), ("blank", 0), ("wrong", -3), ("right", 4),
+    ]
+    assert [(s["score"], s["max_score"], s["partial"]) for s in card["subjects"]] == [(19, 26, 1), (0, 4, 0), (1, 10, 0)]
+    forces = next(t for t in card["topics"] if t["id"] == f["forces"])
+    assert (forces["direct"]["right"], forces["direct"]["partial"], forces["direct"]["valid_accuracy"]) == (1, 1, 50)
+    assert next(t for t in card["revision_priorities"] if t["id"] == f["forces"])["partial_questions"] == [2]
+
+    url = f"/api/exams/{f['exam']}"
+    results = client.get(url + "/results").json()
+    diagnostic, = results["topic_diagnostics"]
+    assert (diagnostic["responses"], diagnostic["partial"], diagnostic["questions"]) == (2, 1, [2])
+    assert next(item for item in results["item_analysis"] if item["question_no"] == 2)["partial"] == 1
+    response = client.get(url + "/results.xlsx")
+    assert response.status_code == 200, response.text
+    with BytesIO(response.content) as data:
+        workbook = load_workbook(data)
+        summary = workbook["Rank list summary"]
+        assert summary["J1"].value == "Partial" and "excludes" in summary["H1"].comment.text
+        assert (summary["J2"].value, summary["M2"].value, summary["P2"].value) == (1, 1, 0)
+        result = workbook["Result sheet"]
+        assert [result.cell(3, col).value.split("\n")[-1] for col in (3, 4, 5)] == ["26", "10", "40"]
+        assert (result["C4"].value, result["D4"].value, result["E4"].value) == (19, 1, 20)
+        workbook.close()
+
+    student_url = f"/api/students/{f['pupil']}"
+    individual = next(row for row in client.get(student_url + "/results").json()["exams"] if row["exam_id"] == f["exam"])
+    assert individual["partial"] == individual["overall_rwl"]["partial"] == 1
+    profile = client.get(student_url + "/performance?exam_type=Mock").json()
+    history = next(row for row in profile["history"] if row["exam_id"] == f["exam"])
+    assert (history["learning"]["partial"], history["learning"]["attempted"], history["valid_accuracy"]) == (1, 6, 60)
+    recovery = next(row for row in profile["analytics"]["marks_recovery"] if row["exam_id"] == f["exam"])
+    assert recovery["gain_by_response"] == {"wrong": [9], "blank": [4], "partial": [2]}
+    response = client.get(student_url + f"/performance/questions?outcome=P&exam_id={f['exam']}")
+    assert response.status_code == 200, response.text
+    assert [(q["question_no"], q["outcome"]) for q in response.json()["questions"]] == [(2, "P")]
+    response = client.get(student_url + "/performance.xlsx")
+    assert response.status_code == 200, response.text
+    with BytesIO(response.content) as data:
+        workbook = load_workbook(data)
+        assert ("Partial responses", 1) in tuple(workbook["Summary"].values)
+        history_rows = tuple(workbook["Exam history"].values)
+        assert history_rows[0][-1] == "Partial"
+        assert next(row for row in history_rows if row[0] == card["exam"]["name"])[-1] == 1
+        workbook.close()

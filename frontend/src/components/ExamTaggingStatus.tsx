@@ -1,0 +1,12 @@
+import ExamTeacherSelect from "./ExamTeacherSelect";
+import {useAuth} from "../auth";
+import {useCallback,useEffect,useState} from 'react';
+import {api} from '../api';
+type Row={teacher_id:number;teacher_name:string;subject:string;total:number;tagged:number;status:string};
+export default function ExamTaggingStatus({examId}:{examId:number}){
+ const {user}=useAuth();const [ids,setIds]=useState<number[]>([]),[subjects,setSubjects]=useState<number[]>([]);
+ const [rows,setRows]=useState<Row[]>([]),[warning,setWarning]=useState(''),[busy,setBusy]=useState(false);
+ const load=useCallback(async()=>{setBusy(true);try{const result=await api.get<{teachers:Row[];warning:string;teacher_ids:number[];subject_ids:number[]}>(`/api/exams/${examId}/tagging-status`);setRows(result.teachers);setIds(result.teacher_ids);setSubjects(result.subject_ids);setWarning(result.warning);}catch(e){setWarning(e instanceof Error?e.message:'Could not load tagging status');}finally{setBusy(false);}},[examId]);
+ useEffect(()=>{void load();const refresh=()=>{void load();};window.addEventListener('omr-online-synced',refresh);return()=>window.removeEventListener('omr-online-synced',refresh);},[load]);
+ return <section className="card exam-tagging-status"><div className="row-actions"><h3>Question tagging</h3><button type="button" className="ghost" disabled={busy} onClick={()=>void load()}>{busy?'Refreshing…':'Refresh status'}</button></div>{rows.map(r=><div className="tagging-teacher-row" key={r.teacher_id}><strong>{r.teacher_name}</strong><span>{r.subject}</span><span>{r.tagged}/{r.total} tagged</span><span className={r.status==='complete'?'tagging-complete':'tagging-pending'}>{r.status==='complete'?'Complete':'Pending'}</span></div>)}{!busy&&!rows.length&&<p className="muted">Pending · No teacher allotted. Assign teachers in Edit exam.</p>}{user?.permissions?.exams?.includes('edit')&&<details><summary>Manage teacher allotments</summary><ExamTeacherSelect value={ids} subjects={subjects} disabled={busy} onChange={setIds}/><button type="button" disabled={busy} onClick={async()=>{setBusy(true);try{const result=await api.put<{warning:string}>(`/api/exams/${examId}/teacher-allotment`,{teacher_ids:ids});await load();if(result.warning)setWarning(result.warning);}catch(e){setWarning(e instanceof Error?e.message:'Could not save');}finally{setBusy(false);}}}>Save teacher allotments</button></details>}{warning&&<p className="muted" role="status">{warning}</p>}</section>;
+}

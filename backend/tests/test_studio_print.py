@@ -94,7 +94,7 @@ def test_numbered_layout_uses_numeric_answer_choices_in_exams(draft):
     exam_id = None
     try:
         subjects = client.get("/api/subjects").json()
-        created = client.post("/api/exams", json={
+        created = client.post_exam(json={
             "name": draft["name"], "exam_date": "2026-03-26", "layout_id": layout_id,
             "subject_maps": [{"subject_id": subjects[0]["id"], "start_q": 1, "end_q": 10}],
         })

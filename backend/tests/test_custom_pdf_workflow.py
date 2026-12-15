@@ -86,7 +86,7 @@ def setup(client,p,name):
     assert update.status_code==200,update.text
     reopened=client.get(f'/api/layouts/{layout_id}/pdf-project').json()['project']
     assert reopened['blocks']==p['blocks']
-    exam=client.post('/api/exams',json={'name':name,'exam_date':date.today().isoformat(),'exam_type':'Mock','layout_id':layout_id,'class_name':name,'section':'A','batch':'QA'})
+    exam=client.post_exam(json={'name':name,'exam_date':date.today().isoformat(),'exam_type':'Mock','layout_id':layout_id,'class_name':name,'section':'A','batch':'QA'})
     assert exam.status_code==200,exam.text
     return layout_id,exam.json()['id']
 
@@ -190,7 +190,7 @@ def test_custom_pdf_sample_and_prefilled_print_keep_shape_alignment_and_paper_si
         page.close()
     document.close()
     artifact('prefilled-custom-A4.pdf',printed.content)
-    other=client.post('/api/exams',json={'name':name+' batch upload','exam_date':date.today().isoformat(),'exam_type':'Mock','layout_id':layout_id,'class_name':name,'section':'A','batch':'QA'})
+    other=client.post_exam(json={'name':name+' batch upload','exam_date':date.today().isoformat(),'exam_type':'Mock','layout_id':layout_id,'class_name':name,'section':'A','batch':'QA'})
     batch=f'/api/exams/{other.json()["id"]}'
     assert client.put(batch+'/answer-key',json={'key_string':'ABCD'*45}).status_code==200
     uploaded=client.post(batch+'/sheets',files=[('files',('two-student-scan.pdf',printed.content,'application/pdf'))])

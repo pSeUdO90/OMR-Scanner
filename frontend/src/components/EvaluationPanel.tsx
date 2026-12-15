@@ -1,7 +1,9 @@
-import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
+import ExamTaggingStatus from "./ExamTaggingStatus";
+import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, Exam, Student } from "../api";
 import { BulkBar, SelectAllCell, SelectCell, setAll, toggleId } from "./BulkSelect";
 import { useConfirm } from "./ConfirmProvider";
+import { TaskProgress, UploadBar, useUpload } from "./TaskProgress";
 
 type Sheet = {
   id: number;
@@ -18,18 +20,82 @@ type Sheet = {
   left_count: number;
   error_message: string;
   has_overlay?: boolean;
+  numeric_responses?: Record<string, string>;
+  needs_numeric?: boolean;
 };
 
-
-type EvaluationResult = { evaluated: number; errors: { sheet_id: number; error: string }[] };
 type ScannerDevice = { id: string; name: string };
+type EvaluationBar = { at: "main" | "review" | "dialog"; total: number; completed?: number; refreshing?: boolean };
+type QuestionKind = NonNullable<Exam["marking_sections"]>[number]["kind"];
+const multiOptions = ["A", "B", "C", "D"];
+const kindLabels: Record<QuestionKind, string> = { single: "Single", multiple: "Multiple", numeric: "Numeric", match: "Match" };
+const emptyAnswers: Record<string, string> = {};
+const emptyQuestions: number[] = [];
+
+function isDecimal(value: string) {
+  return value.length <= 40 && /^[+-]?(?:[0-9]+(?:\.[0-9]+)?|\.[0-9]+)$/.test(value);
+}
+
+function integerAtScale(value: string, scale: number) {
+  const [whole, fraction = ""] = value.replace(/^[+-]/, "").split(".");
+  const magnitude = BigInt(whole + fraction.padEnd(scale, "0"));
+  return value.startsWith("-") ? -magnitude : magnitude;
+}
+
+function canonicalAnswer(value: string, kind: QuestionKind, options: string[]) {
+  const answer = value.trim().toUpperCase();
+  if (answer === "GG") return answer;
+  if (kind === "numeric") {
+    const bounds = answer.split(":").map((part) => part.trim());
+    if (bounds.length > 2 || !bounds.every(isDecimal)) return null;
+    if (bounds.length === 2) {
+      const scale = Math.max(...bounds.map((bound) => (bound.split(".")[1] || "").length));
+      if (integerAtScale(bounds[0], scale) > integerAtScale(bounds[1], scale)) return null;
+    }
+    return bounds.join(":");
+  }
+  if (kind === "multiple") {
+    const selected = new Set(answer);
+    if (!selected.size || selected.size !== answer.length || [...selected].some((option) => !multiOptions.includes(option))) return null;
+    return multiOptions.filter((option) => selected.has(option)).join("");
+  }
+  return options.includes(answer) ? answer : null;
+}
+
+function validateKey(
+  answers: Record<string, string>,
+  kinds: (QuestionKind | undefined)[],
+  options: string[],
+  grace: Set<number>,
+) {
+  const payload: Record<string, string> = {};
+  const invalid: number[] = [];
+  const missing: number[] = [];
+  kinds.forEach((kind, index) => {
+    const q = index + 1;
+    const answer = answers[q]?.trim();
+    if (answer && kind) {
+      const canonical = canonicalAnswer(answer, kind, options);
+      if (canonical !== null) payload[q] = canonical;
+      else invalid.push(q);
+    } else if (!grace.has(q)) missing.push(q);
+  });
+  return { payload, invalid, missing, complete: kinds.length > 0 && !invalid.length && !missing.length };
+}
 
 function isScoredMatch(sheet: Sheet) {
   return sheet.status === "evaluated" && sheet.student_id != null;
 }
 
-function reviewIssue(sheet: Sheet, duplicates: Sheet[]) {
+function reviewIssue(sheet: Sheet, duplicates: Sheet[], needsNumeric: boolean) {
   const reason = sheet.error_message;
+  if (needsNumeric) {
+    return {
+      label: "Numeric responses required",
+      next: "Read the source scan and enter each numeric response or confirm it is blank before evaluation.",
+      canAssign: false,
+    };
+  }
   if (duplicates.length && isScoredMatch(sheet)) {
     return {
       label: "Duplicate student",
@@ -149,16 +215,22 @@ export default function EvaluationPanel({
 }) {
   const [processRows, setProcessRows] = useState<{ id: number; filename: string; status: string; detail: string }[]>([]);
   const [processing, setProcessing] = useState(false);
-  const [uploading, setUploading] = useState(false);
+  const sheetUpload = useUpload();
+  const keyUpload = useUpload();
   const [scanning, setScanning] = useState(false);
   const [loadingScanners, setLoadingScanners] = useState(false);
   const [scannerDevices, setScannerDevices] = useState<ScannerDevice[] | null>(null);
   const [scannerId, setScannerId] = useState("");
   const [blackAndWhite, setBlackAndWhite] = useState(false);
-  const [evaluating, setEvaluating] = useState(false);
+  const [evaluation, setEvaluation] = useState<EvaluationBar | null>(null);
+  const evaluationWatch = useRef<AbortController | null>(null);
+  const [keySaves, setKeySaves] = useState(0);
+  const [savingGrace, setSavingGrace] = useState(false);
   const [resetting, setResetting] = useState(false);
   const [savingAssignment, setSavingAssignment] = useState(false);
-  const busy = processing || uploading || loadingScanners || scanning || evaluating || resetting || savingAssignment;
+  const [savingNumeric, setSavingNumeric] = useState(false);
+  const busy = processing || Boolean(sheetUpload.progress || keyUpload.progress || evaluation)
+    || loadingScanners || scanning || resetting || savingAssignment || savingGrace || savingNumeric || keySaves > 0;
   const localScanner = /^Win/i.test(navigator.platform) && ["localhost", "127.0.0.1", "[::1]"].includes(window.location.hostname);
   const [msg, setMsg] = useState("");
   const [err, setErr] = useState("");
@@ -166,21 +238,29 @@ export default function EvaluationPanel({
   const scanRef = useRef<HTMLInputElement>(null);
   const id = exam.id;
   const total = exam.total_questions || 40;
-  const [answers, setAnswers] = useState<Record<string, string>>(exam.answer_key || {});
+  const [savedAnswers, setSavedAnswers] = useState(exam.answer_key || emptyAnswers);
+  const [savedGrace, setSavedGrace] = useState(exam.grace_questions || emptyQuestions);
+  const [keyDraft, setKeyDraft] = useState<Record<string, string>>({});
+  const [autoSaveKey, setAutoSaveKey] = useState(false);
   const [graceText, setGraceText] = useState((exam.grace_questions || []).join(", "));
   const [students, setStudents] = useState<Student[]>([]);
   const [assignStudentId, setAssignStudentId] = useState(0);
   const [viewSheetId, setViewSheetId] = useState<number | null>(null);
+  const [numericDraft, setNumericDraft] = useState<Record<string, string>>({});
   const [previewVersion, setPreviewVersion] = useState(0);
   const [selectedMatched, setSelectedMatched] = useState<Set<number>>(new Set());
   const [selectedReview, setSelectedReview] = useState<Set<number>>(new Set());
   const confirm = useConfirm();
-  const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const keySaveInFlight = useRef(false);
 
   useEffect(() => {
-    setAnswers(exam.answer_key || {});
+    setSavedAnswers(exam.answer_key || emptyAnswers);
+  }, [exam.id, exam.answer_key]);
+
+  useEffect(() => {
+    setSavedGrace(exam.grace_questions || emptyQuestions);
     setGraceText((exam.grace_questions || []).join(", "));
-  }, [exam.id, exam.answer_key, exam.grace_questions]);
+  }, [exam.id, exam.grace_questions]);
 
   useEffect(() => {
     api.get<Student[]>("/api/students").then(setStudents).catch(() => {
@@ -190,23 +270,28 @@ export default function EvaluationPanel({
 
   useEffect(() => {
     setViewSheetId(null);
+    setNumericDraft({});
+    setKeyDraft({});
+    setAutoSaveKey(false);
     setSelectedMatched(new Set());
     setSelectedReview(new Set());
     setProcessRows([]);
   }, [id]);
 
-  useEffect(() => () => {
-    if (saveTimer.current) clearTimeout(saveTimer.current);
-  }, []);
+  useEffect(() => () => evaluationWatch.current?.abort(), [id]);
 
   const groups = useMemo(() => {
-    if (exam.subject_maps?.length) {
-      return exam.subject_maps.map((m) => ({
-        title: m.subject_name,
-        questions: Array.from({ length: Math.max(0, m.end_q - m.start_q + 1) }, (_, i) => m.start_q + i),
-      }));
-    }
-    return [{ title: "All questions", questions: Array.from({ length: total }, (_, i) => i + 1) }];
+    const allQuestions = Array.from({ length: total }, (_, i) => i + 1);
+    const subjectGroups = (exam.subject_maps || []).map((map) => ({
+      id: map.id,
+      title: map.subject_name,
+      questions: allQuestions.filter((q) => q >= map.start_q && q <= map.end_q),
+    }));
+    const covered = new Set(subjectGroups.flatMap((group) => group.questions));
+    const otherQuestions = allQuestions.filter((q) => !covered.has(q));
+    return otherQuestions.length
+      ? [...subjectGroups, { id: "other", title: subjectGroups.length ? "Other questions" : "All questions", questions: otherQuestions }]
+      : subjectGroups;
   }, [exam.subject_maps, total]);
 
   const studentOptions = useMemo(
@@ -219,12 +304,34 @@ export default function EvaluationPanel({
     [students],
   );
 
-  const options = Array.from(exam.options || "ABCD");
-  const keyOptions = [...options, 'GG'];
-  const filled = Array.from({ length: total }, (_, i) => answers[String(i + 1)]).filter((letter) => keyOptions.includes(letter)).length;
-  const keyComplete = total > 0 && Array.from({ length: total }, (_, i) => i + 1)
-    .every((q) => keyOptions.includes(answers[String(q)]) || exam.grace_questions?.includes(q));
+  const advanced = exam.marking_scheme === "iit_jee_adv";
+  const options = useMemo(() => Array.from((exam.options || "ABCD").toUpperCase()), [exam.options]);
+  const questionKinds = useMemo(() => Array.from({ length: total }, (_, i): QuestionKind | undefined => {
+    if (!advanced) return "single";
+    return exam.marking_sections?.find((section) => i + 1 >= section.start_q && i + 1 <= section.end_q)?.kind;
+  }), [advanced, exam.marking_sections, total]);
+  const markingConfigured = questionKinds.every((kind) => kind !== undefined);
+  const hasNumericQuestions = questionKinds.includes("numeric");
+  const graceQuestions = useMemo(() => new Set(savedGrace), [savedGrace]);
+  // The API includes GG in grace_questions. Removing GG from the key must not
+  // look like a completed question merely because the saved GG is still counted.
+  const otherGrace = useMemo(() => new Set(savedGrace.filter((q) => savedAnswers[q] !== "GG")), [savedGrace, savedAnswers]);
+  const answers = useMemo(() => ({ ...savedAnswers, ...keyDraft }), [savedAnswers, keyDraft]);
+  const keyCheck = useMemo(() => validateKey(answers, questionKinds, options, otherGrace), [answers, questionKinds, options, otherGrace]);
+  const changedKeyQuestions = Object.keys(keyDraft).filter((q) => keyDraft[q] !== (savedAnswers[q] || ""));
+  const hasNumericKeyEdits = changedKeyQuestions.some((q) => questionKinds[Number(q) - 1] === "numeric");
+  const keyComplete = markingConfigured && keyCheck.complete && !changedKeyQuestions.length;
+  const keyRequirement = !markingConfigured ? "Configure marking sections for all questions first."
+    : keyCheck.complete ? "Save the answer key to continue."
+      : "Enter a valid answer or assign grace for every question.";
+  const numericQuestions = questionKinds.flatMap((kind, i) => {
+    const q = i + 1;
+    return kind === "numeric" && !graceQuestions.has(q) && savedAnswers[q] !== "GG" ? [q] : [];
+  });
+  const hasNumericResponse = (value: string | undefined) => value === "" || (value !== undefined && isDecimal(value.trim()));
   const examSheets = sheets.filter((s) => s.exam_id === undefined || s.exam_id === id);
+  const waitingForNumeric = new Set(examSheets.filter((s) => numericQuestions.length > 0
+    && (s.needs_numeric || numericQuestions.some((q) => !hasNumericResponse(s.numeric_responses?.[q])))).map((s) => s.id));
   const byStudent = new Map<number, Sheet[]>();
   for (const sheet of examSheets) {
     if (sheet.student_id == null) continue;
@@ -237,33 +344,46 @@ export default function EvaluationPanel({
     const group = byStudent.get(sheet.student_id) || [];
     return group.length > 1 ? group : [];
   };
-  const matched = examSheets.filter((s) => isScoredMatch(s) && !duplicateGroup(s).length);
-  const review = examSheets.filter((s) => !isScoredMatch(s) || duplicateGroup(s).length > 0);
+  const matched = examSheets.filter((s) => isScoredMatch(s) && !duplicateGroup(s).length && !waitingForNumeric.has(s.id));
+  const review = examSheets.filter((s) => !isScoredMatch(s) || duplicateGroup(s).length > 0 || waitingForNumeric.has(s.id));
   const retryable = review.filter((s) => !isScoredMatch(s));
+  const eligible = retryable.filter((s) => !waitingForNumeric.has(s.id));
   const selectedReviewIds = review.filter((s) => selectedReview.has(s.id)).map((s) => s.id);
-  const selectedRetryIds = retryable.filter((s) => selectedReview.has(s.id)).map((s) => s.id);
+  const selectedRetryIds = eligible.filter((s) => selectedReview.has(s.id)).map((s) => s.id);
   const selectedMatchedIds = matched.filter((s) => selectedMatched.has(s.id)).map((s) => s.id);
   const viewSheet = examSheets.find((s) => s.id === viewSheetId);
   const viewGroup = viewSheet ? duplicateGroup(viewSheet) : [];
-  const viewIssue = viewSheet && (!isScoredMatch(viewSheet) || viewGroup.length)
-    ? reviewIssue(viewSheet, viewGroup)
+  const viewNeedsNumeric = !!viewSheet && waitingForNumeric.has(viewSheet.id);
+  const viewIssue = viewSheet && (!isScoredMatch(viewSheet) || viewGroup.length || viewNeedsNumeric)
+    ? reviewIssue(viewSheet, viewGroup, viewNeedsNumeric)
     : null;
   const previewPath = viewSheet ? `/api/exams/${id}/sheets/${viewSheet.id}/image` : "";
+  const incompleteNumeric = numericQuestions.filter((q) => !hasNumericResponse(numericDraft[q]));
+  const numericEdited = !!viewSheet && numericQuestions.some((q) => numericDraft[q] !== viewSheet.numeric_responses?.[q]);
 
   const openReview = (sheet: Sheet) => {
     setErr("");
     setMsg("");
     setAssignStudentId(0);
+    setNumericDraft({ ...sheet.numeric_responses });
     setViewSheetId(sheet.id);
   };
 
-  const evaluateSheets = async (targetIds: number[]) => {
+  const evaluateSheets = async (requestedIds: number[], at: EvaluationBar["at"] = "main") => {
+    const requested = new Set(requestedIds);
+    const targetIds = eligible.filter((s) => requested.has(s.id)).map((s) => s.id);
     if (busy || !keyComplete || !targetIds.length) return;
     setErr("");
     setMsg("");
-    setEvaluating(true);
+    setEvaluation({ at, total: targetIds.length });
+    const watch = new AbortController();
+    evaluationWatch.current = watch;
     try {
-      const result = await api.post<EvaluationResult>(`/api/exams/${id}/evaluate`, { ids: targetIds });
+      const result = await api.evaluateSheets(id, targetIds, ({ completed, total }) => {
+        setEvaluation({ at, completed, total });
+      }, watch.signal);
+      if (watch.signal.aborted) return;
+      setEvaluation({ at, completed: targetIds.length, total: targetIds.length, refreshing: true });
       setMsg(`${result.evaluated} of ${targetIds.length} scan(s) read. Review any remaining exceptions below.`);
       if (result.errors.length) {
         setErr(`${result.errors.length} of ${targetIds.length} scan(s) failed. See each scan’s reason in the review queue.`);
@@ -278,9 +398,22 @@ export default function EvaluationPanel({
     } catch (error) {
       setErr(error instanceof Error ? error.message : "Evaluation failed");
     } finally {
-      setEvaluating(false);
+      evaluationWatch.current = null;
+      setEvaluation(null);
     }
   };
+
+  const evaluationBar = (at: EvaluationBar["at"]) => evaluation
+    && (evaluation.at === at || (at === "main" && evaluation.at === "dialog" && !viewSheet)) && (
+    <TaskProgress
+      label={evaluation.refreshing ? "Refreshing scan results…"
+        : evaluation.completed === undefined ? "Starting sheet evaluation…"
+          : evaluation.completed === evaluation.total ? "Saving evaluation results…"
+            : `Evaluating sheets… ${evaluation.completed} of ${evaluation.total} processed`}
+      value={evaluation.refreshing || evaluation.completed === evaluation.total ? undefined : evaluation.completed || undefined}
+      max={evaluation.total}
+    />
+  );
 
   const deleteSelected = async (ids: number[], clearSelection: () => void) => {
     const ok = await confirm({
@@ -317,26 +450,90 @@ export default function EvaluationPanel({
     }
   };
 
-  const persistKey = async (next: Record<string, string>) => {
-    setErr("");
-    const payload: Record<string, string> = {};
-    for (let q = 1; q <= total; q += 1) {
-      const letter = next[String(q)];
-      if (letter) payload[String(q)] = letter;
-    }
-    await api.put(`/api/exams/${id}/answer-key`, { answer_key: payload });
-    setKeyString(Array.from({ length: total }, (_, i) => payload[String(i + 1)] || "").join(""));
-    setMsg(`Answer key saved (${Object.keys(payload).length} questions). Sheets re-evaluated.`);
-    onReload();
+  const setNumericResponse = (q: number, value: string | undefined) => {
+    setNumericDraft((draft) => {
+      const next = { ...draft };
+      if (value === undefined) delete next[q];
+      else next[q] = value;
+      return next;
+    });
   };
 
-  const saveKey = async () => persistKey(answers);
+  const saveNumericResponses = async (sheet: Sheet) => {
+    if (busy || !markingConfigured || !numericQuestions.length || incompleteNumeric.length) return;
+    setErr("");
+    setMsg("");
+    setSavingNumeric(true);
+    const responses = Object.fromEntries(numericQuestions.map((q) => [String(q), numericDraft[q].trim()]));
+    try {
+      const updated = await api.put<Sheet>(`/api/exams/${id}/sheets/${sheet.id}/numeric-responses`, { responses });
+      setNumericDraft(responses);
+      setPreviewVersion((version) => version + 1);
+      try {
+        await onReload();
+        setMsg(updated?.status === "evaluated" ? "Numeric responses saved and the score was updated."
+          : "Numeric responses saved. Use the scan’s Evaluate or Retry button to continue.");
+      } catch {
+        setErr("Numeric responses were saved, but the scan list could not refresh. Reload before evaluating.");
+      }
+    } catch (error) {
+      setErr(error instanceof Error ? error.message : "Could not save numeric responses");
+    } finally {
+      setSavingNumeric(false);
+    }
+  };
+
+  const persistKey = useCallback(async (payload: Record<string, string>) => {
+    if (keySaveInFlight.current) return;
+    keySaveInFlight.current = true;
+    setAutoSaveKey(false);
+    setErr("");
+    setMsg("");
+    setKeySaves((count) => count + 1);
+    try {
+      const updated = await api.put<Exam>(`/api/exams/${id}/answer-key`, { answer_key: payload });
+      const saved = updated.answer_key || payload;
+      setSavedAnswers(saved);
+      setSavedGrace(updated.grace_questions || emptyQuestions);
+      setKeyDraft({});
+      setKeyString(Array.from({ length: total }, (_, i) => saved[i + 1] || "").join(""));
+      setMsg(`Answer key saved (${Object.keys(saved).length} questions).`);
+      await onReload();
+    } catch (error) {
+      setErr(error instanceof Error ? error.message : "Could not save answer key");
+    } finally {
+      keySaveInFlight.current = false;
+      setKeySaves((count) => count - 1);
+    }
+  }, [id, onReload, setKeyString, total]);
+
+  useEffect(() => {
+    if (busy || !autoSaveKey || !changedKeyQuestions.length || hasNumericKeyEdits
+      || !markingConfigured || keyCheck.invalid.length || (advanced && !keyCheck.complete)) return;
+    const timer = setTimeout(() => { void persistKey(keyCheck.payload); }, 300);
+    return () => clearTimeout(timer);
+  }, [advanced, autoSaveKey, busy, changedKeyQuestions.length, hasNumericKeyEdits, keyCheck, markingConfigured, persistKey]);
+
+  const saveKey = () => {
+    if (busy) return;
+    if (!markingConfigured) {
+      setErr("Configure marking sections for all questions before saving the answer key.");
+    } else if (keyCheck.invalid.length) {
+      setErr(`Check the answer format for ${keyCheck.invalid.map((q) => `Q${q}`).join(", ")}.`);
+    } else if (advanced && keyCheck.missing.length) {
+      setErr(`Enter an answer or assign grace for ${keyCheck.missing.map((q) => `Q${q}`).join(", ")}.`);
+    } else {
+      void persistKey(keyCheck.payload);
+    }
+  };
 
   const exportKey = () => {
-    const rows = ["question,answer"];
-    for (let q = 1; q <= total; q += 1) {
-      rows.push(`${q},${answers[String(q)] || ""}`);
+    if (keyCheck.invalid.length) {
+      setErr("Correct invalid answer key entries before exporting.");
+      return;
     }
+    const rows = ["question,answer"];
+    for (const [q, answer] of Object.entries(keyCheck.payload)) rows.push(`${q},${answer}`);
     const blob = new Blob([rows.join("\n")], { type: "text/csv;charset=utf-8" });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
@@ -344,18 +541,22 @@ export default function EvaluationPanel({
     a.download = `${(exam.name || "exam").replace(/\s+/g, "-").toLowerCase()}-answer-key.csv`;
     a.click();
     URL.revokeObjectURL(url);
+    setErr("");
     setMsg("Answer Key Exported.");
   };
 
   const selectOption = (question: number, letter: string) => {
-    const next = { ...answers, [String(question)]: letter };
-    setAnswers(next);
-    if (saveTimer.current) clearTimeout(saveTimer.current);
-    saveTimer.current = setTimeout(() => {
-      persistKey(next).catch((error) => {
-        setErr(error instanceof Error ? error.message : "Could not save answer key");
-      });
-    }, 300);
+    const kind = questionKinds[question - 1];
+    const current = answers[question]?.trim().toUpperCase() || "";
+    let next = letter;
+    if (kind === "multiple") {
+      next = letter === "GG" ? (current === "GG" ? "" : "GG")
+        : multiOptions.filter((option) => option === letter ? !current.includes(option) : current.includes(option)).join("");
+    } else if (kind === "numeric" && current === "GG") {
+      next = "";
+    }
+    setKeyDraft((draft) => ({ ...draft, [question]: next }));
+    setAutoSaveKey(kind !== "numeric");
   };
 
   const loadScanners = async () => {
@@ -404,8 +605,8 @@ export default function EvaluationPanel({
             <span className="answer-key-toggle" aria-hidden="true" />
             <div>
               <h3>Answer Key</h3>
-              <p className="answer-key-marked">{filled}/{total} Marked.</p>
-              <p className="muted">Choose an answer for each question. GG awards full marks as grace, including blank responses. Sheets re-evaluate when a complete key is saved.</p>
+              <p className="answer-key-marked">{Object.keys(keyCheck.payload).length}/{total} Marked.</p>
+              <p className="muted">GG awards full marks as grace, including blank responses. {hasNumericKeyEdits ? "Save Answer Key to apply your changes." : "A complete, saved key is required to evaluate."}</p>
             </div>
           </div>
           <div className="row" style={{ flex: "0 0 auto" }} onClick={(e) => e.stopPropagation()}>
@@ -416,57 +617,101 @@ export default function EvaluationPanel({
               hidden
               onChange={async (e) => {
                 const file = e.target.files?.[0];
-                if (!file) return;
+                e.target.value = "";
+                if (!file || busy) return;
+                setErr("");
+                setMsg("");
                 const data = new FormData();
                 data.append("file", file);
                 try {
-                  const updated = await api.post<Exam>(`/api/exams/${id}/answer-key/upload`, data);
+                  const updated = await keyUpload.send<Exam>(`/api/exams/${id}/answer-key/upload`, data);
+                  setSavedAnswers(updated.answer_key || emptyAnswers);
+                  setSavedGrace(updated.grace_questions || emptyQuestions);
+                  setKeyDraft({});
                   const letters = Object.entries(updated.answer_key || {})
                     .sort((a, b) => Number(a[0]) - Number(b[0]))
                     .map(([, v]) => v)
                     .join("");
                   setKeyString(letters);
                   setMsg(`Answer key uploaded (${Object.keys(updated.answer_key || {}).length} questions). GG entries receive full grace marks.`);
-                  onReload();
+                  await onReload();
                 } catch (error) {
                   setErr(error instanceof Error ? error.message : "Key upload failed");
                 }
               }}
             />
-            <button type="button" className="secondary" onClick={() => keyRef.current?.click()}>Upload Key File</button>
+            <button type="button" className="secondary" disabled={!markingConfigured} onClick={() => {
+              setAutoSaveKey(false);
+              keyRef.current?.click();
+            }}>Upload Key File</button>
             <button type="button" className="secondary" onClick={exportKey}>Export Answer Key</button>
             <button type="button" onClick={saveKey}>Save Answer Key</button>
           </div>
         </summary>
+        {advanced && <p className="muted">
+          Toggle all correct choices for multiple-answer questions (for example, A and C). Numeric keys accept a signed decimal
+          such as <code>-2.50</code>, an inclusive <code>min:max</code> range such as <code>-0.5:0.5</code>, or <code>GG</code>.
+          Use Save Answer Key after editing a numeric key. For CSV import, use the header <code>question,answer</code> and one row
+          per question, such as <code>1,A</code>, <code>2,AC</code>, <code>3,-2.50</code>, <code>4,-0.5:0.5</code>, or <code>5,GG</code>,
+          according to each question’s section.
+        </p>}
+        {!markingConfigured && <p className="error">{keyRequirement}</p>}
         {groups.map((group) => (
-          <section className="key-block" key={group.title}>
+          <section className="key-block" key={group.id}>
             <h4>{group.title}</h4>
             <div className="key-grid">
-              {group.questions.map((q) => (
-                <div className="key-item" key={q}>
-                  <strong>Q{String(q).padStart(2, "0")}</strong>
-                  <div className="key-opts">
-                    {keyOptions.map((letter) => (
-                      <button
-                        key={letter}
-                        type="button"
-                        className={answers[String(q)] === letter ? "opt on" : "opt"}
-                        onClick={() => selectOption(q, letter)}
-                      >
-                        {letter}
-                      </button>
-                    ))}
+              {group.questions.map((q) => {
+                const kind = questionKinds[q - 1];
+                const current = answers[q]?.trim().toUpperCase() || "";
+                const choices = kind === "numeric" ? [] : kind === "multiple" ? multiOptions : options;
+                return (
+                  <div className="key-item" key={q}>
+                    <strong>Q{String(q).padStart(2, "0")}{advanced && kind && <small style={{ display: "block" }}>{kindLabels[kind]}</small>}</strong>
+                    <div className="key-opts">
+                      {kind === "numeric" && <input
+                        type="text"
+                        aria-label={`Q${q} numeric answer key`}
+                          placeholder="-2.50 or 1:2"
+                        autoComplete="off"
+                        spellCheck={false}
+                        value={answers[q] || ""}
+                        style={{ width: "8rem", minWidth: 0 }}
+                        onChange={(event) => {
+                          const value = event.target.value;
+                          setKeyDraft((draft) => ({ ...draft, [q]: value }));
+                          setAutoSaveKey(false);
+                        }}
+                      />}
+                      {kind && [...choices, "GG"].map((letter) => {
+                        const selected = letter !== "GG" && kind === "multiple" ? current.includes(letter) : current === letter;
+                        return (
+                          <button
+                            key={letter}
+                            type="button"
+                            aria-label={`Q${q} ${letter === "GG" ? "grace (GG)" : `option ${letter}`}`}
+                            aria-pressed={selected}
+                            className={selected ? "opt on" : "opt"}
+                            onClick={() => selectOption(q, letter)}
+                          >
+                            {letter}
+                          </button>
+                        );
+                      })}
+                    </div>
                   </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           </section>
         ))}
       </details>
-      <div className="eval-split-row">
+      <UploadBar progress={keyUpload.progress} label="Uploading answer key" processing="Reading answer key and updating scores…" />
+      {keySaves > 0 && <TaskProgress label="Saving answer key and updating scores…" />}
+      <ExamTaggingStatus examId={Number(id)}/>
+      <div className="eval-split-row eval-actions-compact">
         <div className="card eval-compact-card">
           <h3>Grace Questions</h3>
-          <p className="muted">Question numbers with full marks. Use commas or ranges, for example 12, 18, 40-42.</p>
+          <p className="muted">Full marks for listed questions.</p>
           <div className="eval-inline-fields">
             <label>
               Question Numbers
@@ -481,23 +726,27 @@ export default function EvaluationPanel({
               className="secondary"
               onClick={async () => {
                 setErr("");
+                setSavingGrace(true);
                 try {
                   await api.put(`/api/exams/${id}/grace`, { questions: graceText });
                   setMsg("Grace Questions Saved.");
-                  onReload();
+                  await onReload();
                 } catch (error) {
                   setErr(error instanceof Error ? error.message : "Could not save grace questions");
+                } finally {
+                  setSavingGrace(false);
                 }
               }}
             >
               Save
             </button>
           </div>
+          {savingGrace && <TaskProgress label="Saving grace questions and updating scores…" />}
         </div>
         <div className="card eval-compact-card">
-          <h3>Add Scanned OMR Sheets</h3>
+          <h3>OMR sheets</h3>
           <p className="muted">
-            {keyComplete ? "Add completed OMR scans, then Process OMR to de-skew before evaluation." : "Mark every question in the Answer Key to enable adding scans."}
+            {keyComplete ? "Add completed OMR scans, then Process OMR to de-skew before evaluation." : keyRequirement}
           </p>
           <input
             ref={scanRef}
@@ -511,17 +760,16 @@ export default function EvaluationPanel({
               const files = Array.from(input.files || []);
               const data = new FormData();
               for (const file of files) data.append("files", file);
-              setUploading(true);
               setErr("");
+              setMsg("");
               try {
-                await api.post(`/api/exams/${id}/sheets`, data);
+                await sheetUpload.send(`/api/exams/${id}/sheets`, data);
                 setMsg(`Uploaded ${files.length} sheet(s).`);
                 await onReload();
               } catch (error) {
                 setErr(error instanceof Error ? error.message : "Upload failed");
               } finally {
                 input.value = "";
-                setUploading(false);
               }
             }}
           />
@@ -587,6 +835,8 @@ export default function EvaluationPanel({
               {processing ? "Processing…" : "Process OMR"}
             </button>
           </div>
+          <UploadBar progress={sheetUpload.progress} label="Uploading OMR files" processing="Reading files and adding sheets…" />
+          {scanning && <TaskProgress label="Scanning pages from the feeder…" />}
           {localScanner && scannerDevices !== null && <div className="eval-inline-fields">
             {scannerDevices.length ? <>
               <label>Windows scanner
@@ -614,16 +864,11 @@ export default function EvaluationPanel({
           </p>}
           {processRows.length > 0 && (
             <div className="process-progress">
-              <p className="muted">
-                {processRows.filter((row) => row.status === "done").length}/{processRows.length} sheets processed
-              </p>
-              <div className="process-bar">
-                <span
-                  style={{
-                    width: `${(processRows.filter((row) => row.status === "done" || row.status === "error").length / processRows.length) * 100}%`,
-                  }}
-                />
-              </div>
+              <TaskProgress
+                label={`${processRows.filter((row) => row.status === "done" || row.status === "error").length} of ${processRows.length} sheets checked for alignment`}
+                value={processRows.filter((row) => row.status === "done" || row.status === "error").length}
+                max={processRows.length}
+              />
               <ul>
                 {processRows.map((row) => (
                   <li key={row.id} className={`process-${row.status}`}>
@@ -638,15 +883,18 @@ export default function EvaluationPanel({
         <div className="card eval-compact-card">
           <h3>Evaluate</h3>
           <p className="muted">
-            {keyComplete ? "Read and score pending or unresolved scans. Sheets already evaluated for a student are left unchanged." : "Mark every question in the Answer Key to enable evaluation."}
+            {keyComplete ? "Read and score eligible pending or unresolved scans. Sheets already evaluated for a student are left unchanged." : keyRequirement}
           </p>
+          {waitingForNumeric.size > 0 && <p className="muted" role="status">
+            {waitingForNumeric.size} {waitingForNumeric.size === 1 ? "scan needs" : "scans need"} numeric responses in Scan Review before evaluation.
+          </p>}
           <div className="eval-inline-fields eval-actions">
             <button
               type="button"
-              disabled={!keyComplete || !retryable.length}
-              onClick={() => evaluateSheets(retryable.map((sheet) => sheet.id))}
+              disabled={!keyComplete || !eligible.length}
+              onClick={() => evaluateSheets(eligible.map((sheet) => sheet.id))}
             >
-              {evaluating ? "Reading scans…" : "Evaluate Pending & Unresolved Scans"}
+              {evaluation?.at === "main" ? "Reading scans…" : "Evaluate Pending & Unresolved Scans"}
             </button>
             <button
               type="button"
@@ -676,6 +924,7 @@ export default function EvaluationPanel({
               Reset OMR Data
             </button>
           </div>
+          {evaluationBar("main")}
         </div>
       </div>
       {(msg || err) && (
@@ -684,6 +933,7 @@ export default function EvaluationPanel({
       <div className="card">
         <h3>Scan Review{review.length > 0 ? ` (${review.length})` : ""}</h3>
         <p className="muted">Inspect the source and bubble overlay, then follow the next step for each scan. Retrying won’t change already evaluated sheets.</p>
+        {hasNumericQuestions && <p className="muted">Numeric responses are entered from the source scan. Bubbles are not read as numeric values.</p>}
         {review.length > 0 && (
           <>
             <div className="row">
@@ -691,12 +941,13 @@ export default function EvaluationPanel({
                 type="button"
                 className="secondary"
                 disabled={!keyComplete || !selectedRetryIds.length}
-                onClick={() => evaluateSheets(selectedRetryIds)}
+                onClick={() => evaluateSheets(selectedRetryIds, "review")}
               >
                 Retry Selected Scans{selectedRetryIds.length ? ` (${selectedRetryIds.length})` : ""}
               </button>
               <BulkBar count={selectedReviewIds.length} onDelete={() => deleteSelected(selectedReviewIds, () => setSelectedReview(new Set()))} />
             </div>
+            {evaluationBar("review")}
             <div style={{ overflowX: "auto" }}>
               <table>
                 <thead>
@@ -712,7 +963,8 @@ export default function EvaluationPanel({
                 <tbody>
                   {review.map((s) => {
                     const group = duplicateGroup(s);
-                    const issue = reviewIssue(s, group);
+                    const needsNumeric = waitingForNumeric.has(s.id);
+                    const issue = reviewIssue(s, group, needsNumeric);
                     return (
                       <tr key={s.id}>
                         <SelectCell checked={selectedReview.has(s.id)} onChange={(on) => setSelectedReview((selected) => toggleId(selected, s.id, on))} label={`Select ${s.filename}`} />
@@ -726,7 +978,9 @@ export default function EvaluationPanel({
                         <td>
                           {issue.next}
                           <div>
-                            <button type="button" className="secondary" aria-label={`Review ${s.filename}`} onClick={() => openReview(s)}>Review</button>
+                            <button type="button" className="secondary" aria-label={`${needsNumeric ? "Enter numeric responses for" : "Review"} ${s.filename}`} onClick={() => openReview(s)}>
+                              {needsNumeric ? "Enter Numeric Responses" : "Review"}
+                            </button>
                           </div>
                         </td>
                       </tr>
@@ -786,8 +1040,8 @@ export default function EvaluationPanel({
                 </div>
               )}
               <div className="row">
-                {!isScoredMatch(viewSheet) && (
-                  <button type="button" className="secondary" disabled={!keyComplete} onClick={() => evaluateSheets([viewSheet.id])}>
+                {!isScoredMatch(viewSheet) && !viewNeedsNumeric && (
+                  <button type="button" className="secondary" disabled={!keyComplete || numericEdited} onClick={() => evaluateSheets([viewSheet.id], "dialog")}>
                     {viewSheet.status === "uploaded" ? "Evaluate This Scan" : "Retry This Scan"}
                   </button>
                 )}
@@ -799,7 +1053,7 @@ export default function EvaluationPanel({
                     </select>
                     <button
                       type="button"
-                      disabled={!assignStudentId || (viewGroup.length > 0 && isScoredMatch(viewSheet) && assignStudentId === viewSheet.student_id)}
+                      disabled={numericEdited || !assignStudentId || (viewGroup.length > 0 && isScoredMatch(viewSheet) && assignStudentId === viewSheet.student_id)}
                       onClick={() => assignStudent(viewSheet)}
                     >
                       Confirm Student
@@ -809,17 +1063,61 @@ export default function EvaluationPanel({
               </div>
             </div>
           )}
+          {evaluationBar("dialog")}
           {(err || msg) && <p role="status" className={err ? "error" : ""}>{err || msg}</p>}
           {viewSheet.has_overlay && (
-            <p className="muted">Green circles show detected filled bubbles, including wrong answers. Orange shows multiple marks.</p>
+            <p className="muted">Green circles show detected filled bubbles, including wrong answers. Orange shows ambiguous or invalid marks.</p>
           )}
           <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 300px), 1fr))", gap: "1rem" }}>
             <ScanImage key={`source-${viewSheet.id}`} title="Source scan" url={`${previewPath}?original=true`} />
-            <ScanImage
+            {numericQuestions.length > 0 && <section>
+              <h3>{viewNeedsNumeric ? "Enter numeric responses" : "Edit numeric responses"}</h3>
+              <p className="muted">Read each value from the source scan. Enter one signed decimal (for example, -2.50), or check Confirm blank if no answer was written.</p>
+              <p className="muted">{numericQuestions.length - incompleteNumeric.length}/{numericQuestions.length} entered or confirmed blank.</p>
+              {numericQuestions.map((q) => {
+                const value = numericDraft[q];
+                const invalid = value !== undefined && !hasNumericResponse(value);
+                return (
+                  <div key={q} className="row" style={{ alignItems: "end", marginBottom: "0.5rem" }}>
+                    <label style={{ flex: "1 1 7rem" }}>
+                      Q{q} response
+                      <input
+                        type="text"
+                        autoComplete="off"
+                        spellCheck={false}
+                        value={value ?? ""}
+                        aria-invalid={invalid || undefined}
+                        placeholder={value === "" ? "Blank confirmed" : "e.g. -2.50"}
+                        onChange={(event) => setNumericResponse(q, event.target.value || undefined)}
+                      />
+                    </label>
+                    <label className="inline-check">
+                      <input
+                        type="checkbox"
+                        aria-label={`Confirm Q${q} blank`}
+                        checked={value === ""}
+                        onChange={(event) => setNumericResponse(q, event.target.checked ? "" : undefined)}
+                      />
+                      Confirm blank
+                    </label>
+                    {invalid && <small className="error" style={{ flexBasis: "100%" }}>Enter one signed decimal or confirm blank.</small>}
+                  </div>
+                );
+              })}
+              <button
+                type="button"
+                disabled={!markingConfigured || incompleteNumeric.length > 0 || (!numericEdited && !viewNeedsNumeric)}
+                onClick={() => saveNumericResponses(viewSheet)}
+              >
+                Save Numeric Responses
+              </button>
+              {savingNumeric && <TaskProgress label="Saving numeric responses…" />}
+            </section>}
+            <div style={numericQuestions.length ? { gridColumn: "1 / -1" } : undefined}><ScanImage
               key={`overlay-${viewSheet.id}-${previewVersion}`}
               title={viewSheet.status === "error" ? "Last available overlay" : "Detected overlay"}
               url={viewSheet.has_overlay ? `${previewPath}?original=false&v=${previewVersion}` : undefined}
-            />
+            /></div>
           </div>
         </ScanDialog>
       )}

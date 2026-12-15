@@ -2,13 +2,17 @@ import { FormEvent, useEffect, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { api, Exam, Layout, Student, Subject } from "../api";
 import { classAssignmentLabel } from "../academics";
+import { describeMarkingSection, IIT_JEE_ADV_LABEL, markingPayload } from "../examMarking";
 import { DeleteButton, EditButton } from "../components/ActionButtons";
 import { useConfirm } from "../components/ConfirmProvider";
+import OnlineTaggingPush from "../components/OnlineTaggingPush";
 import ExamForm, { ExamFormState, examToForm } from "../components/ExamForm";
 import ExamRosterPanel from "../components/ExamRosterPanel";
 import EvaluationPanel from "../components/EvaluationPanel";
 import QuestionConceptMapping from "../components/QuestionConceptMapping";
 import PageTitle from "../components/PageTitle";
+import {useAuth} from "../auth";
+import {ExamResultsPanel} from "./Results";
 
 type Sheet = {
   id: number;
@@ -26,6 +30,8 @@ type Sheet = {
 
 export default function ExamDetail() {
   const { id } = useParams();
+  const {user}=useAuth();
+  const can=(resource:string,action="view")=>(user?.permissions?.[resource]||[]).includes(action);
   const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
   const tab = params.get("tab") || "overview";
@@ -44,9 +50,9 @@ export default function ExamDetail() {
   const load = async () => {
     const [e, layoutRows, subjectRows, studentRows] = await Promise.all([
       api.get<Exam>(`/api/exams/${id}`),
-      api.get<Layout[]>("/api/layouts"),
-      api.get<Subject[]>("/api/subjects"),
-      api.get<Student[]>("/api/students"),
+      can("exams","edit")?api.get<Layout[]>("/api/layouts"):Promise.resolve([]),
+      can("exams","edit")?api.get<Subject[]>("/api/subjects"):Promise.resolve([]),
+      can("exams","edit")?api.get<Student[]>("/api/students"):Promise.resolve([]),
     ]);
     setExam(e);
     setLayouts(layoutRows.filter((item: Layout) => item.is_finalized || item.is_builtin || item.id === e.layout_id));
@@ -64,9 +70,9 @@ export default function ExamDetail() {
       .map(([, v]) => v)
       .join("");
     setKeyString(letters);
-    setSheets(await api.get<Sheet[]>(`/api/exams/${id}/sheets`));
+    setSheets(can("evaluation")?await api.get<Sheet[]>(`/api/exams/${id}/sheets`):[]);
   };
-  useEffect(() => { load(); }, [id]);
+  useEffect(() => { load().catch(e=>setErr(e instanceof Error?e.message:"Could not load exam")); }, [id]);
 
   const setTab = (next: string) => {
     const copy = new URLSearchParams(params);
@@ -74,14 +80,17 @@ export default function ExamDetail() {
     setParams(copy);
   };
 
-  if (!exam || !form) return <p>Loading…</p>;
+  if (!exam || !form) return <p role="status">{err||"Loading…"}</p>;
   const locked = exam.status === "evaluated" || exam.status === "published";
+  const iitJee = exam.marking_scheme === "iit_jee_adv";
 
   const onEdit = async (e: FormEvent) => {
     e.preventDefault();
     setErr("");
     try {
-      const updated = await api.put<Exam>(`/api/exams/${id}`, { ...form, subject_maps: maps, answer_key: exam.answer_key });
+      const updated = await api.put<Exam>(`/api/exams/${id}`, {
+        ...form, ...markingPayload(form), subject_maps: maps, answer_key: exam.answer_key,
+      });
       if (updated.id !== exam.id) {
         throw new Error("Save did not update this exam");
       }
@@ -102,16 +111,18 @@ export default function ExamDetail() {
         {exam.batch ? ` · Batch ${exam.batch}` : ""}
         {exam.test_id ? ` · Test ID ${exam.test_id}` : ""}
         {exam.test_no ? ` · Test No ${exam.test_no}` : ""}
-        {" · "}{exam.duration_minutes} min · marking +{exam.correct_marks}/{exam.wrong_marks}/{exam.unattempted_marks} · layout {exam.layout_name}
+        {" · "}{exam.duration_minutes} min · marking {iitJee
+          ? IIT_JEE_ADV_LABEL
+          : `+${exam.correct_marks}/${exam.wrong_marks}/${exam.unattempted_marks}`} · layout {exam.layout_name}
       </p>
       <div className="tabs">
-        <button type="button" className={tab === "overview" ? "active" : ""} onClick={() => setTab("overview")}>Overview</button>
-        <EditButton className={tab === "edit" ? "active" : ""} onClick={() => setTab("edit")}>Edit</EditButton>
-        <button type="button" className={tab === "evaluation" ? "active" : ""} onClick={() => setTab("evaluation")}>Evaluation</button>
-        <button type="button" className={tab === "roster" ? "active" : ""} onClick={() => setTab("roster")}>Exam roster</button>
-        <button type="button" className={tab === "concepts" ? "active" : ""} onClick={() => setTab("concepts")}>Syllabus &amp; concepts</button>
-        <Link className={tab === "results" ? "btn active" : "btn"} to={`/exams/${id}/results`}>Results</Link>
-        <DeleteButton
+        {can("exams")&&<button type="button" className={tab === "overview" ? "active" : ""} onClick={() => setTab("overview")}>Overview</button>}
+        {can("exams","edit")&&<EditButton className={tab === "edit" ? "active" : ""} onClick={() => setTab("edit")}>Edit</EditButton>}
+        {can("evaluation")&&<button type="button" className={tab === "evaluation" ? "active" : ""} onClick={() => setTab("evaluation")}>Evaluation</button>}
+        {can("exams")&&<button type="button" className={tab === "roster" ? "active" : ""} onClick={() => setTab("roster")}>Exam roster</button>}
+        {can("exams")&&<button type="button" className={tab === "concepts" ? "active" : ""} onClick={() => setTab("concepts")}>Syllabus mapping</button>}
+        {can("reports")&&<button type="button" className={tab === "results" ? "active" : ""} onClick={()=>setTab("results")}>Results</button>}
+        {can("exams","delete")&&<DeleteButton
           onClick={async () => {
                     const ok = await confirm({ title: "Delete exam", message: `Delete exam “${exam.name}”? This cannot be undone.` });
                     if (!ok) return;
@@ -124,9 +135,22 @@ export default function ExamDetail() {
           }}
         >
           Delete
-        </DeleteButton>
+        </DeleteButton>}
       </div>
 
+      <div className="exam-tab-content" role="region" aria-label="Selected exam section">
+      {tab === "results" && <ExamResultsPanel examId={String(exam.id)} embedded/>}
+      {tab === "overview" && iitJee && (
+        <div className="card">
+          <h3>{IIT_JEE_ADV_LABEL} marking sections</h3>
+          <p className="muted">Blank answers score 0.
+            {exam.marking_sections?.some(({ kind }) => kind === "numeric") && " Enter numeric responses manually in Scan Review."}
+          </p>
+          <ul>{(exam.marking_sections ?? []).map((section) => (
+            <li key={section.start_q}>{describeMarkingSection(section)}</li>
+          ))}</ul>
+        </div>
+      )}
       {tab === "overview" && (
         <div className="card">
           <h3>Subject question ranges</h3>
@@ -157,11 +181,12 @@ export default function ExamDetail() {
           />
         </>
       )}
-      {tab === "concepts" && <QuestionConceptMapping key={exam.id} exam={exam}/>}
+      {tab === "concepts" && <><OnlineTaggingPush/><QuestionConceptMapping key={exam.id} exam={exam}/></>}
       {tab === "roster" && <ExamRosterPanel key={exam.id} examId={exam.id} published={exam.status === "published"} onReview={() => setTab("evaluation")} />}
 
       {tab === "evaluation" && (
         <EvaluationPanel
+          key={exam.id}
           exam={exam}
           sheets={sheets}
           keyString={keyString}
@@ -169,6 +194,7 @@ export default function ExamDetail() {
           onReload={load}
         />
       )}
+      </div>
     </>
   );
 }

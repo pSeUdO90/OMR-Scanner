@@ -166,9 +166,7 @@ def test_student_import_and_exam_flow(tmp_path):
     assert "jee-main-90" not in slugs
     gyana = _pcb_layout(client)
     subjects = {row["name"]: row["id"] for row in client.get("/api/subjects").json()}
-    exam = client.post(
-        "/api/exams",
-        json={
+    exam = client.post_exam(json={
             "name": "NEET Mock 1",
             "exam_date": "2026-08-13",
             "exam_type": "NEET Mock",
@@ -333,9 +331,7 @@ def test_student_import_and_exam_flow(tmp_path):
         json={"field_map": {"date": "exam_date", "test_id": "test_id", "test_no": "test_no"}},
     )
     assert mapped.status_code == 200
-    extra = client.post(
-        "/api/exams",
-        json={
+    extra = client.post_exam(json={
             "name": "Custom paper",
             "exam_date": "2026-08-13",
             "exam_type": "Unit Test",
@@ -479,9 +475,7 @@ def test_studio_layout_saves_mapping_json():
     assert copied.status_code == 200, copied.text
     assert copied.json()["name"] == "Studio Save Test Edited copy"
     assert copied.json()["is_studio"] is True
-    exam = client.post(
-        "/api/exams",
-        json={
+    exam = client.post_exam(json={
             "name": "Studio lock exam",
             "exam_date": "2026-08-15",
             "exam_type": "Unit Test",

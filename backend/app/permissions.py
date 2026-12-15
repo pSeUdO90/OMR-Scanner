@@ -106,6 +106,8 @@ def require_resource_permission(request: Request, user: AppUser = Depends(get_cu
     if resource == "layouts" and request.method == "POST" and parts[2:] == ["studio", "blank-sheet.pdf"]:
         # A draft PDF renders the supplied snapshot without editing saved layouts.
         action = "view"
+    if resource == 'historical-exams':
+        tabs = ['students']
     if resource == 'classes':
         tabs = ['students','exams','subjects'] if action == 'view' else ['students']
     elif resource == 'exam-templates':

@@ -1,8 +1,11 @@
 import { FormEvent, useEffect, useRef, useState } from "react";
+import { Link } from "react-router-dom";
 import { api, type AppSettings, type FolderListing } from "../api";
 import { useAuth } from "../auth";
 import { brandingLogoUrl, notifyLogoUpdated } from "../branding";
+import OnlineTaggingPush from "../components/OnlineTaggingPush";
 import PageTitle from "../components/PageTitle";
+import { UploadBar, useUpload } from "../components/TaskProgress";
 
 type TabDef = { key: string; label: string };
 type RoleMatrix = Record<string, Record<string, string[]>>;
@@ -18,6 +21,7 @@ export default function Settings() {
   const [logoUrl, setLogoUrl] = useState(brandingLogoUrl());
   const [hasCustomLogo, setHasCustomLogo] = useState(false);
   const logoRef = useRef<HTMLInputElement>(null);
+  const upload = useUpload();
   const [msg, setMsg] = useState("");
   const [err, setErr] = useState("");
   const [browseOpen, setBrowseOpen] = useState(false);
@@ -102,7 +106,8 @@ export default function Settings() {
 
   return (
     <>
-      <PageTitle icon="settings" subtitle="Processed OMR images and the view / edit / delete rights for each tab.">
+      <PageTitle icon="settings" subtitle="Processed OMR images and the view / edit / delete rights for each tab."
+        actions={<Link className="btn secondary" to="/settings/update-history">Update History</Link>}>
         Settings
       </PageTitle>
       <div className="card">
@@ -129,7 +134,7 @@ export default function Settings() {
                 const data = new FormData();
                 data.append("file", file);
                 try {
-                  const saved = await api.post<AppSettings>("/api/settings/logo", data);
+                  const saved = await upload.send<AppSettings>("/api/settings/logo", data);
                   setHasCustomLogo(Boolean(saved.has_custom_logo));
                   setLogoUrl(String(saved.logo_url || brandingLogoUrl()));
                   notifyLogoUpdated();
@@ -140,7 +145,7 @@ export default function Settings() {
               }}
             />
             {admin && (
-              <button type="button" onClick={() => logoRef.current?.click()}>
+              <button type="button" disabled={Boolean(upload.progress)} onClick={() => logoRef.current?.click()}>
                 Change Logo
               </button>
             )}
@@ -148,6 +153,7 @@ export default function Settings() {
               <button
                 type="button"
                 className="secondary"
+                disabled={Boolean(upload.progress)}
                 onClick={async () => {
                   setErr("");
                   setMsg("");
@@ -167,6 +173,7 @@ export default function Settings() {
             )}
           </div>
         </div>
+        <UploadBar progress={upload.progress} label="Uploading software logo" processing="Validating and saving the logo…" />
         {!admin && <p className="muted">Only an admin can change the logo.</p>}
       </div>
       <form className="card" onSubmit={saveFolder}>
@@ -231,6 +238,7 @@ export default function Settings() {
         {!admin && <p className="muted">Only an admin can change role permissions.</p>}
       </form>
       {msg && <p>{msg}</p>}
+      <OnlineTaggingPush configure/>
       {err && <p className="error">{err}</p>}
       {browseOpen && (
         <div className="modal-backdrop" role="dialog" aria-modal="true">

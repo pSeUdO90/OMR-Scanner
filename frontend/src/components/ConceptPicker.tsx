@@ -23,7 +23,7 @@ function ConceptDropdowns({nodes,selectedId,onChange,disabled,preferredSubjectId
   const topics=conceptOptions(nodes,'topic',subjectId,selection.chapterId,selectedId);
   const subtopics=conceptOptions(nodes,'subtopic',subjectId,selection.topicId,selectedId);
   const options=(list:ConceptNode[])=>list.map(node=><option key={node.id} value={node.id} disabled={node.effective_archived}>
-    {node.name}{node.effective_archived?' (archived)':''}
+    {node.level==='chapter'?[node.class_name?`Class ${node.class_name}`:'',node.branch,node.unit,node.name].filter(Boolean).join(' · '):node.name}{node.effective_archived?' (archived)':''}
   </option>);
   return <div className="concept-dropdowns">
     <label><span className="concept-field-label">Subject</span><select value={subjectId} disabled={disabled||!subjects.length} onChange={event=>{

@@ -27,6 +27,9 @@ UNREADABLE_DIGIT = "?"
 # bubbles have moved far enough to change answers.
 MAX_UNCORRECTED_SKEW_DEG = 0.3
 
+_ANSWER_MIN_FILL = 0.45
+_SECOND_MARK_MARGIN = 0.05
+
 
 def _to_gray(image: np.ndarray) -> np.ndarray:
     if image.ndim == 3:
@@ -367,15 +370,33 @@ def bubble_fill_ratio(gray: np.ndarray, nx: float, ny: float, nr: float) -> floa
     return float(dark.sum()) / float(max(int((mask > 0).sum()), 1))
 
 
-def read_choice(gray: np.ndarray, options: list[dict], *, min_fill: float = 0.45) -> tuple[str | None, dict[str, float]]:
-    ratios = {opt["label"]: bubble_fill_ratio(gray, opt["x"], opt["y"], opt["r"]) for opt in options}
+def _choice_fill_ratios(gray: np.ndarray, options: list[dict]) -> dict[str, float]:
+    return {opt["label"]: bubble_fill_ratio(gray, opt["x"], opt["y"], opt["r"]) for opt in options}
+
+
+def read_choice(
+    gray: np.ndarray, options: list[dict], *, min_fill: float = _ANSWER_MIN_FILL
+) -> tuple[str | None, dict[str, float]]:
+    ratios = _choice_fill_ratios(gray, options)
     ranked = sorted(ratios.items(), key=lambda item: -item[1])
     if not ranked or ranked[0][1] < min_fill:
         return None, ratios
     # A second marked bubble is invalid even if the first is much darker.
-    if len(ranked) > 1 and ranked[1][1] >= min_fill - 0.05:
+    if len(ranked) > 1 and ranked[1][1] >= min_fill - _SECOND_MARK_MARGIN:
         return "MULTI", ratios
     return ranked[0][0], ratios
+
+
+def _read_multiple_choices(gray: np.ndarray, options: list[dict]) -> tuple[str | None, dict[str, float]]:
+    ratios = _choice_fill_ratios(gray, options)
+    selected = sorted(label for label, ratio in ratios.items() if ratio >= _ANSWER_MIN_FILL)
+    if not selected:
+        return None, ratios
+    # A borderline extra mark could change the answer set. Keep the existing
+    # invalid sentinel instead of silently scoring an incomplete set.
+    if any(_ANSWER_MIN_FILL - _SECOND_MARK_MARGIN <= ratio < _ANSWER_MIN_FILL for ratio in ratios.values()):
+        return "MULTI", ratios
+    return "".join(selected), ratios
 
 
 def read_digit_grid_columns(gray: np.ndarray, grid: dict) -> list[dict]:
@@ -417,7 +438,8 @@ def read_digit_grid(gray: np.ndarray, grid: dict) -> str:
     return "".join(col["digit"] for col in read_digit_grid_columns(gray, grid))
 
 
-def evaluate_image(image: np.ndarray, layout: dict) -> dict:
+def evaluate_image(image: np.ndarray, layout: dict, *, multiple_questions: set[int] | None = None) -> dict:
+    """Scan answers and roll digits; opted-in questions may return a sorted string of choices."""
     if layout.get("studio"):
         validate_studio_layout(layout, layout.get("total_questions"))
     aligned, alignment = align_sheet_with_meta(image, layout)
@@ -427,14 +449,24 @@ def evaluate_image(image: np.ndarray, layout: dict) -> dict:
     h, w = aligned.shape
     answers: dict[str, str] = {}
     for question in layout["questions"]:
-        marked, ratios = read_choice(aligned, question["options"])
-        answers[str(question["number"])] = marked or ""
+        number = question["number"]
+        accepts_multiple = bool(multiple_questions and int(number) in multiple_questions)
+        read = _read_multiple_choices if accepts_multiple else read_choice
+        marked, ratios = read(aligned, question["options"])
+        answers[str(number)] = marked or ""
         for opt in question["options"]:
             cx, cy = int(opt["x"] * w), int(opt["y"] * h)
             r = max(3, int(opt["r"] * min(w, h)))
-            if marked==opt['label'] or marked=='MULTI' and ratios[opt['label']]>=0.4:
-                color=(0,200,0) if marked!='MULTI' else (0,100,255)
-                cv2.circle(overlay,(cx,cy),r+3,color,2,cv2.LINE_AA)
+            label = opt["label"]
+            if accepts_multiple and marked != "MULTI":
+                highlight = ratios[label] >= _ANSWER_MIN_FILL
+            else:
+                highlight = marked == label or (
+                    marked == "MULTI" and ratios[label] >= _ANSWER_MIN_FILL - _SECOND_MARK_MARGIN
+                )
+            if highlight:
+                color = (0, 100, 255) if marked == "MULTI" else (0, 200, 0)
+                cv2.circle(overlay, (cx, cy), r + 3, color, 2, cv2.LINE_AA)
     roll_columns = read_digit_grid_columns(aligned, layout["roll"]) if layout.get("roll") else []
     roll = "".join(col["digit"] for col in roll_columns)
     if layout.get('studio'):

@@ -5,6 +5,7 @@ import { BulkBar, SelectAllCell, SelectCell, setAll, toggleId } from "../compone
 import { useConfirm } from "../components/ConfirmProvider";
 import PageTitle from "../components/PageTitle";
 import RecordViewToggle, {type RecordView} from "../components/RecordView";
+import { UploadBar, useUpload } from "../components/TaskProgress";
 
 const SESSION_CHOICES = ["2024-25", "2025-26", "2026-27"];
 
@@ -40,6 +41,8 @@ export default function Students() {
   const [err, setErr] = useState("");
   const fileRef = useRef<HTMLInputElement>(null);
   const pendingFile = useRef<File | null>(null);
+  const upload = useUpload();
+  const [importPhase, setImportPhase] = useState<"preview" | "import">("preview");
   const confirm = useConfirm();
   const [selected, setSelected] = useState<Set<number>>(new Set());
   const [editingId, setEditingId] = useState<number | null>(null);
@@ -95,9 +98,10 @@ export default function Students() {
   };
 
   const finishImport = async (file: File, onConflict: "update" | "skip") => {
+    setImportPhase("import");
     const data = new FormData();
     data.append("file", file);
-    const res = await api.post<StudentImportResult>(`/api/students/import?on_conflict=${onConflict}`, data);
+    const res = await upload.send<StudentImportResult>(`/api/students/import?on_conflict=${onConflict}`, data);
     const skipped = res.skipped ? `, ${res.skipped} ignored` : "";
     setMsg(`Imported ${res.created + res.updated} rows (${res.created} new, ${res.updated} rewritten${skipped}).`);
     load();
@@ -105,10 +109,12 @@ export default function Students() {
 
   const onUpload = async (file: File) => {
     setErr("");
+    setMsg("");
+    setImportPhase("preview");
     const data = new FormData();
     data.append("file", file);
     try {
-      const preview = await api.post<StudentImportPreview>("/api/students/import/preview", data);
+      const preview = await upload.send<StudentImportPreview>("/api/students/import/preview", data);
       if ((preview.existing || []).length) {
         pendingFile.current = file;
         setConflict({ existing: preview.existing, newCount: (preview.new || []).length });
@@ -119,6 +125,9 @@ export default function Students() {
       setErr(error instanceof Error ? error.message : "XLSX import failed");
     }
   };
+
+  const importProgress = <UploadBar progress={upload.progress} label="Uploading student workbook"
+    processing={importPhase === "preview" ? "Checking workbook for existing students…" : "Importing student records…"} />;
 
   return (
     <>
@@ -133,9 +142,14 @@ export default function Students() {
             type="file"
             accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
             hidden
-            onChange={(e) => e.target.files && onUpload(e.target.files[0])}
+            disabled={Boolean(upload.progress) || Boolean(conflict)}
+            onChange={(e) => {
+              const file = e.target.files?.[0];
+              e.target.value = "";
+              if (file) void onUpload(file);
+            }}
           />
-          <button type="button" className="secondary" onClick={() => fileRef.current?.click()}>
+          <button type="button" className="secondary" disabled={Boolean(upload.progress) || Boolean(conflict)} onClick={() => fileRef.current?.click()}>
             Upload XLSX sheet
           </button>
           <label>
@@ -147,6 +161,7 @@ export default function Students() {
             />
           </label>
         </div>
+        {!conflict && importProgress}
         {msg && <p>{msg}</p>}
         {err && <p className="error">{err}</p>}
       </div>
@@ -310,9 +325,11 @@ export default function Students() {
                 ))}
               </tbody>
             </table>
+            {importProgress}
             <div className="row-actions">
               <button
                 type="button"
+                disabled={Boolean(upload.progress)}
                 onClick={async () => {
                   if (!pendingFile.current) return;
                   try {
@@ -329,6 +346,7 @@ export default function Students() {
               <button
                 type="button"
                 className="secondary"
+                disabled={Boolean(upload.progress)}
                 onClick={async () => {
                   if (!pendingFile.current) return;
                   try {
@@ -342,7 +360,7 @@ export default function Students() {
               >
                 Ignore
               </button>
-              <button type="button" className="ghost" onClick={() => setConflict(null)}>Cancel</button>
+              <button type="button" className="ghost" disabled={Boolean(upload.progress)} onClick={() => setConflict(null)}>Cancel</button>
             </div>
           </div>
         </div>

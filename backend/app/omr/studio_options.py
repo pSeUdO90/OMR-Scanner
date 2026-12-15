@@ -4,6 +4,12 @@ LETTER_OPTIONS = "ABCDEF"
 NUMERIC_OPTIONS = "1234"
 DEFAULT_OPTIONS = "ABCD"
 
+MarkedChoices = str | frozenset[str]
+
+
+def option_is_marked(option: str, marked: MarkedChoices | None) -> bool:
+    return option in marked if isinstance(marked, frozenset) else option == marked
+
 
 def valid_studio_options(value: object) -> bool:
     return isinstance(value, str) and (

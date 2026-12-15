@@ -1,0 +1,45 @@
+services:
+  app:
+    build: .
+    restart: unless-stopped
+    environment:
+      OMR_HOSTING: "true"
+      OMR_ALLOWED_HOSTS: "${OMR_DOMAIN:?Set OMR_DOMAIN in .env},localhost,127.0.0.1"
+      OMR_ALLOWED_ORIGINS: "https://${OMR_DOMAIN}"
+      OMR_INITIALIZE_NEW: "${OMR_INITIALIZE_NEW:-false}"
+      OMR_ADMIN_PASSWORD: "${OMR_ADMIN_PASSWORD:-}"
+      OMR_STORAGE_ROOT: /data
+    networks:
+      default:
+        mac_address: "${OMR_SERVER_MAC:?Set the authorised server MAC in .env}"
+    volumes:
+      - ./hosting/data:/data
+      - ./hosting/license/MAC.md:/app/MAC.md:ro
+    read_only: true
+    tmpfs:
+      - /tmp:size=512m,mode=1777
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    healthcheck:
+      test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/ready',timeout=5)"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 60s
+  web:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    environment:
+      OMR_DOMAIN: "${OMR_DOMAIN}"
+      ACME_EMAIL: "${ACME_EMAIL:?Set certificate contact email}"
+    ports: ["80:80", "443:443"]
+    volumes:
+      - ./hosting/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      app:
+        condition: service_healthy
+volumes:
+  caddy_data:
+  caddy_config:

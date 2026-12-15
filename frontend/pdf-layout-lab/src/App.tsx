@@ -81,6 +81,7 @@ export default function App() {
   const [drop,setDrop]=useState(false),[historyTick,setHistoryTick]=useState(0);
   const [keepBubbleGap,setKeepBubbleGap]=useState(true);
   const [hostReadOnly,setHostReadOnly]=useState(false),[hostSaving,setHostSaving]=useState(false);
+  const [hostProgress,setHostProgress]=useState<{processing:boolean;percent?:number}>({processing:false});
   const hostSavedProject=useRef<LayoutProject|null>(null);
   const history=useRef<LayoutProject[]>([]),future=useRef<LayoutProject[]>([]),input=useRef<HTMLInputElement>(null),jsonInput=useRef<HTMLInputElement>(null);
   const stage=useRef<HTMLDivElement>(null),paper=useRef<SVGSVGElement>(null);
@@ -99,6 +100,7 @@ export default function App() {
         setHostReadOnly(!!event.data.in_use);
         if(event.data.project)try{const saved=parseProject(event.data.project);hostSavedProject.current=saved;open(saved);setNotice(event.data.in_use?'This layout is used by an exam. Save a copy to keep the existing exam geometry unchanged.':'Edit the measured layout, then save it to OMR.');}catch(e){setError(e instanceof Error?e.message:'The saved layout could not be opened.');}
       }
+      if(event.data.type==='omr:save-progress') setHostProgress({processing:event.data.processing,percent:event.data.percent});
       if(event.data.type==='omr:save-result'){
         setHostSaving(false);
         if(event.data.ok){setSaveState('Saved to OMR');setNotice('Saved to OMR layouts. You can now select this layout when creating an exam.');setProject(p=>{if(!p)return p;const saved=event.data.name&&event.data.name!==p.title?{...p,title:event.data.name}:p;hostSavedProject.current=saved;return saved;});}
@@ -112,7 +114,7 @@ export default function App() {
   function saveToOmr(){
     if(!project||hostSaving)return;
     const problems=[...omrAnswerOptionIssues(project),...issues(project)];if(problems.length){setError(`Fix the layout checks before saving: ${problems[0]}`);return;}
-    setError('');setHostSaving(true);
+    setError('');setHostProgress({processing:false});setHostSaving(true);
     window.parent.postMessage({type:'omr:save',channel:embedChannel,project},location.origin);
   }
   const fit=(p=project)=>{if(!p||!stage.current)return;const el=stage.current;setZoom(Math.max(20,Math.min(180,Math.floor(Math.min((el.clientWidth-64)/6,(el.clientHeight-65)/6*p.page.width/p.page.height)))));};
@@ -219,7 +221,11 @@ export default function App() {
     <input ref={input} hidden type="file" accept="application/pdf,.pdf" onChange={e=>{const f=e.target.files?.[0];if(f)void importPdf(f);e.target.value='';}}/>
     <input ref={jsonInput} hidden type="file" accept="application/json,.json" onChange={e=>{const f=e.target.files?.[0];if(f)void openJson(f);e.target.value='';}}/>
     {error && <div className="alert error" role="alert"><Icon name="info" size={18}/><span>{error}</span><button aria-label="Dismiss error" onClick={()=>setError('')}><Icon name="close" size={16}/></button></div>}
-    {busy && <div className="progress-strip" role="status"><span className="spinner"/>{busy}</div>}
+    {busy && <div className="progress-strip"><span role="status">{busy}</span><progress aria-label={busy} /></div>}
+    {hostSaving && <div className="progress-strip">
+      <span role="status">{hostProgress.processing ? 'Validating and saving layout…' : `Uploading layout…${hostProgress.percent === undefined ? '' : ` ${hostProgress.percent}%`}`}</span>
+      <progress aria-label="Uploading and saving layout" max={100} value={hostProgress.processing ? undefined : hostProgress.percent} />
+    </div>}
     {!project ? <main className="welcome">
       <div className="welcome-copy"><span className="eyebrow">FROM EXISTING SHEET TO EDITABLE DESIGN</span><h1>Your OMR PDF.<br/><span>A head start.</span></h1><p>Bring in a layout you already use. Recover its bubbles, grids and measurements, then make it your own.</p><div className="workflow"><span><b>01</b> Import PDF</span><i/><span><b>02</b> Review & edit</span><i/><span><b>03</b> {embedded?'Save to OMR':'Export'}</span></div>
         <div className="welcome-features"><div><Icon name="ruler"/><span>Real measurements<small>Bubble size, spacing and page dimensions</small></span></div><div><Icon name="grid"/><span>Editable blocks<small>Questions, roll numbers, text and markers</small></span></div><div><Icon name="lock"/><span>Works in your browser<small>{embedded?'Save layouts to your OMR library':'No account, API key or document upload server'}</small></span></div></div>
