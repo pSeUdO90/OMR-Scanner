@@ -19,7 +19,7 @@ def fixture():
 
 def test_allotment_survives_edit_and_exports_only_assigned_email(monkeypatch):
     client,body,tid,email=fixture();response=client.post('/api/exams',json=body);assert response.status_code==200,response.text
-    exam=response.json();assert exam['teacher_ids']==[tid];assert exam['tagging_status'][0]['status']=='pending'
+    exam=response.json();assert exam['teacher_ids']==[tid];assert exam['tagging_status'][0]['status']=='incomplete'
     with SessionLocal() as db:
         row=next(e for e in online_tagging.build_catalog(db)['exams'] if e['id']==exam['id'])
         assert row['assigned_teacher_emails']==[email]

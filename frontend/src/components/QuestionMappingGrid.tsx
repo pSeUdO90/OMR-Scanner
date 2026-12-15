@@ -70,7 +70,7 @@ function MappingRow({question, nodes, nodeById, entry, preferredSubjectId, draft
         aria-expanded={expanded} aria-controls={fieldsetId} onClick={() => setExpanded(!expanded)}>More</button>
     </div>
     {(draft || linked) && <div className="question-mapping-row-status">
-      {linked && <span className="concept-badge">Linked concepts</span>}
+      {linked && <span className="concept-badge">Multi-concept</span>}
       {draft && <span className="muted">{draft.incomplete ? 'Choose a chapter to finish this tag.' : 'Unsaved'}</span>}
       {draft && <button type="button" className="secondary" disabled={disabled} onClick={() => {
         setEditingLinks(false); setPickerSession(value=>value+1); onUndo(question);
@@ -81,8 +81,9 @@ function MappingRow({question, nodes, nodeById, entry, preferredSubjectId, draft
       <label className="inline-check"><input type="checkbox" checked={linked} onChange={e => {
         setEditingLinks(e.target.checked);
         if (!e.target.checked && entry.concept_ids.length > 1) onChange(withConcepts(entry, anchor === undefined ? [] : [anchor]));
-      }}/>Use linked concepts</label>
+      }}/>Enable multi-concept tagging</label>
       {linked && <>
+        <p className="muted">Add every concept this question tests. Shared evidence stays separate from single-concept revision lists.</p>
         <ConceptPicker nodes={nodes} value={entry.concept_ids} onChange={ids => onChange(withConcepts(entry, ids))}
           preferredSubjectId={preferredSubjectId} multiple disabled={disabled || !editable}/>
         <label>Primary concept (optional)<select value={entry.primary_concept_id ?? 0}

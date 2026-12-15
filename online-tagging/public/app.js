@@ -40,7 +40,7 @@ function rowPicker(q,cell,id){const assigned=subjectFor(exam(),q),current=trail(
 
  picker(`q${q}`,[assigned],path?.id||null,id=>{update(q,withPrimary(entry(q),id));});
 
- if(entry(q).concept_ids.length>1){const hint=document.createElement('small');hint.textContent=`${entry(q).concept_ids.length} linked concepts`;selects[3].parentElement.append(hint);}
+ if(entry(q).concept_ids.length>1){const hint=document.createElement('small');hint.textContent=`${entry(q).concept_ids.length} concepts · open More`;selects[3].parentElement.append(hint);}
 
 }
 
@@ -58,7 +58,7 @@ function render(){for(const control of $('workspace').querySelectorAll('input,se
 
 function drawLinked(){const container=$('linkedList');container.replaceChildren();for(const id of dialogDraft.concept_ids){const div=document.createElement('div');div.className='linked-item';const text=document.createElement('span');text.textContent=(id===dialogDraft.primary_concept_id?'Primary · ':'Linked · ')+(nodes().find(n=>n.id===id)?.path||id);const primary=document.createElement('button');primary.className='secondary';primary.textContent='Make primary';primary.onclick=()=>{dialogDraft.primary_concept_id=id;drawLinked();};const remove=document.createElement('button');remove.className='secondary';remove.textContent='Remove';remove.onclick=()=>{dialogDraft.concept_ids=dialogDraft.concept_ids.filter(n=>n!==id);if(dialogDraft.primary_concept_id===id)dialogDraft.primary_concept_id=dialogDraft.concept_ids[0]||null;drawLinked();};div.append(text,primary,remove);container.append(div);}}
 
-function openMore(q){dialogQuestion=q;dialogDraft=structuredClone(entry(q));$('moreTitle').textContent=`Q${q} · Linked concepts & options`;$('difficulty').value=dialogDraft.difficulty;$('skill').value=dialogDraft.skill;$('note').value=dialogDraft.note;$('suggestion').value=dialogDraft.suggestion||'';drawLinked();const value=picker('link',[subjectFor(exam(),q)],null,()=>{});$('addLinked').onclick=()=>{const id=value();if(!id)return;if(dialogDraft.concept_ids.length>=12){message('A question can contain at most 12 concepts.',true);return;}if(!dialogDraft.concept_ids.includes(id))dialogDraft.concept_ids.push(id);dialogDraft.primary_concept_id??=id;drawLinked();};$('more').showModal();}
+function openMore(q){dialogQuestion=q;dialogDraft=structuredClone(entry(q));$('moreTitle').textContent=`Q${q} · Multi-concept tagging`;$('difficulty').value=dialogDraft.difficulty;$('skill').value=dialogDraft.skill;$('note').value=dialogDraft.note;$('suggestion').value=dialogDraft.suggestion||'';drawLinked();const value=picker('link',[subjectFor(exam(),q)],null,()=>{});$('addLinked').onclick=()=>{const id=value();if(!id)return;if(dialogDraft.concept_ids.length>=12){message('A question can contain at most 12 concepts.',true);return;}if(!dialogDraft.concept_ids.includes(id))dialogDraft.concept_ids.push(id);dialogDraft.primary_concept_id??=id;drawLinked();};$('more').showModal();}
 
 async function load(){if(!exam()||!syllabus()){$('questions').replaceChildren();return;}state.busy=true;render();try{const result=await api('load',{exam_id:exam().id,syllabus_id:syllabus().id});state.entries=new Map(result.questions.map(q=>[q.question_no,q]));state.revision=result.revision;state.dirty.clear();state.requestId=null;state.page=0;picker('batch',state.teacher.subject_ids,null,()=>{});render();}catch(e){message(e.message,true);}finally{state.busy=false;render();}}
 

@@ -141,7 +141,8 @@ def test_published_scorecard_contains_only_its_sheet_and_separates_grace_from_ev
     data = response.json()
     assert set(data) == {
         "exam", "student", "sheet_id", "overall", "percentage", "subjects", "questions",
-        "mapped_questions", "topics", "topics_left", "topics_wrong", "revision_priorities",
+        "mapped_questions", "topics", "topics_left", "topics_wrong", "topics_strength",
+        "difficulty_flags", "topics_carryover", "revision_priorities",
     }
     assert data["exam"] == {"id": f["exam"], "name": "Scorecard Practice", "exam_date": "2026-12-08", "exam_type": "Mock"}
     assert data["student"]["name"] == "Scorecard Pupil"

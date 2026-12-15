@@ -205,7 +205,7 @@ export default function ExamForm({
       if (locked || markingError || !form.syllabus_id || syllabusError) event.preventDefault();
       else onSubmit(event);
     }}>
-      {locked && <p className="error">This exam has been evaluated. Only the answer key can still be changed.</p>}
+      {locked && <p className="error">This exam has been evaluated. Core exam settings are locked, but syllabus mapping and teacher tagging stay available from Evaluation and Syllabus mapping.</p>}
       {registryError&&<p className="error">{registryError}</p>}
       <div className="form-section">
         <h3>Exam Details</h3>

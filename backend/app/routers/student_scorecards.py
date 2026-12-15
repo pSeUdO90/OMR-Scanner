@@ -18,7 +18,7 @@ from ..profile_models import CohortSnapshot
 from ..exam_diagnostics import chapter_topic_label
 from ..scoring import grace_questions
 from ..security import get_current_user
-from ..syllabus_models import ExamSyllabus
+from ..syllabus_models import ExamSyllabus, QuestionConcept, QuestionMapping
 from ..syllabus_service import catalog, mapping_rows
 
 router = APIRouter(prefix="/api/exams", tags=["student-scorecards"])
@@ -101,6 +101,26 @@ class TopicOutcomeRow(Concept):
     count: int
 
 
+class StrengthTopic(Concept):
+    questions: list[int]
+    count: int
+    accuracy: float
+
+
+class DifficultyFlag(BaseModel):
+    question_no: int
+    difficulty: Literal["easy", "hard"]
+    flag: Literal["easy_wrong", "hard_left"]
+    subject_name: str = ""
+    concepts: list[str] = []
+
+
+class CarryoverTopic(Concept):
+    questions: list[int]
+    prior_exams: list[str]
+    prior_count: int
+
+
 class StudentScorecard(BaseModel):
     exam: ExamIdentity
     student: StudentIdentity
@@ -113,6 +133,9 @@ class StudentScorecard(BaseModel):
     topics: list[TopicEvidence]
     topics_left: list[TopicOutcomeRow]
     topics_wrong: list[TopicOutcomeRow]
+    topics_strength: list[StrengthTopic]
+    difficulty_flags: list[DifficultyFlag]
+    topics_carryover: list[CarryoverTopic]
     revision_priorities: list[RevisionPriority]
 
 
@@ -184,7 +207,10 @@ def _outcome_row(concept: Concept, questions: list[int]) -> TopicOutcomeRow:
 
 def _topic_report(
     questions: list[Question], active: set[int], *, advanced: bool,
-) -> tuple[list[TopicEvidence], list[TopicOutcomeRow], list[TopicOutcomeRow], list[RevisionPriority]]:
+) -> tuple[
+    list[TopicEvidence], list[TopicOutcomeRow], list[TopicOutcomeRow],
+    list[StrengthTopic], list[RevisionPriority],
+]:
     direct = defaultdict(list)
     linked = defaultdict(list)
     included = {}
@@ -195,24 +221,41 @@ def _topic_report(
             included[concept.id] = concept
             (linked if q.evidence_type == "linked" else direct)[concept.id].append(q)
 
-    evidence, left_rows, wrong_rows, priorities = [], [], [], []
+    evidence, left_rows, wrong_rows, strengths, priorities = [], [], [], [], []
     for concept in sorted(included.values(), key=lambda c: (c.chapter_topic.casefold(), c.id)):
         own = direct[concept.id]
+        counts = _counts(own, advanced=advanced)
         evidence.append(TopicEvidence(
             id=concept.id,
             path=concept.path,
             subject_name=concept.subject_name,
             chapter_topic=concept.chapter_topic,
-            direct=Evidence(**_counts(own, advanced=advanced)),
+            direct=Evidence(**counts),
             linked=Evidence(**_counts(linked[concept.id], advanced=advanced)),
         ))
         wrong = [q.question_no for q in own if q.outcome == "wrong"]
         blank = [q.question_no for q in own if q.outcome == "blank"]
         partial = [q.question_no for q in own if q.outcome == "partial"]
+        right = [q.question_no for q in own if q.outcome == "right"]
         if concept.id in active and blank:
             left_rows.append(_outcome_row(concept, blank))
         if concept.id in active and wrong:
             wrong_rows.append(_outcome_row(concept, wrong))
+        if (
+            concept.id in active
+            and counts["valid_accuracy"] is not None
+            and counts["valid_accuracy"] >= 80
+            and counts["right"] >= 2
+        ):
+            strengths.append(StrengthTopic(
+                id=concept.id,
+                path=concept.path,
+                subject_name=concept.subject_name,
+                chapter_topic=concept.chapter_topic,
+                questions=right,
+                count=len(right),
+                accuracy=counts["valid_accuracy"],
+            ))
         # A shared or invalid answer never singles out a concept for revision.
         if concept.id in active and (wrong or blank or partial):
             priorities.append(RevisionPriority(
@@ -227,7 +270,82 @@ def _topic_report(
             ))
     left_rows.sort(key=lambda row: (-row.count, -len(row.questions), row.chapter_topic.casefold()))
     wrong_rows.sort(key=lambda row: (-row.count, -len(row.questions), row.chapter_topic.casefold()))
-    return evidence, left_rows, wrong_rows, sorted(priorities, key=_revision_key)[:5]
+    strengths.sort(key=lambda row: (-row.accuracy, -row.count, row.chapter_topic.casefold()))
+    return evidence, left_rows, wrong_rows, strengths[:8], sorted(priorities, key=_revision_key)[:5]
+
+
+def _difficulty_flags(
+    questions: list[Question], difficulty_by_q: dict[int, str],
+) -> list[DifficultyFlag]:
+    flags = []
+    for q in questions:
+        if q.outcome == "grace" or q.evidence_type == "linked":
+            continue
+        difficulty = difficulty_by_q.get(q.question_no, "unspecified")
+        if difficulty == "easy" and q.outcome == "wrong":
+            flags.append(DifficultyFlag(
+                question_no=q.question_no, difficulty="easy", flag="easy_wrong",
+                subject_name=q.subject_name,
+                concepts=[concept.chapter_topic or concept.path for concept in q.concepts],
+            ))
+        elif difficulty == "hard" and q.outcome == "blank":
+            flags.append(DifficultyFlag(
+                question_no=q.question_no, difficulty="hard", flag="hard_left",
+                subject_name=q.subject_name,
+                concepts=[concept.chapter_topic or concept.path for concept in q.concepts],
+            ))
+    return sorted(flags, key=lambda row: (row.flag, row.question_no))
+
+
+def _carryover_topics(
+    db: Session,
+    *,
+    student_id: int,
+    exam_id: int,
+    wrong_rows: list[TopicOutcomeRow],
+) -> list[CarryoverTopic]:
+    if not wrong_rows:
+        return []
+    concept_ids = {row.id for row in wrong_rows}
+    prior = db.execute(
+        select(
+            QuestionConcept.node_id,
+            Exam.name,
+            SheetQuestionResult.question_no,
+        )
+        .join(ExamSheet, ExamSheet.id == SheetQuestionResult.sheet_id)
+        .join(Exam, Exam.id == ExamSheet.exam_id)
+        .join(QuestionMapping, (QuestionMapping.exam_id == Exam.id)
+              & (QuestionMapping.question_no == SheetQuestionResult.question_no))
+        .join(QuestionConcept, QuestionConcept.mapping_id == QuestionMapping.id)
+        .where(
+            ExamSheet.student_id == student_id,
+            ExamSheet.status == "evaluated",
+            Exam.status == "published",
+            Exam.id != exam_id,
+            SheetQuestionResult.rwl == "W",
+            QuestionConcept.node_id.in_(concept_ids),
+        )
+    ).all()
+    by_concept: dict[int, dict] = defaultdict(lambda: {"exams": set(), "count": 0})
+    for node_id, exam_name, _question_no in prior:
+        by_concept[node_id]["exams"].add(exam_name)
+        by_concept[node_id]["count"] += 1
+    rows = []
+    for topic in wrong_rows:
+        prior_info = by_concept.get(topic.id)
+        if not prior_info:
+            continue
+        rows.append(CarryoverTopic(
+            id=topic.id,
+            path=topic.path,
+            subject_name=topic.subject_name,
+            chapter_topic=topic.chapter_topic,
+            questions=topic.questions,
+            prior_exams=sorted(prior_info["exams"]),
+            prior_count=prior_info["count"],
+        ))
+    return sorted(rows, key=lambda row: (-row.prior_count, -len(row.questions), row.chapter_topic.casefold()))
 
 
 @router.get("/{exam_id}/scorecards/{sheet_id}", response_model=StudentScorecard, response_model_exclude_unset=True)
@@ -292,6 +410,11 @@ def get_student_scorecard(
         raise HTTPException(409, unavailable)
 
     links_by_question, concepts, active = _concepts_for_exam(db, exam_id)
+    difficulty_by_q = {
+        row.question_no: row.difficulty
+        for row in mapping_rows(db, exam_id)
+        if row.difficulty in ("easy", "medium", "hard")
+    }
     subjects: dict[tuple[int | None, str], list[Question]] = {}
     questions = []
     marks = {
@@ -329,7 +452,13 @@ def get_student_scorecard(
         questions.append(question)
         subjects.setdefault((row.subject_id, subject_name), []).append(question)
 
-    topic_rows, topics_left, topics_wrong, priorities = _topic_report(questions, active, advanced=advanced)
+    topic_rows, topics_left, topics_wrong, topics_strength, priorities = _topic_report(
+        questions, active, advanced=advanced,
+    )
+    difficulty_flags = _difficulty_flags(questions, difficulty_by_q)
+    topics_carryover = _carryover_topics(
+        db, student_id=student.id, exam_id=exam.id, wrong_rows=topics_wrong,
+    )
     enrolment = snapshot or student
     percentage = sheet.raw_score / sheet.max_score * 100 if sheet.max_score else None
     response.headers["Cache-Control"] = "private, no-store"
@@ -359,5 +488,8 @@ def get_student_scorecard(
         topics=topic_rows,
         topics_left=topics_left,
         topics_wrong=topics_wrong,
+        topics_strength=topics_strength,
+        difficulty_flags=difficulty_flags,
+        topics_carryover=topics_carryover,
         revision_priorities=priorities,
     )

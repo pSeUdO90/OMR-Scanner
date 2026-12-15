@@ -1,7 +1,9 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { api } from "../api";
+import AccuracyBars from "../components/AccuracyBars";
 import PageTitle from "../components/PageTitle";
+import { sortBySubjectName, sortSubjectNames } from "../subjectOrder";
 import "./studentScorecard.css";
 
 type Evidence = {
@@ -29,7 +31,16 @@ type Question = {
   evidence_type: "direct" | "linked" | null;
 };
 type TopicOutcome = Concept & { questions: number[]; count: number };
-type Scorecard = {
+type StrengthTopic = TopicOutcome & { accuracy: number };
+type DifficultyFlag = {
+  question_no: number;
+  difficulty: "easy" | "hard";
+  flag: "easy_wrong" | "hard_left";
+  subject_name?: string;
+  concepts?: string[];
+};
+type CarryoverTopic = Concept & { questions: number[]; prior_exams: string[]; prior_count: number };
+export type Scorecard = {
   exam: { id: number; name: string; exam_date: string; exam_type: string };
   student: { name: string; roll_no: string; class_name: string; section: string; session: string };
   sheet_id: number;
@@ -41,6 +52,9 @@ type Scorecard = {
   topics: (Concept & { direct: Evidence; linked: Evidence })[];
   topics_left: TopicOutcome[];
   topics_wrong: TopicOutcome[];
+  topics_strength?: StrengthTopic[];
+  difficulty_flags?: DifficultyFlag[];
+  topics_carryover?: CarryoverTopic[];
   revision_priorities: (Concept & {
     wrong_questions: number[];
     blank_questions: number[];
@@ -49,20 +63,52 @@ type Scorecard = {
   })[];
 };
 
+export type PrintSection = "accuracy" | "breakdown" | "left" | "wrong" | "insights" | "topics" | "questions";
+
+export const PRINT_SECTION_LABELS: Record<PrintSection, string> = {
+  accuracy: "Subject-Wise Accuracy",
+  breakdown: "Subject Breakdown",
+  left: "Chapter–Topics Left",
+  wrong: "Chapter–Topics Marked Wrong",
+  insights: "Learning Insights",
+  topics: "Topic Evidence",
+  questions: "Question Review",
+};
+
+const DEFAULT_PRINT_SECTIONS: Record<PrintSection, boolean> = {
+  accuracy: true,
+  breakdown: true,
+  left: true,
+  wrong: true,
+  insights: true,
+  topics: true,
+  questions: false,
+};
+
 const outcomes: Record<Outcome, string> = {
   right: "Right",
   wrong: "Wrong",
   blank: "Blank",
   invalid: "Invalid",
-  partial: "Partial credit",
-  grace: "Grace awarded",
+  partial: "Partial Credit",
+  grace: "Grace Awarded",
 };
 
 const percentage = (value: number | null) => (value === null ? "—" : `${value}%`);
-const displayMarked = (value: string | null) => (value === "MULTI" ? "Multiple marks" : value || "Blank");
+const displayMarked = (value: string | null) => (value === "MULTI" ? "Multiple Marks" : value || "Blank");
 const conceptLabel = (concept: Concept) => concept.chapter_topic || concept.path;
 const conceptSubject = (concept: Concept) =>
   concept.subject_name || concept.path.split(/\s*[→>]\s*/)[0] || "Unassigned";
+
+function parseSections(flags?: string | null): Set<PrintSection> {
+  if (!flags) return new Set((Object.keys(DEFAULT_PRINT_SECTIONS) as PrintSection[]).filter((key) => DEFAULT_PRINT_SECTIONS[key]));
+  return new Set(
+    flags
+      .split(",")
+      .map((part) => part.trim())
+      .filter((part): part is PrintSection => part in PRINT_SECTION_LABELS),
+  );
+}
 
 function SubjectRow({ name, result, advanced }: { name: string; result: ScoreBreakdown; advanced: boolean }) {
   return (
@@ -79,29 +125,6 @@ function SubjectRow({ name, result, advanced }: { name: string; result: ScoreBre
       </td>
       <td>{percentage(result.valid_accuracy)}</td>
     </tr>
-  );
-}
-
-function AccuracyBars({ rows }: { rows: { name: string; accuracy: number | null }[] }) {
-  if (!rows.length) return null;
-  return (
-    <div className="scorecard-accuracy" aria-label="Subject-wise accuracy">
-      <h3>Subject-wise accuracy</h3>
-      <div className="accuracy-bars" role="list">
-        {rows.map((row) => {
-          const value = row.accuracy == null ? 0 : Math.max(0, Math.min(100, row.accuracy));
-          return (
-            <div className="accuracy-bar-row" role="listitem" key={row.name}>
-              <span className="accuracy-bar-label">{row.name}</span>
-              <div className="accuracy-bar-track" aria-hidden="true">
-                <div className="accuracy-bar-fill" style={{ width: `${value}%` }} />
-              </div>
-              <strong className="accuracy-bar-value">{row.accuracy == null ? "—" : `${row.accuracy}%`}</strong>
-            </div>
-          );
-        })}
-      </div>
-    </div>
   );
 }
 
@@ -134,7 +157,7 @@ function QuestionTable({ questions }: { questions: Question[] }) {
             <tr>
               <th scope="col">Q</th>
               <th scope="col">Subject</th>
-              <th scope="col">Your mark</th>
+              <th scope="col">Your Mark</th>
               <th scope="col">Key</th>
               <th scope="col">Result</th>
               <th scope="col">Marks</th>
@@ -154,7 +177,7 @@ function QuestionTable({ questions }: { questions: Question[] }) {
                   {question.concepts.map((concept) => (
                     <div key={concept.id}>{conceptLabel(concept)}</div>
                   ))}
-                  {question.evidence_type === "linked" && <small>Shared evidence</small>}
+                  {question.evidence_type === "linked" && <small>Shared Evidence</small>}
                   {!question.concepts.length && "—"}
                 </td>
               </tr>
@@ -167,30 +190,58 @@ function QuestionTable({ questions }: { questions: Question[] }) {
 }
 
 function Questions({ questions }: { questions: Question[] }) {
-  const groups = new Map<string, Question[]>();
-  for (const q of questions) {
-    const name = q.subject_name || "Unassigned";
-    groups.set(name, [...(groups.get(name) || []), q]);
-  }
+  const groups = useMemo(() => {
+    const map = new Map<string, Question[]>();
+    for (const q of questions) {
+      const name = q.subject_name || "Unassigned";
+      map.set(name, [...(map.get(name) || []), q]);
+    }
+    return sortSubjectNames(map.keys()).map((name) => [name, map.get(name)!] as const);
+  }, [questions]);
+
   return (
     <details className="scorecard-panel" open>
       <summary>
-        <h3>Question review by subject</h3>
+        <h3>Question Review By Subject</h3>
         <span>
-          {questions.length} questions · {groups.size} {groups.size === 1 ? "subject" : "subjects"}
+          {questions.length} questions · {groups.length} {groups.length === 1 ? "subject" : "subjects"}
         </span>
       </summary>
       <div className="scorecard-panel-body">
-        {[...groups].map(([name, rows], i) => (
+        {groups.map(([name, rows], i) => (
           <details className="subject-question-review" key={name} open={i === 0}>
             <summary>
-              {name} · {rows.length} questions
+              <strong>{name}</strong> · {rows.length} questions
             </summary>
             <QuestionTable questions={rows} />
           </details>
         ))}
       </div>
     </details>
+  );
+}
+
+function SubjectFilter({
+  value,
+  onChange,
+  subjects,
+}: {
+  value: string;
+  onChange: (value: string) => void;
+  subjects: string[];
+}) {
+  return (
+    <label className="topic-subject-filter">
+      Subject
+      <select value={value} onChange={(event) => onChange(event.target.value)}>
+        <option value="">All Subjects</option>
+        {subjects.map((name) => (
+          <option key={name} value={name}>
+            {name}
+          </option>
+        ))}
+      </select>
+    </label>
   );
 }
 
@@ -204,10 +255,7 @@ function TopicOutcomeList({
   empty: string;
 }) {
   const [subjectFilter, setSubjectFilter] = useState("");
-  const subjects = useMemo(
-    () => [...new Set(rows.map(conceptSubject))].sort((a, b) => a.localeCompare(b, undefined, { sensitivity: "base" })),
-    [rows],
-  );
+  const subjects = useMemo(() => sortSubjectNames(rows.map(conceptSubject)), [rows]);
   const filtered = rows.filter((row) => !subjectFilter || conceptSubject(row) === subjectFilter);
   return (
     <details className="scorecard-panel" open={rows.length > 0}>
@@ -220,17 +268,10 @@ function TopicOutcomeList({
       <div className="scorecard-panel-body">
         {rows.length ? (
           <>
-            <label className="topic-subject-filter">
-              Subject
-              <select value={subjectFilter} onChange={(event) => setSubjectFilter(event.target.value)}>
-                <option value="">All subjects</option>
-                {subjects.map((name) => (
-                  <option key={name} value={name}>
-                    {name}
-                  </option>
-                ))}
-              </select>
-            </label>
+            <div className="analysis-toolbar">
+              <p className="muted">Highest count first. Grace questions are excluded.</p>
+              <SubjectFilter value={subjectFilter} onChange={setSubjectFilter} subjects={subjects} />
+            </div>
             {filtered.length ? (
               <div className="table-scroll">
                 <table>
@@ -266,33 +307,60 @@ function TopicOutcomeList({
   );
 }
 
-function ScorecardDocument({ data }: { data: Scorecard }) {
-  const { exam, student, overall, subjects, topics, questions } = data;
+export function ScorecardDocument({
+  data,
+  sections,
+}: {
+  data: Scorecard;
+  sections?: Set<PrintSection> | string | null;
+}) {
+  const include =
+    sections == null
+      ? null
+      : sections instanceof Set
+        ? sections
+        : parseSections(typeof sections === "string" ? sections : null);
+  const { exam, student, overall, questions } = data;
+  const subjects = useMemo(
+    () => sortBySubjectName(data.subjects, (row) => row.subject_name),
+    [data.subjects],
+  );
+  const topics = data.topics ?? [];
   const topics_left = data.topics_left ?? [];
   const topics_wrong = data.topics_wrong ?? [];
+  const topics_strength = data.topics_strength ?? [];
+  const difficulty_flags = data.difficulty_flags ?? [];
+  const topics_carryover = data.topics_carryover ?? [];
   const advanced = overall.partial !== undefined;
+  const easyWrong = difficulty_flags.filter((row) => row.flag === "easy_wrong");
+  const hardLeft = difficulty_flags.filter((row) => row.flag === "hard_left");
+  const hasInsights = !!(topics_strength.length || topics_carryover.length || difficulty_flags.length || topics_left.length || topics_wrong.length);
   const [topicSubjectFilter, setTopicSubjectFilter] = useState("");
   const classSection = [student.class_name && `Class ${student.class_name}`, student.section && `Section ${student.section}`]
     .filter(Boolean)
     .join(" · ");
-  const topicSubjects = useMemo(
-    () => [...new Set(topics.map(conceptSubject))].sort((a, b) => a.localeCompare(b, undefined, { sensitivity: "base" })),
-    [topics],
-  );
+  const topicSubjects = useMemo(() => sortSubjectNames(topics.map(conceptSubject)), [topics]);
   const filteredTopics = topics.filter((topic) => !topicSubjectFilter || conceptSubject(topic) === topicSubjectFilter);
+  const show = (key: PrintSection) => !include || include.has(key);
 
   return (
     <article className="card student-scorecard-document" aria-label="Student scorecard">
       <header className="scorecard-identity">
-        <div>
-          <p className="scorecard-kicker">Student scorecard · Published result</p>
+        <div className="scorecard-identity-main">
+          <p className="scorecard-kicker">Student Scorecard · Published Result</p>
           <h2>{student.name}</h2>
           <p>{[`Roll ${student.roll_no}`, classSection, student.session].filter(Boolean).join(" · ")}</p>
           <h3>{exam.name}</h3>
           <p>{[exam.exam_date, exam.exam_type].filter(Boolean).join(" · ")}</p>
         </div>
+        {show("accuracy") && (
+          <AccuracyBars
+            compact
+            rows={subjects.map((subject) => ({ name: subject.subject_name, accuracy: subject.valid_accuracy }))}
+          />
+        )}
         <div className="scorecard-total">
-          <span>Official score</span>
+          <span>Official Score</span>
           <strong>
             {overall.score} / {overall.max_score}
           </strong>
@@ -300,96 +368,161 @@ function ScorecardDocument({ data }: { data: Scorecard }) {
         </div>
       </header>
 
-      <AccuracyBars rows={subjects.map((subject) => ({ name: subject.subject_name, accuracy: subject.valid_accuracy }))} />
-
-      <details className="scorecard-panel" open>
-        <summary>
-          <h3 id="scorecard-breakdown">Subject breakdown</h3>
-          <span>
-            Overall {overall.right}/{overall.wrong}/{overall.blank}
-            {subjects.length ? ` · ${subjects.length} subjects` : ""}
-          </span>
-        </summary>
-        <div className="scorecard-panel-body">
-          <p>
-            Grace is included in marks but counted separately from correct answers. Accuracy is{" "}
-            {advanced ? "right ÷ (right + wrong + partial)" : "right ÷ (right + wrong)"}; blanks, invalid marks and grace
-            are excluded.
-          </p>
-          <div className="table-scroll">
-            <table aria-labelledby="scorecard-breakdown">
-              <thead>
-                <tr>
-                  <th scope="col">Subject</th>
-                  <th scope="col">Right</th>
-                  <th scope="col">Wrong</th>
-                  <th scope="col">Blank</th>
-                  <th scope="col">Invalid</th>
-                  {advanced && <th scope="col">Partial</th>}
-                  <th scope="col">Grace</th>
-                  <th scope="col">Score</th>
-                  <th scope="col">Accuracy</th>
-                </tr>
-              </thead>
-              <tbody>
-                <SubjectRow name="Overall" result={overall} advanced={advanced} />
-                {subjects.map((subject) => (
-                  <SubjectRow
-                    key={subject.subject_id ?? "unassigned"}
-                    name={subject.subject_name}
-                    result={subject}
-                    advanced={advanced}
-                  />
-                ))}
-              </tbody>
-            </table>
+      {show("breakdown") && (
+        <details className="scorecard-panel" open>
+          <summary>
+            <h3 id="scorecard-breakdown">Subject Breakdown</h3>
+            <span>
+              Overall {overall.right}/{overall.wrong}/{overall.blank}
+              {subjects.length ? ` · ${subjects.length} subjects` : ""}
+            </span>
+          </summary>
+          <div className="scorecard-panel-body">
+            <p>
+              Grace is included in marks but counted separately from correct answers. Accuracy is{" "}
+              {advanced ? "right ÷ (right + wrong + partial)" : "right ÷ (right + wrong)"}; blanks, invalid marks and grace
+              are excluded.
+            </p>
+            <div className="table-scroll">
+              <table aria-labelledby="scorecard-breakdown">
+                <thead>
+                  <tr>
+                    <th scope="col">Subject</th>
+                    <th scope="col">Right</th>
+                    <th scope="col">Wrong</th>
+                    <th scope="col">Blank</th>
+                    <th scope="col">Invalid</th>
+                    {advanced && <th scope="col">Partial</th>}
+                    <th scope="col">Grace</th>
+                    <th scope="col">Score</th>
+                    <th scope="col">Accuracy</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <SubjectRow name="Overall" result={overall} advanced={advanced} />
+                  {subjects.map((subject) => (
+                    <SubjectRow
+                      key={subject.subject_id ?? "unassigned"}
+                      name={subject.subject_name}
+                      result={subject}
+                      advanced={advanced}
+                    />
+                  ))}
+                </tbody>
+              </table>
+            </div>
           </div>
-        </div>
-      </details>
+        </details>
+      )}
 
-      <TopicOutcomeList
-        title="Chapter–topics left by the student"
-        rows={topics_left}
-        empty="No skipped answers on directly mapped topics in this exam."
-      />
-      <TopicOutcomeList
-        title="Chapter–topics marked wrong by the student"
-        rows={topics_wrong}
-        empty="No wrong answers on directly mapped topics in this exam."
-      />
+      {show("left") && (
+        <TopicOutcomeList
+          title="Chapter–Topics Left By The Student"
+          rows={topics_left}
+          empty="No skipped answers on directly mapped topics in this exam."
+        />
+      )}
+      {show("wrong") && (
+        <TopicOutcomeList
+          title="Chapter–Topics Marked Wrong By The Student"
+          rows={topics_wrong}
+          empty="No wrong answers on directly mapped topics in this exam."
+        />
+      )}
 
-      {topics.length > 0 && (
+      {show("insights") && hasInsights && (
+        <details className="scorecard-panel" open>
+          <summary>
+            <h3>Learning Insights</h3>
+            <span>Strengths · Skip vs Wrong · Difficulty · Carryover</span>
+          </summary>
+          <div className="scorecard-panel-body learning-insights">
+            <p className="muted">
+              Skips often mean not taught or rushed; wrongs point to misconception. Easy wrongs may be careless; hard blanks
+              often mean the idea was never secured.
+            </p>
+            {!!topics_strength.length && (
+              <section>
+                <h4>Strengths To Keep</h4>
+                <ul>
+                  {topics_strength.map((row) => (
+                    <li key={`strength-${row.id}`}>
+                      <strong>{conceptLabel(row)}</strong> · {conceptSubject(row)} · {row.accuracy}% · Q
+                      {row.questions.join(", Q")}
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            )}
+            {(!!topics_left.length || !!topics_wrong.length) && (
+              <section>
+                <h4>High-Skip Vs High-Wrong</h4>
+                <p>
+                  {topics_left.length} skip-heavy topic{topics_left.length === 1 ? "" : "s"} · {topics_wrong.length}{" "}
+                  wrong-heavy topic{topics_wrong.length === 1 ? "" : "s"}. Use Left lists for coverage gaps and Wrong lists
+                  for reteach.
+                </p>
+              </section>
+            )}
+            {!!difficulty_flags.length && (
+              <section>
+                <h4>Question Difficulty Band</h4>
+                {!!easyWrong.length && (
+                  <p>
+                    Easy items marked wrong (check carelessness):{" "}
+                    {easyWrong.map((row) => `Q${row.question_no}`).join(", ")}
+                  </p>
+                )}
+                {!!hardLeft.length && (
+                  <p>
+                    Hard items left blank (teach or revise first):{" "}
+                    {hardLeft.map((row) => `Q${row.question_no}`).join(", ")}
+                  </p>
+                )}
+              </section>
+            )}
+            {!!topics_carryover.length && (
+              <section>
+                <h4>Cross-Test Carryover</h4>
+                <ul>
+                  {topics_carryover.map((row) => (
+                    <li key={`carry-${row.id}`}>
+                      <strong>{conceptLabel(row)}</strong> wrong again here after earlier misses in{" "}
+                      {row.prior_exams.join(", ")} ({row.prior_count} prior wrong
+                      {row.prior_count === 1 ? "" : "s"}).
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            )}
+          </div>
+        </details>
+      )}
+
+      {show("topics") && topics.length > 0 && (
         <details className="scorecard-panel">
           <summary>
-            <h3 id="scorecard-topics">Topic evidence</h3>
+            <h3 id="scorecard-topics">Topic Evidence</h3>
             <span>
               {topics.length} {topics.length === 1 ? "concept" : "concepts"}
             </span>
           </summary>
           <div className="scorecard-panel-body">
-            <p>
-              Direct questions are tagged to one concept. Shared evidence is a question tagged to more than one concept;
-              those counts are shown for context and should not be added across topics or used alone for revision.
-            </p>
-            <label className="topic-subject-filter">
-              Subject
-              <select value={topicSubjectFilter} onChange={(event) => setTopicSubjectFilter(event.target.value)}>
-                <option value="">All subjects</option>
-                {topicSubjects.map((name) => (
-                  <option key={name} value={name}>
-                    {name}
-                  </option>
-                ))}
-              </select>
-            </label>
+            <div className="analysis-toolbar">
+              <p>
+                Direct questions are tagged to one concept. Shared evidence is a question tagged to more than one concept;
+                those counts are shown for context and should not be added across topics or used alone for revision.
+              </p>
+              <SubjectFilter value={topicSubjectFilter} onChange={setTopicSubjectFilter} subjects={topicSubjects} />
+            </div>
             <div className="table-scroll">
               <table aria-labelledby="scorecard-topics">
                 <thead>
                   <tr>
                     <th scope="col">Subject</th>
                     <th scope="col">Chapter–Topic</th>
-                    <th scope="col">Direct evidence</th>
-                    <th scope="col">Shared evidence</th>
+                    <th scope="col">Direct Evidence</th>
+                    <th scope="col">Shared Evidence</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -409,8 +542,51 @@ function ScorecardDocument({ data }: { data: Scorecard }) {
         </details>
       )}
 
-      <Questions questions={questions} />
+      {show("questions") && <Questions questions={questions} />}
     </article>
+  );
+}
+
+function PrintIncludeModal({
+  onClose,
+  onPrint,
+}: {
+  onClose: () => void;
+  onPrint: (sections: Record<PrintSection, boolean>) => void;
+}) {
+  const [sections, setSections] = useState(DEFAULT_PRINT_SECTIONS);
+  return (
+    <div className="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="print-include-title">
+      <div className="modal" style={{ maxWidth: 440 }}>
+        <h3 id="print-include-title">Print / Save PDF</h3>
+        <p className="muted">Choose which scorecard sections to include.</p>
+        <fieldset>
+          <legend>Include In PDF</legend>
+          {(Object.keys(PRINT_SECTION_LABELS) as PrintSection[]).map((key) => (
+            <label key={key} className="inline-check">
+              <input
+                type="checkbox"
+                checked={sections[key]}
+                onChange={(event) => setSections({ ...sections, [key]: event.target.checked })}
+              />
+              {PRINT_SECTION_LABELS[key]}
+            </label>
+          ))}
+        </fieldset>
+        <div className="row-actions">
+          <button type="button" className="secondary" onClick={onClose}>
+            Cancel
+          </button>
+          <button
+            type="button"
+            disabled={!Object.values(sections).some(Boolean)}
+            onClick={() => onPrint(sections)}
+          >
+            Print / Save PDF
+          </button>
+        </div>
+      </div>
+    </div>
   );
 }
 
@@ -418,7 +594,6 @@ type Result = { data: Scorecard } | { error: string };
 
 export default function StudentScorecard() {
   const { id, sheetId } = useParams();
-  // Remount on either parameter change so a previous scorecard is never printable during navigation.
   return <ScorecardPage key={`${id}/${sheetId}`} id={id} sheetId={sheetId} />;
 }
 
@@ -426,6 +601,8 @@ function ScorecardPage({ id, sheetId }: { id?: string; sheetId?: string }) {
   const validExam = id && /^[1-9]\d*$/.test(id);
   const valid = validExam && sheetId && /^[1-9]\d*$/.test(sheetId);
   const [result, setResult] = useState<Result | null>(null);
+  const [printOpen, setPrintOpen] = useState(false);
+  const [printSections, setPrintSections] = useState<Set<PrintSection> | null>(null);
 
   useEffect(() => {
     if (!valid) return;
@@ -445,6 +622,21 @@ function ScorecardPage({ id, sheetId }: { id?: string; sheetId?: string }) {
 
   const data = result && "data" in result ? result.data : null;
   const error = !valid ? "Invalid exam or sheet ID" : result && "error" in result ? result.error : null;
+
+  function handlePrint(sections: Record<PrintSection, boolean>) {
+    const selected = new Set((Object.keys(sections) as PrintSection[]).filter((key) => sections[key]));
+    setPrintSections(selected);
+    setPrintOpen(false);
+    const restore = () => {
+      setPrintSections(null);
+      window.removeEventListener("afterprint", restore);
+    };
+    window.addEventListener("afterprint", restore);
+    requestAnimationFrame(() => {
+      window.print();
+    });
+  }
+
   return (
     <div className="student-scorecard-page">
       <div className="no-print">
@@ -454,16 +646,16 @@ function ScorecardPage({ id, sheetId }: { id?: string; sheetId?: string }) {
             <>
               {validExam && (
                 <Link className="btn secondary" to={`/exams/${id}/results`}>
-                  Back to results
+                  Back To Results
                 </Link>
               )}
-              <button type="button" disabled={!data} onClick={() => window.print()}>
+              <button type="button" disabled={!data} onClick={() => setPrintOpen(true)}>
                 Print / Save PDF
               </button>
             </>
           }
         >
-          Student scorecard
+          Student Scorecard
         </PageTitle>
         {error && (
           <p className="error" role="alert">
@@ -472,7 +664,8 @@ function ScorecardPage({ id, sheetId }: { id?: string; sheetId?: string }) {
         )}
         {!error && !data && <p role="status">Loading scorecard…</p>}
       </div>
-      {data && <ScorecardDocument data={data} />}
+      {data && <ScorecardDocument data={data} sections={printSections ?? undefined} />}
+      {printOpen && <PrintIncludeModal onClose={() => setPrintOpen(false)} onPrint={handlePrint} />}
     </div>
   );
 }

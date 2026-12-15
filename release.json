@@ -1,6 +1,6 @@
 {
   "product": "OMR Software",
   "display_name": "GV OMR App - Designed by SID",
-  "version": "2026.017",
-  "features": "• Live/Test online tagging: Settings → Sync can switch between omr.jeeneetprep.in and omrtest.jeeneetprep.in with separate secrets; Test preview never writes working exam mappings.\n• Results analysis: subject accuracy bars; chapter–topics left and wrong by the class, ranked with question links and a subject filter.\n• Student scorecard: accuracy bars near the score; Left/Wrong topic lists with short Chapter › Topic labels; Shared Evidence explained.\n• Exam cards show teacher tagging progress; Question tagging status uses a clean table."
+  "version": "2026.018",
+  "features": "• Results layout: Overall RWL, Subject RWL, and Subject-Wise Accuracy sit in one row with red–orange–green gradient accuracy bars and an RWL colour legend.\n• Scorecards: Print/Save PDF asks which profile sections to include; Bulk Export Scorecards opens a multi-card print view. NEET/JEE subject filter order; Proper Case section titles.\n• Learning insights: Strengths to Keep, skip vs wrong guidance, easy-wrong / hard-left difficulty bands, and cross-test carryover on scorecards and Results.\n• Tagging: Multi-concept under More; exam cards show tagging progress (Incomplete in red) even without allotted teachers; tagging and teacher allotment stay available after evaluation and publishing."
 }

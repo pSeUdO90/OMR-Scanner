@@ -30,6 +30,7 @@ const OldExams = lazy(() => import("./pages/OldExams"));
 const Teachers = lazy(() => import("./pages/Teachers"));
 const QuestionBank = lazy(() => import("./pages/QuestionBank"));
 const StudentScorecard = lazy(() => import("./pages/StudentScorecard"));
+const BulkScorecardPrint = lazy(() => import("./pages/BulkScorecardPrint"));
 const UpdateHistory = lazy(() => import("./pages/UpdateHistory"));
 const Sync = lazy(() => import("./pages/Sync"));
 
@@ -138,6 +139,7 @@ export default function App() {
           <Route path="/exams/evaluation" element={<Guard tab="evaluation" user={user}><Evaluation /></Guard>} />
           <Route path="/exams/:id" element={<ExamWorkspace user={user}/>} />
           <Route path="/exams/:id/results" element={<Guard tab="reports" user={user}><Results /></Guard>} />
+          <Route path="/exams/:id/scorecards/bulk-print" element={<Guard tab="reports" user={user}><BulkScorecardPrint /></Guard>} />
           <Route path="/exams/:id/scorecards/:sheetId" element={<Guard tab="reports" user={user}><StudentScorecard /></Guard>} />
           <Route path="/evaluation" element={<Guard tab="evaluation" user={user}><Evaluation /></Guard>} />
           <Route path="/reports" element={<Guard tab="reports" user={user}><Reports /></Guard>} />

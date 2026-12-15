@@ -1025,7 +1025,7 @@ def exam_audit(exam_id: int, db: Session = Depends(get_db)):
 def exam_results(exam_id: int, db: Session = Depends(get_db)):
     exam = _load_exam(db, exam_id, with_results=True)
     result = build_analytics(exam)
-    result["topic_diagnostics"] = build_topic_diagnostics(db, exam, result["item_analysis"])
+    result.update(build_topic_diagnostics(db, exam, result["item_analysis"]))
     if db.get(ExamRoster, exam_id) is not None:
         roster = roster_view(db, exam)
         result["roster_check"] = {

@@ -11,9 +11,14 @@
   flex-wrap: wrap;
   align-items: flex-start;
   justify-content: space-between;
-  gap: 1rem;
+  gap: 1rem 1.25rem;
   padding-bottom: 1rem;
   border-bottom: 1px solid var(--line);
+}
+
+.scorecard-identity-main {
+  flex: 1 1 200px;
+  min-width: 0;
 }
 
 .scorecard-identity h2,
@@ -32,9 +37,12 @@
 
 .scorecard-total {
   display: grid;
+  align-content: start;
+  min-width: 8.5rem;
   padding: .8rem 1rem;
   border: 1px solid var(--line);
   border-radius: .7rem;
+  background: #fff;
 }
 
 .scorecard-total strong {
@@ -43,21 +51,41 @@
   color: var(--text);
 }
 
-.scorecard-accuracy {
-  margin-top: 1.2rem;
-  padding: 14px 16px;
-  border: 1px solid #d8e3e8;
-  border-radius: 12px;
-  background: #f8fbfb;
-}
-
-.scorecard-accuracy h3 {
-  margin: 0 0 12px;
-  font-size: .95rem;
-}
-
-.scorecard-accuracy .accuracy-bars {
+.scorecard-identity .accuracy-panel {
+  flex: 1 1 260px;
   margin: 0;
+  max-width: 420px;
+}
+
+.bulk-scorecard-sheet + .bulk-scorecard-sheet {
+  margin-top: 1.5rem;
+  padding-top: 1.5rem;
+  border-top: 1px dashed #c9d6dc;
+}
+
+.learning-insights section {
+  margin: 0 0 14px;
+}
+
+.learning-insights h4 {
+  margin: 0 0 6px;
+  font-size: .82rem;
+  font-weight: 750;
+}
+
+.learning-insights ul {
+  margin: 0;
+  padding-inline-start: 1.2rem;
+}
+
+.learning-insights li,
+.insight-list li {
+  margin: .35rem 0;
+}
+
+.insight-list {
+  margin: 0 0 12px;
+  padding-inline-start: 1.2rem;
 }
 
 .student-scorecard-document section,
@@ -116,6 +144,7 @@
   grid-row: 1;
   margin: 0 0 0 18px;
   font-size: .95rem;
+  font-weight: 750;
 }
 
 .scorecard-panel > summary > span {
@@ -186,6 +215,21 @@
 
   .student-scorecard-document header {
     break-inside: avoid;
+  }
+
+  .bulk-scorecard-sheet {
+    break-after: page;
+  }
+
+  .bulk-scorecard-sheet:last-child {
+    break-after: auto;
+  }
+
+  .accuracy-bar-spectrum,
+  .accuracy-bar-cover,
+  .accuracy-swatch {
+    print-color-adjust: exact;
+    -webkit-print-color-adjust: exact;
   }
 
   .student-scorecard-document h3 {

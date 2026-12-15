@@ -50,6 +50,7 @@ def build_topic_diagnostics(db: Session, exam: Exam, item_analysis: list[dict]) 
         return subject, short, " → ".join([subject, *names])
 
     result = []
+    strengths = []
     outcomes = ("right", "wrong", "left", "invalid")
     if getattr(exam, "marking_scheme", None) == JEE_ADV:
         outcomes += ("partial",)
@@ -58,19 +59,48 @@ def build_topic_diagnostics(db: Session, exam: Exam, item_analysis: list[dict]) 
             continue
         totals = {outcome: sum(row.get(outcome, 0) for row in questions) for outcome in outcomes}
         responses = sum(totals.values())
-        if responses and (totals["wrong"] or totals["left"] or totals.get("partial")):
-            subject, chapter_topic, path = labels(node_id)
-            result.append({
-                "concept_id": node_id,
-                "subject": subject,
-                "chapter_topic": chapter_topic,
-                "path": path,
-                "responses": responses,
-                "questions": sorted(row["question_no"] for row in questions),
-                **totals,
+        if not responses:
+            continue
+        subject, chapter_topic, path = labels(node_id)
+        row = {
+            "concept_id": node_id,
+            "subject": subject,
+            "chapter_topic": chapter_topic,
+            "path": path,
+            "responses": responses,
+            "questions": sorted(item["question_no"] for item in questions),
+            **totals,
+        }
+        right_share = totals["right"] / responses
+        if totals["wrong"] or totals["left"] or totals.get("partial"):
+            result.append(row)
+        if right_share >= 0.8 and totals["right"] >= 3:
+            strengths.append({**row, "accuracy": round(100 * right_share, 2)})
+    difficulties = db.execute(
+        select(QuestionMapping.question_no, QuestionMapping.difficulty)
+        .where(QuestionMapping.exam_id == exam.id, QuestionMapping.difficulty.in_(("easy", "hard")))
+    )
+    difficulty_flags = []
+    for question_no, difficulty in difficulties:
+        item = items.get(question_no)
+        if not item:
+            continue
+        if difficulty == "easy" and item.get("wrong"):
+            difficulty_flags.append({
+                "question_no": question_no, "difficulty": "easy", "flag": "easy_wrong",
+                "wrong": item["wrong"], "left": item["left"], "right": item["right"],
             })
-    return sorted(result, key=lambda row: (
-        -(row["wrong"] + row["left"] + row.get("partial", 0)) / row["responses"],
-        -len(row["questions"]),
-        row["chapter_topic"].casefold(),
-    ))
+        elif difficulty == "hard" and item.get("left"):
+            difficulty_flags.append({
+                "question_no": question_no, "difficulty": "hard", "flag": "hard_left",
+                "wrong": item["wrong"], "left": item["left"], "right": item["right"],
+            })
+    return {
+        "topic_diagnostics": sorted(result, key=lambda row: (
+            -(row["wrong"] + row["left"] + row.get("partial", 0)) / row["responses"],
+            -len(row["questions"]),
+            row["chapter_topic"].casefold(),
+        )),
+        "topic_strengths": sorted(strengths, key=lambda row: (-row["accuracy"], -row["right"], row["chapter_topic"].casefold()))[:12],
+        "difficulty_flags": sorted(difficulty_flags, key=lambda row: (row["flag"], row["question_no"])),
+    }

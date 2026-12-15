@@ -61,18 +61,21 @@ export default function ExamCard({
         <div className="record-tagging" aria-label="Question tagging">
           <div className="record-tagging-head">Question tagging</div>
           <ul>
-            {tagging.map((row) => (
-              <li key={row.teacher_id}>
-                <span className="record-tagging-name">{row.teacher_name}</span>
-                <span className="record-tagging-subject">{row.subject || "—"}</span>
-                <span className="record-tagging-count">
-                  {row.tagged}/{row.total}
-                </span>
-                <span className={row.status === "complete" ? "tagging-complete" : "tagging-pending"}>
-                  {row.status === "complete" ? "Complete" : "Pending"}
-                </span>
-              </li>
-            ))}
+            {tagging.map((row) => {
+              const complete = row.status === "complete";
+              return (
+                <li key={`${row.teacher_id}-${row.subject}`}>
+                  <span className="record-tagging-name">{row.teacher_name}</span>
+                  <span className="record-tagging-subject">{row.subject || "—"}</span>
+                  <span className="record-tagging-count">
+                    {row.tagged}/{row.total}
+                  </span>
+                  <span className={complete ? "tagging-complete" : "tagging-incomplete"}>
+                    {complete ? "Complete" : "Incomplete"}
+                  </span>
+                </li>
+              );
+            })}
           </ul>
         </div>
       )}

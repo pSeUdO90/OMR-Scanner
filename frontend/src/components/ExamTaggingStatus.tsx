@@ -81,8 +81,8 @@ export default function ExamTaggingStatus({ examId }: { examId: number }) {
                     tagged
                   </td>
                   <td>
-                    <span className={r.status === "complete" ? "tagging-complete" : "tagging-pending"}>
-                      {r.status === "complete" ? "Complete" : "Pending"}
+                    <span className={r.status === "complete" ? "tagging-complete" : "tagging-incomplete"}>
+                      {r.status === "complete" ? "Complete" : "Incomplete"}
                     </span>
                   </td>
                 </tr>
@@ -93,12 +93,13 @@ export default function ExamTaggingStatus({ examId }: { examId: number }) {
       )}
 
       {!busy && !rows.length && (
-        <p className="muted">Pending · No teacher allotted. Assign teachers in Edit exam.</p>
+        <p className="muted">Incomplete · No subject ranges or teachers yet. Assign teachers below — tagging stays open after evaluation and publishing.</p>
       )}
 
       {user?.permissions?.exams?.includes("edit") && (
-        <details>
+        <details open>
           <summary>Manage teacher allotments</summary>
+          <p className="muted">Teachers can keep tagging after evaluation and publishing. Save allotments here anytime.</p>
           <ExamTeacherSelect value={ids} subjects={subjects} disabled={busy} onChange={setIds} />
           <button
             type="button"

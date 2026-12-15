@@ -31,5 +31,19 @@ def tagging_status(exam,online=None):
         questions={q for m in exam.subject_maps if m.subject_id==teacher.subject_id for q in range(m.start_q,m.end_q+1)}
         mapped=len(questions&tagged)
         rows.append({'teacher_id':teacher.id,'teacher_name':teacher.name,'subject':teacher.subject.name if teacher.subject else '',
-                     'total':len(questions),'tagged':mapped,'status':'complete' if questions and mapped==len(questions) else 'pending'})
+                     'total':len(questions),'tagged':mapped,
+                     'status':'complete' if questions and mapped==len(questions) else 'incomplete'})
+    if rows:
+        return rows
+    # No teachers allotted yet — still show subject-range progress on exam cards.
+    for mapping in exam.subject_maps:
+        questions=set(range(mapping.start_q,mapping.end_q+1))
+        mapped=len(questions&tagged)
+        rows.append({
+            'teacher_id':-(mapping.subject_id or 0),
+            'teacher_name':'Unassigned',
+            'subject':mapping.subject.name if mapping.subject else '',
+            'total':len(questions),'tagged':mapped,
+            'status':'complete' if questions and mapped==len(questions) else 'incomplete',
+        })
     return rows

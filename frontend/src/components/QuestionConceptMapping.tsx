@@ -8,6 +8,7 @@ import ConceptPicker from './ConceptPicker';
 import QuestionMappingGrid, {MappingMetadata,type MappingDraft} from './QuestionMappingGrid';
 import SyllabusImport from './SyllabusImport';
 import OnlineTagReview from './OnlineTagReview';
+import ExamTaggingStatus from './ExamTaggingStatus';
 import {curriculumLabel,emptyMapping,type Curriculum,type ConceptNode,type MappingDoc,type MappingEntry} from '../syllabus';
 
 const maxQuestionsPerSave=300;
@@ -85,15 +86,20 @@ export default function QuestionConceptMapping({exam}:{exam:Exam}){
     {user?.role==='admin'&&<OnlineTagReview doc={doc} nodes={nodes} idle={idle} reload={reload}/>}
     <div className="card question-mapping-card">
       <div className="question-mapping-title">
-        <div><h3>Tag exam questions</h3><p className="muted">{doc.mapped}/{doc.total_questions} tagged · {doc.mapped_eligible}/{doc.eligible_questions} learning questions mapped{doc.linked>0&&` · ${doc.linked} linked`}</p></div>
+        <div>
+          <h3>Tag exam questions</h3>
+          <p className="muted">{doc.mapped}/{doc.total_questions} tagged · {doc.mapped_eligible}/{doc.eligible_questions} learning questions mapped{doc.linked>0&&` · ${doc.linked} multi-concept`}</p>
+          <p className="muted">Tagging stays available after evaluation and publishing. Open More on a question to enable multi-concept tagging.</p>
+        </div>
         <Link to="/syllabus">Syllabus library</Link>
       </div>
+      <ExamTaggingStatus examId={exam.id} />
       <div className="question-mapping-filters">
         <label>Syllabus version<select value={cid} disabled={!editable||!idle||doc.mapped>0} onChange={e=>{setCid(Number(e.target.value));setError('');}}>
           <option value={0}>Choose a syllabus</option>{curricula.filter(c=>!c.archived||c.id===doc.curriculum_id).map(c=><option key={c.id} value={c.id}>{curriculumLabel(c)}</option>)}
         </select></label>
         <label>Find question or concept<input type="search" value={search} onChange={e=>setSearch(e.target.value)}/></label>
-        <label>Mapping status<select value={coverageFilter} onChange={e=>setCoverageFilter(e.target.value)}><option value="all">All questions</option><option value="unmapped">Untagged learning questions</option><option value="linked">Linked-concept questions</option><option value="grace">Grace / cancelled</option></select></label>
+        <label>Mapping status<select value={coverageFilter} onChange={e=>setCoverageFilter(e.target.value)}><option value="all">All questions</option><option value="unmapped">Untagged learning questions</option><option value="linked">Multi-concept questions</option><option value="grace">Grace / cancelled</option></select></label>
         <label>Exam subject<select value={subjectFilter} onChange={e=>setSubjectFilter(Number(e.target.value))}><option value={0}>All subjects</option>{doc.subjects.map(s=><option key={s.subject_id} value={s.subject_id}>{s.name}</option>)}</select></label>
       </div>
       {!curricula.length&&<p className="muted">Add a syllabus in the library before tagging questions.</p>}
@@ -120,7 +126,7 @@ export default function QuestionConceptMapping({exam}:{exam:Exam}){
           <div className="row-actions"><button type="button" className="secondary" onClick={()=>setSelected(new Set(questions))}>Select filtered</button><button type="button" className="secondary" onClick={()=>setSelected(new Set(questions.filter(q=>!mapped.get(q)?.concept_ids.length)))}>Select untagged</button><button type="button" className="secondary" onClick={()=>setSelected(new Set())}>Clear selection</button></div>
           <ConceptPicker key={`${cid}:${multiple}:${editorSession}`} nodes={nodes} value={entry.concept_ids} onChange={choose} multiple={multiple} disabled={!idle||!cid} preferredSubjectId={preferredSubjectId}/>
           <details><summary>Batch options</summary>
-            <label className="inline-check"><input type="checkbox" checked={multiple} onChange={e=>{setMultiple(e.target.checked);if(!e.target.checked)choose(entry.concept_ids.slice(0,1));}}/>Use linked concepts</label>
+            <label className="inline-check"><input type="checkbox" checked={multiple} onChange={e=>{setMultiple(e.target.checked);if(!e.target.checked)choose(entry.concept_ids.slice(0,1));}}/>Enable multi-concept tagging</label>
             {multiple&&<label>Primary concept (optional)<select value={entry.primary_concept_id||0} onChange={e=>setEntry({...entry,primary_concept_id:Number(e.target.value)||null})}><option value={0}>No single primary concept</option>{entry.concept_ids.map(id=><option key={id} value={id}>{nodeById.get(id)?.path||id}</option>)}</select></label>}
             <MappingMetadata entry={entry} onChange={setEntry}/>
           </details>
