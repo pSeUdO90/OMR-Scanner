@@ -177,3 +177,9 @@ class SheetQuestionResult(Base):
     rwl: Mapped[str] = mapped_column(String(1), default="L")
 
     sheet: Mapped[ExamSheet] = relationship(back_populates="question_results")
+
+
+class AnalyticsSettings(Base):
+    __tablename__ = "analytics_settings"
+    scope: Mapped[str] = mapped_column(String(80), primary_key=True)
+    settings_json: Mapped[str] = mapped_column(Text, default="{}")
