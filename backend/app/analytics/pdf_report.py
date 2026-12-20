@@ -1,15 +1,18 @@
 """Static A4 Analytics 2.0 PDFs.
 
-The page geometry follows the compact reference: glance header, three score
-cards, counted outcome bars, subject table, recovery cards, then topic evidence.
-Student single-test reports stay exactly two pages. The question map is omitted.
+Student single-test reports are exactly two pages: glance/recovery/strengths,
+then learning gaps, priorities, actions, targets and scenarios. The question
+map is omitted from the student PDF.
 """
 
 from __future__ import annotations
 
+from collections import defaultdict
 from datetime import date
 from io import BytesIO
+import os
 from pathlib import Path
+import sys
 from xml.sax.saxutils import escape
 
 from reportlab.lib.colors import Color, HexColor, white
@@ -18,7 +21,7 @@ from reportlab.lib.pagesizes import A4
 from reportlab.lib.styles import ParagraphStyle
 from reportlab.lib.units import mm
 from reportlab.pdfbase import pdfmetrics
-from reportlab.pdfbase.ttfonts import TTFont
+from reportlab.pdfbase.ttfonts import TTFError, TTFont
 from reportlab.platypus import (
     BaseDocTemplate,
     Flowable,
@@ -33,7 +36,7 @@ from reportlab.platypus import (
 
 from .engine import compact_lists
 from .rules import venn_union_count
-from .schemas import AnalyticsSnapshot, ScoreSummary, SubjectSummary, TopicFlagRow
+from .schemas import AnalyticsSnapshot, QuestionCell, ScoreSummary, SubjectSummary, TopicFlagRow
 from .settings import AnalyticsSettings, allow
 
 NAVY = HexColor("#183653")
@@ -67,17 +70,96 @@ _SHORT = {
 }
 
 
+# Arial when the machine has it; otherwise the Liberation Sans pair shipped with
+# the app, then the usual system copies. Regular and bold stay the same family.
+_FONT_PAIRS = (
+    ("arial.ttf", "arialbd.ttf"),
+    ("Arial.ttf", "Arial Bold.ttf"),
+    ("LiberationSans-Regular.ttf", "LiberationSans-Bold.ttf"),
+    ("DejaVuSans.ttf", "DejaVuSans-Bold.ttf"),
+)
+_BUNDLED_FONTS = (
+    Path(__file__).resolve().parents[3] / "frontend" / "public" / "layout-lab" / "pdf-assets" / "standard_fonts"
+)
+
+
+def _font_roots() -> list[Path]:
+    roots: list[Path] = []
+    configured = os.environ.get("ANALYTICS_FONT_DIR")
+    if configured:
+        roots.append(Path(configured))
+    roots.append(_BUNDLED_FONTS)
+    if sys.platform == "win32":
+        roots.append(Path(os.environ.get("WINDIR", r"C:\Windows")) / "Fonts")
+        local = os.environ.get("LOCALAPPDATA")
+        if local:
+            roots.append(Path(local) / "Microsoft" / "Windows" / "Fonts")
+    elif sys.platform == "darwin":
+        roots.extend(
+            [
+                Path("/Library/Fonts"),
+                Path("/System/Library/Fonts"),
+                Path("/System/Library/Fonts/Supplemental"),
+                Path.home() / "Library/Fonts",
+            ]
+        )
+    else:
+        roots.extend(
+            [
+                Path("/usr/share/fonts"),
+                Path("/usr/local/share/fonts"),
+                Path.home() / ".local/share/fonts",
+                Path.home() / ".fonts",
+            ]
+        )
+        xdg = os.environ.get("XDG_DATA_HOME")
+        if xdg:
+            roots.append(Path(xdg) / "fonts")
+    return roots
+
+
+def _find_named(roots: list[Path], filename: str) -> Path | None:
+    wanted = filename.casefold()
+    for root in roots:
+        if not root.exists():
+            continue
+        direct = root / filename
+        if direct.is_file():
+            return direct
+        try:
+            matches = root.rglob(filename)
+        except OSError:
+            continue
+        for path in matches:
+            if path.is_file() and path.name.casefold() == wanted:
+                return path
+    return None
+
+
+def _find_font_pair(roots: list[Path] | None = None) -> tuple[Path, Path] | None:
+    search = list(roots) if roots is not None else _font_roots()
+    for regular_name, bold_name in _FONT_PAIRS:
+        regular = _find_named(search, regular_name)
+        bold = _find_named(search, bold_name)
+        if regular is not None and bold is not None:
+            return regular, bold
+    return None
+
+
 def _register_fonts() -> None:
     global _FONTS_READY, FONT, FONT_BOLD
     if _FONTS_READY:
         return
-    regular = Path(r"C:\Windows\Fonts\arial.ttf")
-    bold = Path(r"C:\Windows\Fonts\arialbd.ttf")
-    if regular.exists() and bold.exists():
-        pdfmetrics.registerFont(TTFont("AnalyticsArial", str(regular)))
-        pdfmetrics.registerFont(TTFont("AnalyticsArial-Bold", str(bold)))
-        FONT = "AnalyticsArial"
-        FONT_BOLD = "AnalyticsArial-Bold"
+    pair = _find_font_pair()
+    if pair is not None:
+        regular, bold = pair
+        try:
+            pdfmetrics.registerFont(TTFont("AnalyticsSans", str(regular)))
+            pdfmetrics.registerFont(TTFont("AnalyticsSans-Bold", str(bold)))
+            FONT = "AnalyticsSans"
+            FONT_BOLD = "AnalyticsSans-Bold"
+        except (OSError, ValueError, TTFError):
+            pass
     _FONTS_READY = True
 
 
@@ -407,6 +489,7 @@ def _strength_skipped(row) -> int:
 
 
 def _strength_table(snapshot: AnalyticsSnapshot, width: float) -> Table:
+    """Full admin table with outcome bars."""
     header = ["Direct Topic Label", "Correct / Skipped", "Coverage"]
     rows: list[list] = [header]
     bar_w = width * 0.28
@@ -425,16 +508,37 @@ def _strength_table(snapshot: AnalyticsSnapshot, width: float) -> Table:
     return _soft_table(rows, [width * 0.46, width * 0.32, width * 0.22])
 
 
+def _strength_label(row) -> str:
+    """Match scorecard Learning Insights: chapter › topic path, else path."""
+    label = (getattr(row, "chapter_topic", "") or "").strip() or (getattr(row, "path", "") or "").strip()
+    return label or "Untitled Topic"
+
+
+def _strength_list(snapshot: AnalyticsSnapshot, styles) -> list:
+    """Scorecard-style bullets: Topic · Subject · accuracy% · Qn, Qn."""
+    if not snapshot.strengths:
+        return [_p("No strength met the evidence rule.", styles["small"])]
+    story: list = []
+    for row in snapshot.strengths:
+        accuracy = "—" if row.accuracy is None else f"{round(row.accuracy):g}%"
+        questions = row.questions or []
+        q_text = ("Q" + ", Q".join(str(n) for n in questions)) if questions else "No question IDs"
+        story.append(
+            Paragraph(
+                f'• <font color="{_hex(NAVY)}"><b>{escape(_strength_label(row))}</b></font>'
+                f' · {escape(row.subject_name or "Unassigned")} · {escape(accuracy)} · {escape(q_text)}',
+                styles["small"],
+            )
+        )
+    return story
+
+
 def _strength_note(snapshot: AnalyticsSnapshot) -> str:
     partial = [row for row in snapshot.strengths if row.band == "partial"]
     if not partial:
-        return "Maintain fully attempted strengths through revision. Validate small samples with new questions."
-    names = ", ".join(_topic_name(row) for row in partial[:4])
-    return (
-        f"Partial strengths: {names} have perfect or high attempted accuracy with incomplete coverage. "
-        "Maintain fully attempted strengths through revision; validate small samples with new questions. "
-        "Direct parent tags exclude their descendants."
-    )
+        return "Maintain these strengths through spaced revision; validate small samples with new questions."
+    names = ", ".join(_strength_label(row).split("›")[-1].split("·")[-1].strip() for row in partial[:3])
+    return f"Partial coverage: {names}. Parent tags exclude descendants."
 
 
 def _recovery_cards(snapshot: AnalyticsSnapshot, styles, width: float) -> Table:
@@ -507,7 +611,7 @@ def _topic_paragraph(row: TopicFlagRow, styles) -> Paragraph:
 
 
 def _flag_table(title: str, rows: list[TopicFlagRow], styles, width: float, *, detailed: bool) -> list:
-    story: list = [_p(title, styles["h3"])]
+    story: list = [_p(title, styles["h3"])] if title else []
     if detailed:
         header = ["Topic / Question IDs (S = Skip, W = Wrong)", "Peer Responses R / W / S", "Correct %", "Gap"]
         body: list[list] = [header]
@@ -689,8 +793,12 @@ def _performance(snapshot: AnalyticsSnapshot, styles, width: float) -> list:
     story.append(_subject_table(snapshot, styles, width))
     story.append(_p(f"{snapshot.score.marks_gap:g} Marks Below Maximum", styles["h2"]))
     story.append(_p(_gap_sentence(snapshot), styles["small"]))
-    story.append(_p("Strengths To Maintain | 100% Attempted Accuracy", styles["h2"]))
-    story.append(_strength_table(snapshot, width))
+    if snapshot.meta.audience == "student":
+        story.append(_p("Strengths To Keep", styles["h2"]))
+        story.extend(_strength_list(snapshot, styles))
+    else:
+        story.append(_p("Strengths To Maintain | 100% Attempted Accuracy", styles["h2"]))
+        story.append(_strength_table(snapshot, width))
     story.append(_p(_strength_note(snapshot), styles["note"]))
     story.append(_p("Where The Marks Can Be Recovered", styles["h2"]))
     story.append(_recovery_cards(snapshot, styles, width))
@@ -722,7 +830,58 @@ def _union_line(snapshot: AnalyticsSnapshot) -> str:
     )
 
 
-def _learning(snapshot: AnalyticsSnapshot, settings: AnalyticsSettings, styles, width: float, *, detailed: bool) -> list:
+def _flag_insight(rows: list[TopicFlagRow], *, kind: str) -> str | None:
+    if not rows:
+        return None
+    low = [
+        row
+        for row in rows
+        if row.peers
+        and not row.peers.suppressed
+        and row.peers.correct_share is not None
+        and row.peers.correct_share < 25
+        and row.peers.response_denominator
+    ]
+    if kind == "both" and low:
+        row = low[0]
+        peers = row.peers
+        return (
+            f"{_topic_name(row)}: only {peers.peer_right}/{peers.response_denominator} peer responses correct. "
+            "Refer for teacher review of concepts, question wording and key."
+        )
+    if kind == "skip":
+        names = ", ".join(_topic_name(row) for row in low[:2])
+        base = "Ask about preparation, time, confidence and deliberate avoidance."
+        if names:
+            base += f" {names} warrant teacher review."
+        peers = next((row.peers.peers for row in rows if row.peers and row.peers.peers), None)
+        if peers:
+            base += (
+                f" Peer bars use {peers} other students on the same flagged questions; "
+                "multiple questions produce multiple responses per peer."
+            )
+        return base
+    if kind == "wrong":
+        heavy = sorted(
+            (
+                row
+                for row in rows
+                if row.peers and not row.peers.suppressed and row.peers.peer_wrong
+            ),
+            key=lambda row: (-row.peers.peer_wrong, row.marks_gap),
+        )
+        if heavy:
+            row = heavy[0]
+            peers = row.peers
+            return (
+                f"Review selected options with the teacher. {_topic_name(row)} had "
+                f"{peers.peer_wrong}/{peers.response_denominator} wrong peer responses; inspect distractors and key."
+            )
+        return "Review selected options with the teacher."
+    return None
+
+
+def _learning_gaps(snapshot: AnalyticsSnapshot, styles, width: float, *, detailed: bool) -> list:
     story: list = [
         _p("Learning Gaps | Topic Evidence", styles["h2"]),
         _p(_union_line(snapshot), styles["small"]),
@@ -731,35 +890,25 @@ def _learning(snapshot: AnalyticsSnapshot, settings: AnalyticsSettings, styles, 
     ]
     if detailed:
         story.extend([Spacer(1, 2), _legend(styles)])
-    story.extend(_flag_table("Common Topics | Combined Intervention", snapshot.flags.get("both", []), styles, width, detailed=detailed))
+    both = snapshot.flags.get("both", [])
+    story.extend(_flag_table("Common Topics | Combined Intervention", both, styles, width, detailed=detailed))
+    insight = _flag_insight(both, kind="both")
+    if insight:
+        story.append(_p(insight, styles["note"]))
+    skips = snapshot.flags.get("skip_only", [])
     story.extend(
         _flag_table(
             "Skip Only | Investigate Coverage And Confidence",
-            snapshot.flags.get("skip_only", []),
+            skips,
             styles,
             width,
             detailed=detailed,
         )
     )
-    story.extend(
-        _flag_table(
-            "Wrong Only | Targeted Error Correction",
-            snapshot.flags.get("wrong_only", []),
-            styles,
-            width,
-            detailed=detailed,
-        )
-    )
-    if detailed:
-        story.append(
-            _p(
-                "Peer bars use other students on the same flagged questions. Multiple questions produce multiple responses per peer. "
-                "Low peer correct rates suggest shared difficulty or a question-quality issue. Higher rates suggest looking at this student's preparation first. "
-                "Peer performance is not whole-topic mastery.",
-                styles["note"],
-            )
-        )
-    else:
+    skip_note = _flag_insight(skips, kind="skip")
+    if skip_note:
+        story.append(_p(skip_note, styles["note"]))
+    elif not detailed:
         story.append(
             _p(
                 "Ask about preparation, time, confidence and deliberate avoidance. These notes are not a diagnosis.",
@@ -769,53 +918,6 @@ def _learning(snapshot: AnalyticsSnapshot, settings: AnalyticsSettings, styles, 
     story.append(Spacer(1, 4))
     story.append(_p("Counselling Priorities By Gap Type", styles["h3"]))
     story.append(_priority_cards(snapshot, styles, width))
-    story.append(_p("Static Improvement Scenarios", styles["h2"]))
-    story.append(_p("These conversions use this test's marking scheme. They do not predict the next score.", styles["small"]))
-    story.append(_scenario_table(snapshot, width))
-    story.append(_p("Suggested Next Comparable Test Targets", styles["h2"]))
-    if snapshot.target_approved and snapshot.target_label:
-        story.append(_p(f"Approved target: {snapshot.target_label}", styles["body"]))
-    elif snapshot.target_label:
-        story.append(_p(f"Suggestion, not an approved target: {snapshot.target_label}", styles["body"]))
-    else:
-        story.append(
-            _p(
-                "No approved target yet. A counsellor can set one in the student profile. This line is a suggestion only.",
-                styles["body"],
-            )
-        )
-    actions = snapshot.actions if snapshot.meta.audience == "admin" else [row for row in snapshot.actions if row.shared]
-    if actions:
-        story.append(_p("Four Immediate Actions" if len(actions) >= 4 else "Immediate Actions", styles["h3"]))
-        for index, action in enumerate(actions[:4], start=1):
-            due = action.due_date.isoformat() if action.due_date else "no due date"
-            story.append(_p(f"{index:02d}  {action.label} · {action.status.replace('_', ' ')} · {due}", styles["small"]))
-    elif snapshot.priorities:
-        story.append(_p("Immediate Actions", styles["h3"]))
-        for index, row in enumerate(snapshot.priorities[:4], start=1):
-            action = row.action or "Use the question references with a teacher."
-            story.append(_p(f"{index:02d}  {row.subject_name} · {row.label}. {action}", styles["small"]))
-    story.append(_p("Follow-Up In The Student Profile", styles["h3"]))
-    story.append(
-        _p(
-            "Record verified error reasons, revision and reassessment in the student profile. "
-            "Use new questions testing the same concepts. No interactive controls are included in this PDF.",
-            styles["small"],
-        )
-    )
-    if snapshot.meta.omitted_topic_count:
-        noun = "two-page report" if snapshot.meta.audience == "student" else "page limit"
-        story.append(
-            _p(
-                f"{snapshot.meta.omitted_topic_count} lower-priority topic row(s) are not on this {noun}. "
-                "The student profile keeps the full list.",
-                styles["note"],
-            )
-        )
-    for note in snapshot.meta.limitations[:3]:
-        if note == "Historical comparison is unavailable.":
-            continue
-        story.append(_p(note, styles["note"]))
     return story
 
 
@@ -835,6 +937,435 @@ def _chapters(snapshot: AnalyticsSnapshot, styles, width: float) -> list:
             styles["note"],
         )
     )
+    return story
+
+
+def _outcome_color(outcome: str) -> Color:
+    if outcome == "right":
+        return GREEN
+    if outcome == "wrong":
+        return RED
+    if outcome in {"blank", "partial"}:
+        return AMBER
+    return GREY
+
+
+class QuestionMap(Flowable):
+    """Colour-coded question grid grouped by subject, matching the compact reference."""
+
+    def __init__(
+        self,
+        questions: list[QuestionCell],
+        width: float,
+        columns: int = 15,
+        subject_order: list[str] | None = None,
+    ):
+        super().__init__()
+        self.questions = list(questions)
+        self.map_width = width
+        self.columns = columns
+        self.subject_order = subject_order or []
+        self._height = 10
+
+    def wrap(self, aw, ah):
+        if not self.questions:
+            self._height = 18
+            return self.map_width, self._height
+        cell = min(5.4 * mm, self.map_width / (self.columns + 0.5))
+        gap = 0.7
+        groups: dict[str, list[QuestionCell]] = defaultdict(list)
+        for row in sorted(self.questions, key=lambda item: item.question_no):
+            groups[row.subject_name or "Unassigned"].append(row)
+        order = [name for name in self.subject_order if name in groups]
+        order.extend(sorted(name for name in groups if name not in order))
+        height = 4 * mm
+        for subject in order:
+            rows = groups[subject]
+            height += 7 * mm
+            lines = (len(rows) + self.columns - 1) // self.columns
+            height += lines * (cell + gap) + 2 * mm
+        self._cell = cell
+        self._gap = gap
+        self._groups = groups
+        self._order = order
+        self._height = height
+        return self.map_width, self._height
+
+    def draw(self):
+        if not self.questions:
+            self.canv.setFillColor(GREY)
+            self.canv.setFont(FONT, 8)
+            self.canv.drawString(0, 4, "Question map unavailable — no question outcomes on this snapshot.")
+            return
+        y = self._height
+        legend = (("Correct", GREEN), ("Wrong", RED), ("Skipped", AMBER))
+        x = 0.0
+        for label, color in legend:
+            self.canv.setFillColor(color)
+            self.canv.roundRect(x, y - 3.2 * mm, 3.2 * mm, 3.2 * mm, 0.6, fill=1, stroke=0)
+            self.canv.setFillColor(NAVY)
+            self.canv.setFont(FONT, 8)
+            self.canv.drawString(x + 4 * mm, y - 2.8 * mm, label)
+            x += 22 * mm
+        y -= 5 * mm
+        cell = self._cell
+        gap = self._gap
+        for subject in self._order:
+            rows = self._groups[subject]
+            right = sum(1 for row in rows if row.outcome == "right")
+            wrong = sum(1 for row in rows if row.outcome == "wrong")
+            skipped = sum(1 for row in rows if row.outcome in {"blank", "partial"})
+            self.canv.setFillColor(NAVY)
+            self.canv.setFont(FONT_BOLD, 8.5)
+            y -= 4.2 * mm
+            self.canv.drawString(0, y, f"{subject}  {right} Right / {wrong} Wrong / {skipped} Skip")
+            y -= 2.2 * mm
+            for index, row in enumerate(rows):
+                col = index % self.columns
+                if col == 0:
+                    y -= cell + gap
+                px = col * (cell + gap)
+                self.canv.setFillColor(_outcome_color(row.outcome))
+                self.canv.roundRect(px, y, cell, cell, 0.7, fill=1, stroke=0)
+                self.canv.setFillColor(white)
+                size = 5.5 if row.question_no < 100 else 4.5
+                self.canv.setFont(FONT_BOLD, size)
+                self.canv.drawCentredString(px + cell / 2, y + cell / 2 - size * 0.35, str(row.question_no))
+            y -= 1.5 * mm
+
+
+def _skip_cluster_note(snapshot: AnalyticsSnapshot) -> str | None:
+    blanks = sorted(
+        row.question_no for row in snapshot.questions if row.outcome in {"blank", "partial"}
+    )
+    if len(blanks) < 3:
+        return None
+    run_start = blanks[0]
+    prev = blanks[0]
+    best: tuple[int, int] | None = None
+    for number in blanks[1:]:
+        if number == prev + 1:
+            prev = number
+            continue
+        if prev - run_start + 1 >= 3:
+            best = (run_start, prev)
+        run_start = number
+        prev = number
+    if prev - run_start + 1 >= 3:
+        best = (run_start, prev)
+    if not best:
+        return None
+    start, end = best
+    subject = next(
+        (row.subject_name for row in snapshot.questions if row.question_no == start),
+        "This subject",
+    )
+    return (
+        f"{subject} Q{start}-Q{end}: all skipped. Investigate time or topic difficulty; neither is confirmed."
+    )
+
+
+def _errors_and_map(snapshot: AnalyticsSnapshot, styles, width: float, *, detailed: bool) -> list:
+    story: list = [
+        _p("Errors And Chapter Priorities", styles["h2"]),
+        _p("Wrong-only topics, chapter-level opportunity and the question performance map.", styles["small"]),
+        Spacer(1, 2),
+    ]
+    wrong = snapshot.flags.get("wrong_only", [])
+    story.extend(
+        _flag_table(
+            "Wrong Only | Targeted Error Correction",
+            wrong,
+            styles,
+            width,
+            detailed=detailed,
+        )
+    )
+    insight = _flag_insight(wrong, kind="wrong")
+    if insight:
+        story.append(_p(insight, styles["note"]))
+    story.extend(_chapters(snapshot, styles, width))
+    story.append(_p("Question Performance Map", styles["h2"]))
+    story.append(
+        QuestionMap(
+            list(snapshot.questions),
+            width,
+            subject_order=[row.subject_name for row in snapshot.subjects],
+        )
+    )
+    cluster = _skip_cluster_note(snapshot)
+    if cluster:
+        story.append(_p(cluster, styles["note"]))
+    return story
+
+
+def _peer_priority_rows(snapshot: AnalyticsSnapshot, limit: int = 4) -> list[TopicFlagRow]:
+    rows: list[TopicFlagRow] = []
+    for key in ("both", "skip_only", "wrong_only"):
+        rows.extend(snapshot.flags.get(key, []))
+    ranked = sorted(
+        (
+            row
+            for row in rows
+            if row.peers and not row.peers.suppressed and row.peers.correct_share is not None
+        ),
+        key=lambda row: (row.peers.correct_share, -row.marks_gap, row.subject_name, _topic_name(row)),
+    )
+    return ranked[:limit]
+
+
+def _immediate_action_rows(snapshot: AnalyticsSnapshot) -> list[tuple[str, str]]:
+    shared = [row for row in snapshot.actions if row.shared] if snapshot.meta.audience == "student" else list(snapshot.actions)
+    if shared:
+        return [(f"{index:02d}", row.label) for index, row in enumerate(shared[:4], start=1)]
+    rows: list[tuple[str, str]] = []
+    if snapshot.strengths:
+        subjects = sorted({row.subject_name for row in snapshot.strengths})
+        rows.append(
+            (
+                "01 Maintain strengths",
+                f"Continue spaced revision in {' and '.join(subjects[:2])}; validate partial strengths with new questions.",
+            )
+        )
+    ranked_subjects = sorted(snapshot.subjects, key=lambda row: (-row.skipped, -row.marks_gap, row.subject_name))
+    if ranked_subjects and ranked_subjects[0].skipped:
+        top = ranked_subjects[0]
+        rows.append(
+            (
+                f"0{len(rows) + 1} {top.subject_name} skips",
+                f"Review skipped {top.subject_name} items. Investigate time, confidence and preparation.",
+            )
+        )
+    wrong_subjects = sorted(snapshot.subjects, key=lambda row: (-row.wrong, -row.marks_gap, row.subject_name))
+    if wrong_subjects and wrong_subjects[0].wrong:
+        top = wrong_subjects[0]
+        rows.append(
+            (
+                f"0{len(rows) + 1} {top.subject_name} errors",
+                f"Review {top.wrong} wrong answers with the teacher, including high-gap chapters.",
+            )
+        )
+    low_peer = _peer_priority_rows(snapshot, limit=3)
+    if low_peer:
+        names = ", ".join(_topic_name(row) for row in low_peer[:3])
+        rows.append(
+            (
+                f"0{len(rows) + 1} Shared difficulties",
+                f"Refer {names} for teacher review of wording, key and difficulty.",
+            )
+        )
+    if not rows and snapshot.priorities:
+        for index, row in enumerate(snapshot.priorities[:4], start=1):
+            action = row.action or "Use the question references with a teacher."
+            rows.append((f"{index:02d} {row.subject_name}", f"{row.label}. {action}"))
+    while len(rows) < 4:
+        rows.append((f"0{len(rows) + 1} Follow-up", "Record verified reasons and reassessment in the student profile."))
+    return rows[:4]
+
+
+def _target_table(snapshot: AnalyticsSnapshot, width: float) -> Table:
+    skipped = snapshot.score.skipped
+    wrong = snapshot.score.wrong
+    skip_target = max(0, int(skipped * 2 / 3))
+    wrong_target = max(0, int(wrong * 2 / 3))
+    if snapshot.target_approved and snapshot.target_label:
+        note_rows = [["Approved target", snapshot.target_label, ""]]
+    elif snapshot.target_label:
+        note_rows = [["Suggested target", snapshot.target_label, "(not approved)"]]
+    else:
+        note_rows = []
+    rows: list[list] = [
+        ["Measure", "Current", "Suggested Target"],
+        ["Skipped", str(skipped), f"{skip_target} or fewer"],
+        ["Wrong", str(wrong), f"{wrong_target} or fewer"],
+        *note_rows,
+    ]
+    return _soft_table(rows, [width * 0.34, width * 0.28, width * 0.38])
+
+
+def _actions_table(snapshot: AnalyticsSnapshot, width: float) -> Table:
+    rows: list[list] = [["Focus", "Recommended Action"]]
+    for focus, action in _immediate_action_rows(snapshot):
+        rows.append([focus, action])
+    return _soft_table(rows, [width * 0.28, width * 0.72])
+
+
+def _counselling(snapshot: AnalyticsSnapshot, styles, width: float, *, detailed: bool) -> list:
+    story: list = [
+        _p("Counselling And Action Plan", styles["h2"]),
+        _p("Evidence-based recommendations | proposed actions, not confirmed diagnoses.", styles["small"]),
+        Spacer(1, 2),
+        _p("Peer Evidence | Priority Review", styles["h3"]),
+    ]
+    story.extend(
+        _flag_table(
+            "",
+            _peer_priority_rows(snapshot),
+            styles,
+            width,
+            detailed=detailed,
+        )
+    )
+    # Drop the empty h3 from _flag_table when title is blank — replace first element if empty spacer
+    if story and isinstance(story[-1], list):
+        pass
+    story.append(
+        _p(
+            "Low peer correct rates suggest shared difficulty or a question-quality issue. "
+            "Higher peer correct rates suggest investigating individual preparation or errors first. "
+            "Peer performance is not whole-topic mastery.",
+            styles["note"],
+        )
+    )
+    story.append(_p("Four Immediate Actions", styles["h3"]))
+    story.append(_actions_table(snapshot, width))
+    story.append(_p("Suggested Next Comparable Test Targets", styles["h2"]))
+    story.append(_target_table(snapshot, width))
+    story.append(_p("Static Improvement Scenarios", styles["h2"]))
+    story.append(_p("These conversions use this test's marking scheme. They do not predict the next score.", styles["small"]))
+    story.append(_scenario_table(snapshot, width))
+    story.append(_p("Follow-Up In The Student Profile", styles["h3"]))
+    story.append(
+        _p(
+            "Record verified error reasons, teacher assignment, revision completion and reassessment results in the software. "
+            "Use new questions testing the same concepts; review outcomes before closing an intervention. "
+            "No interactive controls are included in this PDF.",
+            styles["small"],
+        )
+    )
+    if snapshot.meta.omitted_topic_count:
+        noun = "two-page report" if snapshot.meta.audience == "student" else "page limit"
+        story.append(
+            _p(
+                f"{snapshot.meta.omitted_topic_count} lower-priority topic row(s) are not on this {noun}. "
+                "The student profile keeps the full list.",
+                styles["note"],
+            )
+        )
+    limitations = [note for note in snapshot.meta.limitations[:3] if note != "Historical comparison is unavailable."]
+    if limitations:
+        story.append(_p(" · ".join(limitations) + " Targets and scenarios are proposed, not predictions.", styles["note"]))
+    else:
+        story.append(
+            _p(
+                "Historical trends, difficulty tags and distractor distributions were not supplied. "
+                "Targets and scenarios are proposed, not predictions.",
+                styles["note"],
+            )
+        )
+    return story
+
+
+def _student_learning(snapshot: AnalyticsSnapshot, styles, width: float) -> list:
+    """Page 2 for the two-page student report — no peer bars, chapters, or question map."""
+    story: list = [
+        _p("Learning Gaps | Topic Evidence", styles["h2"]),
+        _p(_union_line(snapshot), styles["small"]),
+        Spacer(1, 3),
+        _category_summary(snapshot, styles, width),
+    ]
+    story.extend(_flag_table("Common Topics | Combined Intervention", snapshot.flags.get("both", []), styles, width, detailed=False))
+    story.extend(
+        _flag_table(
+            "Skip Only | Investigate Coverage And Confidence",
+            snapshot.flags.get("skip_only", []),
+            styles,
+            width,
+            detailed=False,
+        )
+    )
+    story.extend(
+        _flag_table(
+            "Wrong Only | Targeted Error Correction",
+            snapshot.flags.get("wrong_only", []),
+            styles,
+            width,
+            detailed=False,
+        )
+    )
+    story.append(
+        _p(
+            "Ask about preparation, time, confidence and deliberate avoidance. These notes are not a diagnosis.",
+            styles["note"],
+        )
+    )
+    story.append(Spacer(1, 4))
+    story.append(_p("Counselling Priorities By Gap Type", styles["h3"]))
+    story.append(_priority_cards(snapshot, styles, width))
+    story.append(_p("Four Immediate Actions", styles["h3"]))
+    story.append(_actions_table(snapshot, width))
+    story.append(_p("Suggested Next Comparable Test Targets", styles["h2"]))
+    story.append(_target_table(snapshot, width))
+    story.append(_p("Static Improvement Scenarios", styles["h2"]))
+    story.append(_p("These conversions use this test's marking scheme. They do not predict the next score.", styles["small"]))
+    story.append(_scenario_table(snapshot, width))
+    story.append(_p("Follow-Up In The Student Profile", styles["h3"]))
+    story.append(
+        _p(
+            "Record verified error reasons, revision and reassessment in the student profile. "
+            "Use new questions testing the same concepts. No interactive controls are included in this PDF.",
+            styles["small"],
+        )
+    )
+    if snapshot.meta.omitted_topic_count:
+        story.append(
+            _p(
+                f"{snapshot.meta.omitted_topic_count} lower-priority topic row(s) are not on this two-page report. "
+                "The student profile keeps the full list.",
+                styles["note"],
+            )
+        )
+    for note in snapshot.meta.limitations[:3]:
+        if note == "Historical comparison is unavailable.":
+            continue
+        story.append(_p(note, styles["note"]))
+    return story
+
+
+def _learning(snapshot: AnalyticsSnapshot, settings: AnalyticsSettings, styles, width: float, *, detailed: bool) -> list:
+    """Admin multi-section learning + counselling block (no question map)."""
+    del settings  # settings reserved for future display toggles
+    story = _learning_gaps(snapshot, styles, width, detailed=detailed)
+    wrong = snapshot.flags.get("wrong_only", [])
+    story.extend(_flag_table("Wrong Only | Targeted Error Correction", wrong, styles, width, detailed=detailed))
+    if detailed:
+        story.append(
+            _p(
+                "Peer bars use other students on the same flagged questions. Multiple questions produce multiple responses per peer. "
+                "Low peer correct rates suggest shared difficulty or a question-quality issue. Higher rates suggest looking at this student's preparation first. "
+                "Peer performance is not whole-topic mastery.",
+                styles["note"],
+            )
+        )
+    story.extend(_chapters(snapshot, styles, width))
+    story.append(_p("Counselling And Action Plan", styles["h2"]))
+    story.append(_p("Evidence-based recommendations | proposed actions, not confirmed diagnoses.", styles["small"]))
+    story.append(_p("Four Immediate Actions", styles["h3"]))
+    story.append(_actions_table(snapshot, width))
+    story.append(_p("Suggested Next Comparable Test Targets", styles["h2"]))
+    story.append(_target_table(snapshot, width))
+    story.append(_p("Static Improvement Scenarios", styles["h2"]))
+    story.append(_scenario_table(snapshot, width))
+    story.append(_p("Follow-Up In The Student Profile", styles["h3"]))
+    story.append(
+        _p(
+            "Record verified error reasons, revision and reassessment in the student profile. "
+            "Use new questions testing the same concepts. No interactive controls are included in this PDF.",
+            styles["small"],
+        )
+    )
+    if snapshot.meta.omitted_topic_count:
+        story.append(
+            _p(
+                f"{snapshot.meta.omitted_topic_count} lower-priority topic row(s) are not on this page limit. "
+                "The student profile keeps the full list.",
+                styles["note"],
+            )
+        )
+    for note in snapshot.meta.limitations[:3]:
+        if note == "Historical comparison is unavailable.":
+            continue
+        story.append(_p(note, styles["note"]))
     return story
 
 
@@ -867,10 +1398,11 @@ def _fit_snapshot(snapshot: AnalyticsSnapshot, *, flag_cap=None, strength_cap=No
 
 
 def _student_story(snapshot: AnalyticsSnapshot, settings: AnalyticsSettings, styles, width: float) -> list:
+    del settings
     return [
         *_performance(snapshot, styles, width),
         PageBreak(),
-        *_learning(snapshot, settings, styles, width, detailed=False),
+        *_student_learning(snapshot, styles, width),
     ]
 
 
@@ -880,7 +1412,6 @@ def _admin_story(snapshot: AnalyticsSnapshot, settings: AnalyticsSettings, style
         *_performance(snapshot, styles, width),
         PageBreak(),
         *_learning(snapshot, settings, styles, width, detailed=detailed),
-        *_chapters(snapshot, styles, width),
     ]
     if allow(settings, "confidential_notes", "admin") and snapshot.confidential_notes:
         story.append(_p("Confidential Notes", styles["h2"]))
@@ -924,10 +1455,19 @@ def _render(snapshot: AnalyticsSnapshot, settings: AnalyticsSettings, page_total
     return buffer.getvalue()
 
 
-def build_report_pdf(snapshot: AnalyticsSnapshot, settings: AnalyticsSettings | None = None) -> tuple[bytes, int]:
-    """Render a static PDF. Student single-test output is forced to exactly two pages."""
+def build_report_pdf(
+    snapshot: AnalyticsSnapshot,
+    settings: AnalyticsSettings | None = None,
+    library: dict | None = None,
+) -> tuple[bytes, int]:
+    """Render a static PDF. Student single-test output is Template V1.0, exactly two pages."""
     cfg = settings or AnalyticsSettings()
     audience = snapshot.meta.audience
+    if audience == "student":
+        from .template_v1 import render_student_v1
+
+        return render_student_v1(snapshot, library=library)
+    student_cap = cfg.rules.student_page_cap
 
     def paint(fitted: AnalyticsSnapshot) -> tuple[bytes, int]:
         draft = _render(fitted, cfg, page_total=1)
@@ -956,7 +1496,7 @@ def build_report_pdf(snapshot: AnalyticsSnapshot, settings: AnalyticsSettings | 
             )
             data, pages = paint(fitted)
             best = (data, pages)
-            if pages <= 2:
+            if pages <= student_cap:
                 return data, pages
         return best if best else paint(_fit_snapshot(snapshot, flag_cap=1, strength_cap=2, priority_cap=2, chapter_cap=1))
     data, pages = paint(_fit_snapshot(snapshot))

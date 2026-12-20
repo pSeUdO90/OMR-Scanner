@@ -37,6 +37,40 @@ def test_staff_cannot_open_admin_audience_or_confidential_notes():
     assert bulk.status_code == 403
 
 
+def test_exam_override_revision_changes_the_report_cache_key():
+    from datetime import date
+
+    from sqlalchemy import text
+
+    from app.analytics.rules import snapshot_cache_key
+    from app.analytics.store import load_settings, save_exam_override
+    from app.analytics_models import AnalyticsExamOverride
+    from app.database import SessionLocal
+    from app.models import Exam
+
+    with SessionLocal() as db:
+        db.execute(text("PRAGMA foreign_keys=OFF"))
+        exam = Exam(name="Override cache", exam_date=date(2026, 3, 1), exam_type="Grand Test", layout_id=1)
+        db.add(exam)
+        db.commit()
+        db.refresh(exam)
+        _, before = load_settings(db, exam_id=exam.id)
+        save_exam_override(db, exam.id, {"rules": {"peer_min_cohort": 12}}, author_user_id=None)
+        _, first = load_settings(db, exam_id=exam.id)
+        save_exam_override(db, exam.id, {"rules": {"peer_min_cohort": 15}}, author_user_id=None)
+        _, second = load_settings(db, exam_id=exam.id)
+        db.query(AnalyticsExamOverride).filter(AnalyticsExamOverride.exam_id == exam.id).delete()
+        db.delete(exam)
+        db.commit()
+        exam_id = exam.id
+    assert before != first != second
+    assert snapshot_cache_key(
+        student_id=1, exam_id=exam_id, result_revision="1", settings_version=first, cohort_size=10
+    ) != snapshot_cache_key(
+        student_id=1, exam_id=exam_id, result_revision="1", settings_version=second, cohort_size=10
+    )
+
+
 def test_settings_version_conflict_and_privacy_validation():
     admin = TestClient(app)
     current = admin.get("/api/analytics/settings")
@@ -86,11 +120,24 @@ def test_intervention_round_trip_uses_real_student_rows():
     listed = admin.get(f"/api/analytics/interventions?student_id={student_id}")
     assert listed.status_code == 200
     assert any(row["id"] == created.json()["id"] for row in listed.json()["interventions"])
+    from datetime import date
+
+    from sqlalchemy import text
+
+    from app.database import SessionLocal
+    from app.models import Exam
+
+    with SessionLocal() as db:
+        db.execute(text("PRAGMA foreign_keys=OFF"))
+        exam = Exam(name="Counselling exam", exam_date=date(2026, 3, 1), exam_type="Grand Test", layout_id=1)
+        db.add(exam)
+        db.commit()
+        exam_id = exam.id
     diagnosis = admin.post(
         "/api/analytics/diagnoses",
         json={
             "student_id": student_id,
-            "exam_id": 1,
+            "exam_id": exam_id,
             "question_no": 21,
             "reasons": ["concept", "unknown"],
             "source": "counsellor_observed",
@@ -108,3 +155,42 @@ def test_intervention_round_trip_uses_real_student_rows():
     assert cumulative.status_code == 200, cumulative.text
     assert cumulative.json()["series"] == []
     assert cumulative.json()["pooled_accuracy"] is None
+    missing_student = admin.post(
+        "/api/analytics/interventions",
+        json={"student_id": 999999, "label": "Missing student", "status": "identified"},
+    )
+    assert missing_student.status_code == 404
+    missing_exam = admin.post(
+        "/api/analytics/diagnoses",
+        json={
+            "student_id": student_id,
+            "exam_id": 999999,
+            "question_no": 1,
+            "reasons": ["concept"],
+            "source": "unknown",
+        },
+    )
+    assert missing_exam.status_code == 404
+    missing_reassessment = admin.post(
+        "/api/analytics/interventions",
+        json={
+            "student_id": student_id,
+            "exam_id": 999999,
+            "reassessment_exam_id": 999999,
+            "label": "Missing exam",
+            "status": "identified",
+        },
+    )
+    assert missing_reassessment.status_code == 404
+    missing_target = admin.post(
+        "/api/analytics/targets",
+        json={"student_id": 999999, "exam_id": exam_id, "label": "Missing student"},
+    )
+    assert missing_target.status_code == 404
+    missing_note = admin.post("/api/analytics/notes", json={"student_id": 999999, "exam_id": exam_id, "body": "Missing student"})
+    assert missing_note.status_code == 404
+    updated_missing = admin.put(
+        f"/api/analytics/interventions/{created.json()['id']}",
+        json={"reassessment_exam_id": 999999},
+    )
+    assert updated_missing.status_code == 404

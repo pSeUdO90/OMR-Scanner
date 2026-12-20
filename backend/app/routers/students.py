@@ -99,6 +99,9 @@ def delete_student(student_id: int, db: Session = Depends(get_db)):
     student = db.get(Student, student_id)
     if not student:
         raise HTTPException(404, "Student not found")
+    from ..academic_models import StudentAccount
+    if db.query(StudentAccount.user_id).filter_by(student_id=student_id).first():
+        raise HTTPException(409,"Remove this student login under Accounts before deleting the student record.")
     if db.query(ExamRosterMember.student_id).filter_by(student_id=student_id).first():
         raise HTTPException(409, "This student is on a captured exam roster and cannot be deleted.")
     from ..syllabus_models import StudyAction, PerformanceAttempt

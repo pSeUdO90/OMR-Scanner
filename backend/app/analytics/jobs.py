@@ -51,6 +51,7 @@ def create_report_job(
 ) -> AnalyticsReportJob:
     require_analytics_access(user, db)
     require_audience(user, audience)
+    # version includes the exam override revision, so a changed exam policy misses this cache.
     settings, version = load_settings(db, exam_id=exam_id)
     sheet = db.get(ExamSheet, sheet_id)
     if sheet is None or sheet.exam_id != exam_id:
@@ -64,12 +65,16 @@ def create_report_job(
         )
         .count()
     )
+    from .guidance import load_approved
+
+    library = load_approved(db) if audience == "student" else None
     cache_key = snapshot_cache_key(
         student_id=sheet.student_id,
         exam_id=exam_id,
         result_revision=_revision(sheet),
         settings_version=version,
         cohort_size=cohort_size,
+        analytics_version="2.1-template-v1.2" if audience == "student" else "2.0",
     )
     now = datetime.now()
     existing = (
@@ -97,7 +102,7 @@ def create_report_job(
         settings_version=version,
         user=user,
     )
-    pdf, pages = build_report_pdf(snapshot, settings)
+    pdf, pages = build_report_pdf(snapshot, settings, library=library)
     if audience == "student" and pages != 2:
         raise HTTPException(status_code=500, detail=f"Student report rendered {pages} pages; expected 2.")
     if audience == "admin" and pages > settings.rules.admin_page_max:

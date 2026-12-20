@@ -1,0 +1,377 @@
+"""Administrator-operated, category-level, two-way Academic Studio synchronization.
+
+Copies retain separate databases. A shared baseline detects concurrent edits;
+there is no automatic last-writer-wins merge. Media is content addressed and
+never replaces an existing file. Sessions and machine configuration stay local.
+"""
+from __future__ import annotations
+
+import base64
+from datetime import datetime
+import hashlib
+import json
+from pathlib import Path
+import re
+import secrets
+import sqlite3
+import threading
+import time
+from uuid import uuid4
+
+import httpx
+from fastapi import HTTPException
+
+from .database import Base, DATA_DIR, STORAGE_ROOT, UPLOAD_DIR
+
+DESTINATION = 'https://academic.jeeneetprep.in'
+GROUPS = {
+ 'masters': ('Academic masters and students', ['subjects','students','academic_classes','academic_sections']),
+ 'accounts': ('Student and teacher login accounts', ['app_users','academic_student_accounts']),
+ 'teachers': ('Teachers and allocations', ['teachers','teacher_assignments']),
+ 'syllabus': ('Syllabus library', ['syllabus_curricula','syllabus_nodes']),
+ 'exams': ('Exam catalog, rosters and OMR layouts', ['omr_layouts','exams','exam_subject_maps','exam_syllabi','exam_templates','exam_rosters','exam_roster_members','exam_audit_events']),
+ 'teaching': ('Syllabus workspace, question bank, tags and menu visibility', ['academic_documents','exam_question_mappings','question_concepts','question_mapping_audit','question_bank_questions','question_tag_requests','online_tag_snapshots','online_tag_reviews']),
+ 'results': ('Sheets, results and student learning records', ['exam_sheets','sheet_question_results','student_historical_tests','student_report_reviews','student_profile_goals','student_concept_states','student_question_reflections','sheet_cohort_snapshots','student_study_actions','student_performance_attempts']),
+ 'analytics': ('Analytics settings, reports and follow-up', ['analytics_settings_versions','analytics_exam_overrides','analytics_report_jobs','analytics_interventions','analytics_diagnoses','analytics_targets','analytics_guidance_entries','analytics_notes']),
+}
+PRIVATE = STORAGE_ROOT / 'private' / 'academic-sync'
+LOCK = threading.RLock()
+CHUNK = 2 * 1024 * 1024
+MAX_FILE = 512 * 1024 * 1024
+SUFFIXES = {'.png','.jpg','.jpeg','.webp','.gif','.pdf','.csv','.xlsx','.svg','.json','.txt'}
+# A reused numeric ID must never silently link another student's result/account.
+IDENTITIES = {'students':('roll_no',), 'app_users':('username',), 'subjects':('name',),
+ 'academic_classes':('name',), 'academic_sections':('class_id','name'),
+ 'syllabus_curricula':('identity_key',), 'syllabus_nodes':('curriculum_id','subject_id','parent_key','name_key'),
+ 'omr_layouts':('slug',), 'exams':('name','exam_date'), 'teachers':('user_id',)}
+DEPENDENCIES={'masters':[], 'accounts':['masters'], 'teachers':['masters','accounts'],
+ 'syllabus':['masters'], 'exams':['masters','accounts','teachers','syllabus'],
+ 'teaching':['masters','accounts','teachers','syllabus','exams'],
+ 'results':['masters','accounts','teachers','syllabus','exams'],
+ 'analytics':['masters','accounts','teachers','syllabus','exams','results']}
+
+def fail(message, status=409):
+ raise HTTPException(status,message)
+
+def canonical(value):
+ return json.dumps(value,sort_keys=True,separators=(',',':'),ensure_ascii=False).encode()
+
+def fingerprint(value):
+ return hashlib.sha256(canonical(value)).hexdigest()
+
+def file_hash(path):
+ with path.open('rb') as stream:return hashlib.file_digest(stream,'sha256').hexdigest()
+
+def read_private(name, default=None):
+ try:return json.loads((PRIVATE/name).read_text(encoding='utf-8'))
+ except FileNotFoundError:return default
+
+def write_private(name, value):
+ PRIVATE.mkdir(parents=True,exist_ok=True)
+ temporary=PRIVATE/(name+'.'+uuid4().hex+'.tmp')
+ temporary.write_bytes(canonical(value));temporary.replace(PRIVATE/name)
+
+def instance_id():
+ with LOCK:
+  value=read_private('instance.json')
+  if not value:value={'id':str(uuid4())};write_private('instance.json',value)
+  return value['id']
+
+def tables_for(groups):
+ if not groups or len(groups)!=len(set(groups)) or any(g not in GROUPS for g in groups):fail('Choose one or more supported sync categories.',400)
+ return [t for g in groups for t in GROUPS[g][1] if t in Base.metadata.tables]
+
+class ClosingConnection(sqlite3.Connection):
+ def __exit__(self,*args):
+  try:return super().__exit__(*args)
+  finally:self.close()
+
+def connect_db():
+ connection=sqlite3.connect(DATA_DIR/'omr.db',timeout=30,factory=ClosingConnection)
+ connection.row_factory=sqlite3.Row
+ return connection
+
+def portable(row, files, paths, roots):
+ result=dict(row)
+ for key,value in result.items():
+  if not isinstance(value,str) or not key.endswith('_path') or not value:continue
+  path=Path(value)
+  if not path.is_absolute():
+   candidates=[UPLOAD_DIR/path,STORAGE_ROOT/path,Path(__file__).resolve().parents[2]/path]
+   path=next((candidate for candidate in candidates if candidate.is_file()),candidates[0])
+  path=path.resolve()
+  if (not any(path.is_relative_to(root) for root in roots) or path.suffix.lower() not in SUFFIXES
+      or path.is_relative_to((STORAGE_ROOT/'private').resolve()) or path.is_relative_to(DATA_DIR.resolve())):
+   fail('A selected record references media outside the permitted data folders. Review its file location first.')
+  if not path.is_file():fail('A selected record has a missing media file. Restore it before synchronizing.')
+  size=path.stat().st_size
+  if size>MAX_FILE:fail('A selected file exceeds the 512 MB sync limit.')
+  digest=file_hash(path);suffix=path.suffix.lower();reference=digest+suffix
+  files[reference]={'sha256':digest,'size':size,'suffix':suffix};paths[reference]=path
+  result[key]='academic-file:'+reference
+ return result
+
+def snapshot(group, connection=None):
+ tables=tables_for([group]);owned=connection is None;db=connection or connect_db()
+ try:
+  if owned:db.execute('BEGIN')
+  rows={};files={};paths={}
+  roots=[UPLOAD_DIR.resolve(),STORAGE_ROOT.resolve()]
+  setting=db.execute('SELECT processed_images_dir FROM app_settings LIMIT 1').fetchone()
+  if setting and setting[0]:roots.append(Path(setting[0]).resolve())
+  for name in tables:
+   table=Base.metadata.tables[name];order=','.join('"'+c.name+'"' for c in table.primary_key)
+   rows[name]=[portable(row,files,paths,roots) for row in db.execute(f'SELECT * FROM "{name}" ORDER BY {order}')]
+  identities={}
+  for dependency in DEPENDENCIES[group]:
+   for name in GROUPS[dependency][1]:
+    if name not in IDENTITIES or name not in Base.metadata.tables:continue
+    keys=[c.name for c in Base.metadata.tables[name].primary_key]
+    fields=list(dict.fromkeys(keys+list(IDENTITIES[name])))
+    identities[name]=[dict(row) for row in db.execute('SELECT '+','.join('"'+k+'"' for k in fields)+' FROM "'+name+'" ORDER BY '+','.join('"'+k+'"' for k in keys))]
+  document={'schema':1,'group':group,'tables':rows,'files':files,'identities':identities}
+  return document,paths
+ finally:
+  if owned:db.close()
+
+def manifest(groups, connection=None):
+ return {group:{'digest':fingerprint(doc),'records':sum(map(len,doc['tables'].values())),
+                'files':len(doc['files'])} for group in groups for doc,_ in [snapshot(group,connection)]}
+
+def validate_document(document):
+ if not isinstance(document,dict) or document.get('schema')!=1:fail('Unsupported sync snapshot.',400)
+ group=document.get('group');names=tables_for([group])
+ if set(document.get('tables',{}))!=set(names) or not isinstance(document.get('files'),dict) or not isinstance(document.get('identities'),dict):fail('Snapshot categories do not match.',400)
+ for name,rows in document['tables'].items():
+  columns={c.name for c in Base.metadata.tables[name].columns}
+  if not isinstance(rows,list) or any(not isinstance(r,dict) or set(r)!=columns for r in rows):fail('Snapshot columns differ. Update both applications first.',400)
+  for row in rows:
+   for key,value in row.items():
+    if key.endswith('_path') and value:
+     if not isinstance(value,str) or not value.startswith('academic-file:') or value.removeprefix('academic-file:') not in document['files']:
+      fail('Media paths must reference verified files in this snapshot.',400)
+ for reference,info in document['files'].items():
+  if (not re.fullmatch(r'[a-f0-9]{64}\.[a-z0-9]+',reference) or info.get('suffix') not in SUFFIXES
+      or reference!=info.get('sha256','')+info.get('suffix','') or not isinstance(info.get('size'),int)
+      or not 0<=info['size']<=MAX_FILE):fail('Invalid media manifest.',400)
+
+def media_path(reference):
+ if not isinstance(reference,str) or not re.fullmatch(r'[a-f0-9]{64}\.[a-z0-9]+',reference) or Path(reference).suffix not in SUFFIXES:fail('Invalid media reference.',400)
+ return UPLOAD_DIR/'academic-sync-media'/reference
+
+def receive_chunk(reference, offset, total, data):
+ destination=media_path(reference)
+ if type(offset)!=int or type(total)!=int or not 0<=offset<=total<=MAX_FILE:fail('Invalid media chunk.',400)
+ try:content=base64.b64decode(data,validate=True)
+ except Exception:fail('Invalid media encoding.',400)
+ if len(content)>CHUNK or offset+len(content)>total:fail('Media chunk exceeds its boundary.',400)
+ with LOCK:
+  if destination.is_file() and destination.stat().st_size==total and file_hash(destination)==reference.split('.')[0]:return {'complete':True,'offset':total}
+  PRIVATE.mkdir(parents=True,exist_ok=True);temporary=PRIVATE/(reference+'.part')
+  if offset==0:temporary.write_bytes(b'')
+  if not temporary.exists() or temporary.stat().st_size!=offset:fail('Media transfer changed; retry the preview.')
+  with temporary.open('ab') as stream:stream.write(content)
+  end=offset+len(content)
+  if end==total:
+   if file_hash(temporary)!=reference.split('.')[0]:temporary.unlink();fail('Media checksum did not match.',400)
+   destination.parent.mkdir(parents=True,exist_ok=True);temporary.replace(destination)
+  return {'complete':end==total,'offset':end}
+
+def apply_documents(documents, expected):
+ if not isinstance(documents,list) or any(not isinstance(d,dict) or not isinstance(d.get('group'),str) for d in documents) or len(documents)!=len({d.get('group') for d in documents}):fail('Invalid category selection.',400)
+ for doc in documents:validate_document(doc)
+ groups=[d['group'] for d in documents];tables=tables_for(groups)
+ if set(expected)!=set(groups):fail('A sync preview is required.',400)
+ with LOCK,connect_db() as db:
+  db.execute('PRAGMA foreign_keys=ON');db.execute('BEGIN IMMEDIATE');db.execute('PRAGMA defer_foreign_keys=ON')
+  try:
+   current=manifest(groups,db)
+   if any(current[g]['digest']!=expected[g] for g in groups):fail('These records changed after preview. Preview again.')
+   # A destination backup is complete before its first row changes.
+   backup_dir=PRIVATE/'backups';backup_dir.mkdir(parents=True,exist_ok=True)
+   backup=backup_dir/(datetime.now().strftime('%Y%m%d-%H%M%S')+'-'+uuid4().hex[:8]+'.db')
+   with connect_db() as source,sqlite3.connect(backup) as target:source.backup(target)
+   incoming={name:rows for doc in documents for name,rows in doc['tables'].items()}
+   for doc in documents:
+    allowed={name for dependency in DEPENDENCIES[doc['group']] for name in GROUPS[dependency][1] if name in IDENTITIES}
+    if set(doc['identities'])!=allowed:fail('Snapshot record identities are incomplete.',400)
+    for name,proofs in doc['identities'].items():
+     keys=[c.name for c in Base.metadata.tables[name].primary_key];fields=set(keys)|set(IDENTITIES[name])
+     if not isinstance(proofs,list) or any(not isinstance(p,dict) or set(p)!=fields for p in proofs):fail('Invalid record identity proof.',400)
+     destination={tuple(row[k] for k in keys):row for row in incoming.get(name,[]) } if name in incoming else {tuple(row[k] for k in keys):dict(row) for row in db.execute('SELECT * FROM "'+name+'"')}
+     for proof in proofs:
+      row=destination.get(tuple(proof[k] for k in keys))
+      if row is None or any(row[k]!=proof[k] for k in fields):fail('Related record identities differ ('+name+'). Sync those categories together or reconcile the copies first.')
+   for name,rows in incoming.items():
+    keys=[c.name for c in Base.metadata.tables[name].primary_key]
+    for row in rows:
+     where=' AND '.join('"'+key+'"=?' for key in keys)
+     existing=db.execute(f'SELECT * FROM "{name}" WHERE {where}',[row[k] for k in keys]).fetchone()
+     if existing and any(existing[k]!=row[k] for k in IDENTITIES.get(name,())):
+      fail('Record identities differ between copies ('+name+'). Reconcile them before syncing; nothing was replaced.')
+   for doc in documents:
+    for reference,info in doc['files'].items():
+     path=media_path(reference)
+     if not path.is_file() or path.stat().st_size!=info['size'] or file_hash(path)!=info['sha256']:fail('A required media file has not finished transferring.')
+   # UPSERT keeps referenced IDs stable; deletes are deferred until every new row exists.
+   for table in Base.metadata.sorted_tables:
+    name=table.name
+    if name not in incoming:continue
+    keys=[c.name for c in table.primary_key];columns=[c.name for c in table.columns]
+    quoted=','.join('"'+c+'"' for c in columns);placeholders=','.join('?' for _ in columns)
+    updates=','.join('"'+c+'"=excluded."'+c+'"' for c in columns if c not in keys)
+    conflict=','.join('"'+k+'"' for k in keys)
+    sql=f'INSERT INTO "{name}" ({quoted}) VALUES ({placeholders}) ON CONFLICT ({conflict}) '+('DO UPDATE SET '+updates if updates else 'DO NOTHING')
+    for row in incoming[name]:
+     values=[]
+     for c in columns:
+      value=row[c]
+      if isinstance(value,str) and c.endswith('_path') and value.startswith('academic-file:'):
+       value=str(media_path(value.removeprefix('academic-file:')))
+      values.append(value)
+     db.execute(sql,values)
+   for table in reversed(Base.metadata.sorted_tables):
+    if table.name not in incoming:continue
+    keys=[c.name for c in table.primary_key];keep={tuple(r[k] for k in keys) for r in incoming[table.name]}
+    for row in db.execute('SELECT '+','.join('"'+k+'"' for k in keys)+' FROM "'+table.name+'"').fetchall():
+     if tuple(row) not in keep:
+      if table.name in IDENTITIES and set(groups)!=set(GROUPS):fail('Removing master identities requires all categories in the same receiving transaction, to protect related records.')
+      db.execute('DELETE FROM "'+table.name+'" WHERE '+' AND '.join('"'+k+'"=?' for k in keys),tuple(row))
+   if 'accounts' in groups:
+    # Old sessions cannot acquire another account's identity after an import.
+    db.execute('DELETE FROM user_sessions');db.execute('DELETE FROM academic_receipts')
+    if not db.execute("SELECT 1 FROM app_users WHERE role='admin' AND is_active=1 LIMIT 1").fetchone():fail('At least one active administrator must remain.')
+   if db.execute('PRAGMA foreign_key_check').fetchone():fail('Related records are missing. Select their sync categories as well; no records were replaced.')
+   db.commit()
+   return {'ok':True,'groups':groups,'backup':backup.name,'relogin':'accounts' in groups}
+  except sqlite3.IntegrityError:
+   db.rollback();fail('The copies have conflicting record links. Reconcile them before syncing; nothing was replaced.')
+  except BaseException:
+   db.rollback();raise
+
+class Remote:
+ def __init__(self, token):
+  self.token=token;self.client=httpx.Client(trust_env=False,follow_redirects=False,timeout=75)
+ def request(self,method,path,body=None,authenticated=True):
+  if not path.startswith('/api/'):fail('Invalid academic API request.',400)
+  headers={'Origin':DESTINATION,'X-Academic-Fetch':'1','Accept':'application/json'}
+  if authenticated:headers['Authorization']='Bearer '+self.token
+  response=self.client.request(method,DESTINATION+path,json=body,headers=headers)
+  deadline=time.monotonic()+3600
+  while response.status_code==202:
+   pending=response.json()
+   if not pending.get('academic_request') or not pending.get('ticket'):break
+   if time.monotonic()>deadline:fail('The academic computer did not finish responding.',503)
+   time.sleep(.4)
+   response=self.client.get(DESTINATION+'/connection/academic-rpc.php',params={'bridge':'result','id':pending['academic_request']},headers={'X-Academic-Ticket':pending['ticket']})
+  if response.status_code>=400:
+   try:detail=response.json().get('detail','Academic connection failed.')
+   except ValueError:detail='Academic connection failed.'
+   fail(str(detail),response.status_code if response.status_code in (400,401,403,409,413,503) else 502)
+  return response.json()
+ def close(self):self.client.close()
+
+def encrypt_token(token):
+ # Windows protects the saved session for this Windows user; no password is saved.
+ import ctypes
+ from ctypes import wintypes
+ class Blob(ctypes.Structure):_fields_=[('size',wintypes.DWORD),('data',ctypes.POINTER(ctypes.c_byte))]
+ raw=token.encode();buffer=ctypes.create_string_buffer(raw);source=Blob(len(raw),ctypes.cast(buffer,ctypes.POINTER(ctypes.c_byte)));target=Blob()
+ if not ctypes.windll.crypt32.CryptProtectData(ctypes.byref(source),'Academic Studio',None,None,None,1,ctypes.byref(target)):raise ctypes.WinError()
+ try:return base64.b64encode(ctypes.string_at(target.data,target.size)).decode()
+ finally:ctypes.windll.kernel32.LocalFree(target.data)
+
+def decrypt_token(value):
+ import ctypes
+ from ctypes import wintypes
+ class Blob(ctypes.Structure):_fields_=[('size',wintypes.DWORD),('data',ctypes.POINTER(ctypes.c_byte))]
+ raw=base64.b64decode(value);buffer=ctypes.create_string_buffer(raw);source=Blob(len(raw),ctypes.cast(buffer,ctypes.POINTER(ctypes.c_byte)));target=Blob()
+ if not ctypes.windll.crypt32.CryptUnprotectData(ctypes.byref(source),None,None,None,None,1,ctypes.byref(target)):raise ctypes.WinError()
+ try:return ctypes.string_at(target.data,target.size).decode()
+ finally:ctypes.windll.kernel32.LocalFree(target.data)
+
+def remote_connection():
+ settings=read_private('connection.json')
+ if not settings:fail('Connect an academic website administrator account first.',400)
+ try:return Remote(decrypt_token(settings['token'])),settings
+ except OSError:fail('This Windows user cannot open the saved connection. Connect again.',401)
+
+def pair(username,password):
+ remote=Remote('')
+ try:
+  login=remote.request('POST','/api/auth/login',{'username':username,'password':password},False)
+  remote.token=login.get('token','')
+  if not remote.token:fail('The website did not issue a login session.',401)
+  identity=remote.request('GET','/api/academic-sync/wire/identity')
+  if identity['instance']==instance_id():fail('This is already the live academic database. Use it directly; no sync is needed.')
+  write_private('connection.json',{'token':encrypt_token(remote.token),'instance':identity['instance'],'username':username})
+  return {'connected':True,'destination':DESTINATION,'username':username}
+ finally:remote.close()
+
+def preview(groups):
+ tables_for(groups);remote,settings=remote_connection()
+ try:
+  remote_manifest=remote.request('POST','/api/academic-sync/wire/manifest',{'groups':groups})
+  if remote_manifest['instance']!=settings['instance']:fail('The destination database changed. Connect again before syncing.')
+  local=manifest(groups);base=read_private('baseline.json',{}).get(settings['instance'],{})
+  rows=[]
+  for group in groups:
+   a=local[group]['digest'];b=remote_manifest['groups'][group]['digest'];previous=base.get(group)
+   action='same' if a==b else 'push' if previous==b else 'pull' if previous==a else 'review'
+   rows.append({'group':group,'label':GROUPS[group][0],'local':local[group],'website':remote_manifest['groups'][group],'action':action})
+  plan={'id':secrets.token_urlsafe(24),'created':time.time(),'instance':settings['instance'],'rows':rows}
+  write_private('preview.json',plan);return plan
+ finally:remote.close()
+
+def transfer(source,target,document,paths=None):
+ for reference,info in document['files'].items():
+  total=info['size'];offset=0
+  while offset<total or total==0 and offset==0:
+   if source is None:
+    with paths[reference].open('rb') as stream:stream.seek(offset);data=base64.b64encode(stream.read(CHUNK)).decode()
+   else:
+    chunk=source.request('POST','/api/academic-sync/wire/read-media',{'group':document['group'],'reference':reference,'offset':offset,'digest':fingerprint(document)})
+    data=chunk['data']
+   result=receive_chunk(reference,offset,total,data) if target is None else target.request('POST','/api/academic-sync/wire/write-media',{'reference':reference,'offset':offset,'total':total,'data':data})
+   offset=result['offset']
+   if result['complete']:break
+
+def synchronize(plan_id,choices):
+ # Both targets use compare-and-swap. If one target fails, preview again to
+ # resume; the completed target is not rolled back across an unreliable link.
+ with LOCK:
+  plan=read_private('preview.json')
+  if not plan or not secrets.compare_digest(str(plan_id),plan['id']) or time.time()-plan['created']>900:fail('The preview expired. Preview again.')
+  if not isinstance(choices,dict) or set(choices)-{r['group'] for r in plan['rows']}:fail('Invalid sync choices.',400)
+  remote,settings=remote_connection()
+  try:
+   if settings['instance']!=plan['instance']:fail('The connection changed. Preview again.')
+   latest=remote.request('POST','/api/academic-sync/wire/manifest',{'groups':[r['group'] for r in plan['rows']]})
+   if latest['instance']!=settings['instance']:fail('The destination changed. Connect again.')
+   current=manifest([r['group'] for r in plan['rows']]);push=[];pull=[];expected_remote={};expected_local={}
+   for row in plan['rows']:
+    group=row['group'];action=row['action']
+    if current[group]['digest']!=row['local']['digest'] or latest['groups'][group]['digest']!=row['website']['digest']:fail('Records changed since preview. Preview again.')
+    if action=='review':action=choices.get(group)
+    if action not in ('same','push','pull'):fail('Choose which copy to use for every category marked Review.',400)
+    if action=='push':
+     document,paths=snapshot(group)
+     if fingerprint(document)!=row['local']['digest']:fail('Local records changed. Preview again.')
+     transfer(None,remote,document,paths);push.append(document);expected_remote[group]=row['website']['digest']
+    elif action=='pull':
+     document=remote.request('POST','/api/academic-sync/wire/snapshot',{'group':group})
+     if fingerprint(document)!=row['website']['digest']:fail('Website records changed. Preview again.')
+     validate_document(document);transfer(remote,None,document);pull.append(document);expected_local[group]=row['local']['digest']
+   remote_result=remote.request('POST','/api/academic-sync/wire/apply',{'documents':push,'expected':expected_remote}) if push else None
+   local_result=apply_documents(pull,expected_local) if pull else None
+   # A successful account push revokes the remote session deliberately.
+   relogin=bool(remote_result and remote_result.get('relogin')) or bool(local_result and local_result.get('relogin'))
+   if not relogin:
+    local_final=manifest([r['group'] for r in plan['rows']]);remote_final=remote.request('POST','/api/academic-sync/wire/manifest',{'groups':[r['group'] for r in plan['rows']]})['groups']
+    baseline=read_private('baseline.json',{});entry=baseline.setdefault(settings['instance'],{})
+    for group in local_final:
+     if local_final[group]['digest']==remote_final[group]['digest']:entry[group]=local_final[group]['digest']
+    write_private('baseline.json',baseline)
+   write_private('preview.json',None)
+   return {'ok':True,'pushed':[d['group'] for d in push],'pulled':[d['group'] for d in pull],'relogin':relogin}
+  finally:remote.close()

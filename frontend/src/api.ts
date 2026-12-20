@@ -100,6 +100,19 @@ export type SheetProgress = { completed: number; total: number };
 type EvaluationResult = { evaluated: number; errors: { sheet_id: number; error: string }[] };
 
 function upload<T>(path: string, body: FormData | object, onProgress: (progress: UploadProgress) => void, method: "POST" | "PUT" = "POST") {
+  // The hosted relay encapsulates multipart bodies and polls queued responses
+  // through window.fetch. XHR bypasses that transport and PHP consumes the form.
+  if (typeof location !== "undefined" && location.hostname === "academic.jeeneetprep.in") {
+    onProgress({ processing: true });
+    return fetch(path, {
+      method,
+      headers: headersFor(body),
+      body: body instanceof FormData ? body : JSON.stringify(body),
+    }).then(json<T>).then((data) => {
+      toastSuccess(path, "Task completed", data);
+      return data;
+    });
+  }
   return new Promise<T>((resolve, reject) => {
     const request = new XMLHttpRequest();
     request.upload.onprogress = ({ lengthComputable, loaded, total }) => {

@@ -219,7 +219,7 @@ export default function AnalyticsSettingsPage() {
                 {tab === "Student Report"
                   ? "Detailed peer charts and confidential notes stay off for students, including in the API."
                   : "Administrative reports can show peer response shares, batch figures and confidential notes."}
-                The question performance map is not part of either report.
+                The question performance map is not part of the student report.
               </p>
               <table className="analytics-table">
                 <thead>

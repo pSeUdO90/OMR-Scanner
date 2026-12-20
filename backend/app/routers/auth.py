@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import secrets
+import os
 from io import BytesIO
 from pathlib import Path
 from uuid import uuid4
@@ -13,7 +14,9 @@ from sqlalchemy.orm import Session
 
 from ..database import UPLOAD_DIR, get_db
 from ..academic import lock_for_change
-from ..models import AppUser, Subject, UserSession
+from ..models import AppUser, Subject, UserSession, Student
+from ..academic_models import StudentAccount
+from ..navigation_access import hidden_menus
 from ..question_bank_models import QuestionTagRequest
 from ..security import create_session, get_current_user, hash_password, require_admin, verify_password
 from ..permissions import APP_TABS, load_role_permissions, permissions_for_user, save_role_permissions
@@ -40,6 +43,7 @@ class UserIn(BaseModel):
     password: str = ""
     display_name: str = ""
     role: str = "user"
+    student_id: StrictInt | None = Field(default=None, gt=0, le=2**63 - 1)
     teacher_subject_id: StrictInt | None = Field(default=None, gt=0, le=2**63 - 1)
     is_active: bool = True
 
@@ -53,6 +57,8 @@ class UserOut(BaseModel):
     must_change_password: bool = False
     teacher_subject_id: int | None = None
     teacher_subject_name: str | None = None
+    student_id: int | None = None
+    hidden_menus: list[str] = Field(default_factory=list)
     permissions: dict[str, list[str]] = Field(default_factory=dict)
 
     model_config = {"from_attributes": True}
@@ -89,6 +95,8 @@ def _user_out(user: AppUser, db: Session) -> UserOut:
         teacher_subject_id=subject.id if subject else None,
         teacher_subject_name=subject.name if subject else None,
         permissions=permissions_for_user(user, db),
+        hidden_menus=hidden_menus(user, db),
+        student_id=(db.get(StudentAccount,user.id).student_id if db.get(StudentAccount,user.id) else None),
     )
 
 
@@ -97,6 +105,8 @@ def login(payload: LoginIn, db: Session = Depends(get_db)):
     user = db.query(AppUser).filter(AppUser.username == payload.username.strip()).one_or_none()
     if not user or not user.is_active or not verify_password(payload.password, user.password_hash):
         raise HTTPException(401, "Invalid username or password")
+    if os.environ.get("ACADEMIC_SUITE")=="1" and any(verify_password(value,user.password_hash) for value in ("admin","password")):
+        raise HTTPException(403,"This account needs a secure password before online access. Contact the administrator.")
     token = create_session(db, user)
     return {"token": token, "user": _user_out(user, db)}
 
@@ -127,8 +137,8 @@ def teaching_subjects(_: AppUser = Depends(require_admin), db: Session = Depends
 
 
 def _teacher_subject(payload: UserIn, db: Session) -> int | None:
-    if payload.role not in ("admin", "user", "teacher"):
-        raise HTTPException(400, "Role must be admin, user, or teacher")
+    if payload.role not in ("admin", "user", "teacher", "student"):
+        raise HTTPException(400, "Role must be admin, user, teacher, or student")
     if payload.role != "teacher":
         if payload.teacher_subject_id is not None:
             raise HTTPException(400, "Assign a teaching subject only to a teacher account")
@@ -136,6 +146,20 @@ def _teacher_subject(payload: UserIn, db: Session) -> int | None:
     if payload.teacher_subject_id is None or db.get(Subject, payload.teacher_subject_id) is None:
         raise HTTPException(400, "Select an existing teaching subject")
     return payload.teacher_subject_id
+
+
+def _student_link(payload: UserIn, db: Session, user_id: int):
+    link=db.get(StudentAccount,user_id)
+    if payload.role != "student":
+        if payload.student_id is not None: raise HTTPException(400,"Link a student record only to a student account")
+        if link: db.delete(link)
+        return
+    if payload.student_id is None or db.get(Student,payload.student_id) is None:
+        raise HTTPException(400,"Choose an existing student record")
+    other=db.query(StudentAccount).filter(StudentAccount.student_id==payload.student_id,StudentAccount.user_id!=user_id).first()
+    if other: raise HTTPException(409,"This student already has a login account")
+    if link: link.student_id=payload.student_id
+    else: db.add(StudentAccount(user_id=user_id,student_id=payload.student_id))
 
 
 @router.post("/users", response_model=UserOut)
@@ -154,9 +178,11 @@ def create_user(payload: UserIn, _: AppUser = Depends(require_admin), db: Sessio
         role=payload.role,
         teacher_subject_id=subject_id,
         is_active=payload.is_active,
-        must_change_password=payload.role == "teacher",
+        must_change_password=payload.role in ("teacher", "student"),
     )
     db.add(row)
+    db.flush()
+    _student_link(payload,db,row.id)
     db.commit()
     db.refresh(row)
     return _user_out(row, db)
@@ -181,15 +207,18 @@ def update_user(user_id: int, payload: UserIn, _: AppUser = Depends(require_admi
             raise HTTPException(400, "Keep at least one admin account")
     row.username = username
     row.display_name = payload.display_name.strip() or username
-    scope_changed = row.role != payload.role or row.teacher_subject_id != subject_id
+    previous_link=db.get(StudentAccount,row.id)
+    previous_student=previous_link.student_id if previous_link else None
+    _student_link(payload,db,row.id)
+    scope_changed = row.role != payload.role or row.teacher_subject_id != subject_id or previous_student != payload.student_id
     row.role = payload.role
     row.teacher_subject_id = subject_id
     row.is_active = payload.is_active
     if payload.password:
         row.password_hash = hash_password(payload.password)
-        if row.role == "teacher":
+        if row.role in ("teacher", "student"):
             row.must_change_password = True
-    if scope_changed or not row.is_active or (payload.password and row.role == "teacher"):
+    if scope_changed or not row.is_active or (payload.password and row.role in ("teacher", "student")):
         db.query(UserSession).filter(UserSession.user_id == row.id).delete()
     db.commit()
     db.refresh(row)
@@ -211,6 +240,7 @@ def delete_user(user_id: int, current: AppUser = Depends(require_admin), db: Ses
     db.query(QuestionTagRequest).filter_by(submitted_by_id=row.id).update(
         {QuestionTagRequest.submitted_by_id: None}, synchronize_session=False
     )
+    db.query(StudentAccount).filter_by(user_id=row.id).delete()
     db.delete(row)
     db.commit()
     return {"ok": True}

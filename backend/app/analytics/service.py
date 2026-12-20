@@ -30,6 +30,7 @@ from .schemas import (
     AnalyticsSnapshot,
     CohortStanding,
     HistoryPoint,
+    QuestionCell,
     ScoreScenario,
     ScoreSummary,
     StudentIdentity,
@@ -192,6 +193,14 @@ def build_snapshot(
         history_available=len(history) > 1,
         history=history if len(history) > 1 else [],
         chapters=chapters,
+        questions=[
+            QuestionCell(
+                question_no=question.question_no,
+                subject_name=question.subject_name or "Unassigned",
+                outcome=question.outcome,  # type: ignore[arg-type]
+            )
+            for question in card.questions
+        ],
         actions=actions,
         target_label=target_label,
         target_approved=target_approved,
@@ -205,7 +214,7 @@ def build_snapshot(
 
 def serialize_snapshot(snapshot: AnalyticsSnapshot, audience: Audience, settings: AnalyticsSettings | None = None) -> dict:
     if audience == "student":
-        # Detailed peer charts cannot be enabled for students; the serializer enforces that.
+        # Student preview/PDF omit raw peer charts; guidance text remains.
         return student_view(snapshot, detailed_peers=False)
     data = snapshot.model_dump(mode="json")
     cfg = settings

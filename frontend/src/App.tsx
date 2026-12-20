@@ -1,9 +1,9 @@
 import { FormEvent, ReactNode, Suspense, lazy, useState } from "react";
-import { Navigate, Route, Routes, useSearchParams } from "react-router-dom";
+import { Navigate, Route, Routes, useSearchParams, useLocation } from "react-router-dom";
 import { api } from "./api";
 import { AuthUser, useAuth } from "./auth";
 import { APP_NAME, useBrandingLogo } from "./branding";
-import WorkspaceShell, { NAV_ITEMS } from "./components/WorkspaceShell";
+import WorkspaceShell, { NAV_ITEMS, ACADEMIC_MENU_GROUPS } from "./components/WorkspaceShell";
 import { showToast } from "./components/ToastProvider";
 import Dashboard from "./pages/Dashboard";
 import Students from "./pages/Students";
@@ -24,6 +24,11 @@ import Results from "./pages/Results";
 import Settings from "./pages/Settings";
 import Users from "./pages/Users";
 import Login from "./pages/Login";
+import StudentPortal from "./pages/StudentPortal";
+import StudioWorkspace from "./pages/StudioWorkspace";
+import OmrStudioHome from "./pages/OmrStudioHome";
+import UserRoles from "./pages/UserRoles";
+import AcademicMaster from "./pages/AcademicMaster";
 
 const OldExams = lazy(() => import("./pages/OldExams"));
 const Teachers = lazy(() => import("./pages/Teachers"));
@@ -102,6 +107,7 @@ function ForcePasswordChange({ user }: { user: AuthUser }) {
 
 export default function App() {
   const { user, ready, logout } = useAuth();
+  const location = useLocation();
   const logoSrc = useBrandingLogo();
   const [profileOpen, setProfileOpen] = useState(false);
   const [currentPassword, setCurrentPassword] = useState("");
@@ -110,14 +116,16 @@ export default function App() {
   if (!ready) return <div className="login-screen"><p className="muted">Loading…</p></div>;
   if (!user) return <Login />;
   if (user.must_change_password) return <ForcePasswordChange user={user} />;
+  if(user.role === "student") return <StudentPortal/>;
   const isTeacher = user.role === "teacher";
-  const home = isTeacher ? "/question-bank" :
+  const home = isTeacher ? "/omr-studio" :
     NAV_ITEMS.find((item) => can(user, item.tab))?.to || (can(user,'evaluation')?'/exams/evaluation':'/');
   return (
     <WorkspaceShell user={user} logoSrc={logoSrc} onProfile={() => setProfileOpen(true)} onLogout={() => void logout()}>
       <Suspense fallback={<p role="status">Loading page…</p>}>
-        <Routes>
-          <Route path="/" element={can(user, "dashboard") ? <Dashboard /> : <Navigate to={home} replace />} />
+        {user.hidden_menus?.includes(ACADEMIC_MENU_GROUPS.flatMap(group=>group.items).filter(item=>location.pathname===item.to||location.pathname.startsWith(item.to+'/')).sort((a,b)=>b.to.length-a.to.length)[0]?.to||'') ? <div className="card" role="status"><h2>Menu unavailable</h2><p>This submenu is hidden for your role. Select another workspace from the sidebar.</p></div> : <Routes>
+          <Route path="/" element={can(user, "dashboard") ? <OmrStudioHome user={user}/> : <Navigate to={home} replace />} />
+          <Route path="/omr-studio" element={<OmrStudioHome user={user}/>}/>
           <Route path="/students" element={<Guard tab="students" user={user}><Students /></Guard>} />
           <Route path="/teachers" element={<Guard tab="students" user={user}><Teachers /></Guard>} />
           <Route path="/classes" element={<Guard tab="students" user={user}><Classes /></Guard>} />
@@ -144,12 +152,18 @@ export default function App() {
           <Route path="/evaluation" element={<Guard tab="evaluation" user={user}><Evaluation /></Guard>} />
           <Route path="/reports" element={<Navigate to="/analytics/reports" replace />} />
           <Route path="/analytics/*" element={<Guard tab="reports" user={user}><Analytics /></Guard>} />
+          <Route path="/settings/user-roles" element={user.role==='admin'?<UserRoles/>:<Navigate to="/" replace/>}/>
           <Route path="/settings" element={<Guard tab="settings" user={user}><Settings /></Guard>} />
           <Route path="/settings/update-history" element={<Guard tab="settings" user={user}><UpdateHistory /></Guard>} />
           <Route path="/settings/sync" element={user.role === "admin" ? <Guard tab="settings" user={user}><Sync /></Guard> : <Navigate to="/settings" replace />} />
+          <Route path="/studio/:view" element={<StudioWorkspace/>}/>
+          <Route path="/master/academic" element={<AcademicMaster/>}/>
+          <Route path="/master/:section" element={user.role==='admin'?<StudioWorkspace master/>:<Navigate to="/" replace/>}/>
+          <Route path="/accounts/students" element={<Guard tab="users" user={user}><Users accountRole="student"/></Guard>}/>
+          <Route path="/accounts/teachers" element={<Guard tab="users" user={user}><Users accountRole="teacher"/></Guard>}/>
           <Route path="/users" element={<Guard tab="users" user={user}><Users /></Guard>} />
           {isTeacher && <Route path="*" element={<Navigate to="/question-bank" replace />} />}
-        </Routes>
+        </Routes>}
       </Suspense>
       {profileOpen && (
         <div className="modal-backdrop" role="dialog" aria-modal="true">

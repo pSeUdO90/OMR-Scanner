@@ -10,17 +10,20 @@ type AppUserRow = {
   display_name: string;
   role: string;
   is_active: boolean;
+  student_id?: number | null;
   teacher_subject_id?: number | null;
   teacher_subject_name?: string | null;
 };
 
-export default function Users() {
+export default function Users({accountRole}:{accountRole?:"student"|"teacher"}) {
   const [rows, setRows] = useState<AppUserRow[]>([]);
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [displayName, setDisplayName] = useState("");
-  const [role, setRole] = useState("user");
+  const [role, setRole] = useState(accountRole??"user");
   const [subjectId, setSubjectId] = useState(0);
+  const [studentId,setStudentId]=useState(0);
+  const [students,setStudents]=useState<{id:number;name:string;roll_no:string}[]>([]);
   const [subjects, setSubjects] = useState<{ id: number; name: string }[]>([]);
   const [subjectError, setSubjectError] = useState("");
   const [editing, setEditing] = useState<AppUserRow | null>(null);
@@ -37,6 +40,7 @@ export default function Users() {
   useEffect(() => {
     void load().catch(error => setErr(error.message));
     void loadSubjects();
+    void api.get<{id:number;name:string;roll_no:string}[]>("/api/students").then(setStudents).catch(e=>setErr(e.message));
   }, []);
 
   function resetForm(row: AppUserRow | null = null) {
@@ -44,9 +48,13 @@ export default function Users() {
     setUsername(row?.username ?? "");
     setDisplayName(row?.display_name ?? "");
     setPassword("");
-    setRole(row?.role ?? "user");
+    setRole(row?.role ?? accountRole ?? "user");
     setSubjectId(row?.teacher_subject_id ?? 0);
+    setStudentId(row?.student_id??0);
   }
+
+  useEffect(()=>{resetForm();},[accountRole]);
+  const visibleRows=rows.filter(row=>accountRole?row.role===accountRole:!["student","teacher"].includes(row.role));
 
   const onSubmit = async (e: FormEvent) => {
     e.preventDefault();
@@ -59,6 +67,7 @@ export default function Users() {
         display_name: displayName,
         role,
         teacher_subject_id: role === "teacher" ? subjectId : null,
+        student_id: role === "student" ? studentId : null,
         is_active: editing?.is_active ?? true,
       };
       if (editing) await api.put(`/api/users/${editing.id}`, body);
@@ -75,7 +84,7 @@ export default function Users() {
   return (
     <>
       <PageTitle icon="users" subtitle="Create logins for GV OMR App - Designed by SID.">
-        Users
+        {accountRole==="student"?"Student accounts":accountRole==="teacher"?"Teacher accounts":"Staff and administrator accounts"}
       </PageTitle>
       {issued && (
         <div className="card">
@@ -98,12 +107,14 @@ export default function Users() {
         <label>Display Name<input value={displayName} onChange={(e) => setDisplayName(e.target.value)} /></label>
         <label>
           Role
-          <select value={role} onChange={(e) => setRole(e.target.value)}>
+          <select value={role} disabled={!!accountRole} onChange={(e) => setRole(e.target.value)}>
             <option value="user">User</option>
             <option value="admin">Admin</option>
-            <option value="teacher">Teacher — question tagging</option>
+            <option value="teacher">Teacher — question tagging and syllabus progress</option>
+            <option value="student">Student — own exams and reports</option>
           </select>
         </label>
+        {role === "student" && <label>Student record<select required value={studentId||""} onChange={e=>setStudentId(Number(e.target.value))}><option value="">Choose a student</option>{students.map(s=><option value={s.id} key={s.id}>{s.roll_no} · {s.name}</option>)}</select></label>}
         {role === "teacher" && <label>Teaching subject
           <select value={subjectId || ""} onChange={e => setSubjectId(Number(e.target.value))} required>
             <option value="">Choose a subject</option>
@@ -122,7 +133,7 @@ export default function Users() {
             <tr><th>Username</th><th>Name</th><th>Role</th><th>Status</th><th></th></tr>
           </thead>
           <tbody>
-            {rows.map((row) => (
+            {visibleRows.map((row) => (
               <tr key={row.id}>
                 <td>{row.username}</td>
                 <td>{row.display_name}</td>

@@ -1,0 +1,18 @@
+import {useEffect,useRef,useState} from 'react';
+import {useNavigate,useParams} from 'react-router-dom';
+import {useAuth} from '../auth';
+const views=['overview','syllabus','teacherdashboard','entry','collector','activity','settings'];
+const labels:Record<string,string>={overview:'Overview',syllabus:'Syllabus progress',teacherdashboard:'Teacher dashboard',entry:'Daily progress',collector:'Question mapping',activity:'Activity and submissions',settings:'Import, reports and backup',academic:'Sessions, boards and campuses',allocations:'Subject and teacher allocations',timings:'Campus timings and periods'};
+export default function StudioWorkspace({master=false}:{master?:boolean}){
+ const {refresh,user}=useAuth();
+ const [mode,setMode]=useState('admin'),[modeReady,setModeReady]=useState(false);
+ const params=useParams();const selected=master?(params.section||'academic'):(params.view||'overview');const view=master?(selected==='timings'?'settings':'master'):(views.includes(selected)?selected:'overview');const focus=master?selected:'';
+ useEffect(()=>{const receive=(event:MessageEvent)=>{if(event.origin===location.origin&&event.source===frame.current?.contentWindow&&event.data?.type==='academic-auth-required')void refresh().catch(()=>{});};window.addEventListener('message',receive);return()=>window.removeEventListener('message',receive);},[refresh]);
+ const frame=useRef<HTMLIFrameElement>(null),navigate=useNavigate();const initial=useRef('/studio-v2/index.html?embedded=1&view='+encodeURIComponent(view)+'&focus='+encodeURIComponent(focus));
+ const send=()=>frame.current?.contentWindow?.postMessage({type:'academic-studio-navigate',view,focus},location.origin);
+ useEffect(()=>{const receive=(event:MessageEvent)=>{if(event.origin!==location.origin||event.source!==frame.current?.contentWindow||event.data?.type!=='academic-studio-mode-state')return;setMode(event.data.mode==='teacher'?'teacher':'admin');setModeReady(true);};window.addEventListener('message',receive);return()=>window.removeEventListener('message',receive);},[]);
+ useEffect(()=>{send();},[view,focus]);
+ useEffect(()=>{const win=window as Window&{academicStudioBeforeNavigate?:()=>Promise<void>};win.academicStudioBeforeNavigate=async()=>{const child=frame.current?.contentWindow as (Window&{academicStudioFlush?:()=>Promise<void>})|null;await child?.academicStudioFlush?.();};return()=>{delete win.academicStudioBeforeNavigate;};},[]);
+ useEffect(()=>{const receive=(event:MessageEvent)=>{if(event.origin!==location.origin||event.source!==frame.current?.contentWindow||event.data?.type!=='academic-studio-view'||!views.includes(event.data.view))return;if(!master&&event.data.view!==selected)navigate('/studio/'+event.data.view,{replace:true});};window.addEventListener('message',receive);return()=>window.removeEventListener('message',receive);},[master,selected,navigate]);
+ return <section><div className="academic-frame-heading"><div><h2>{labels[selected]||'Syllabus Studio'}</h2><p>{master?'Shared academic master records and teaching configuration.':'Syllabus planning and daily progress in your shared workspace.'}</p></div>{!master&&(user?.role==='admin'?<div className="academic-view-switch" role="group" aria-label="Syllabus workspace view">{[['admin','Admin View'],['teacher','Teacher View']].map(([value,label])=><button type="button" key={value} aria-pressed={mode===value} disabled={!modeReady} onClick={()=>frame.current?.contentWindow?.postMessage({type:'academic-studio-mode',mode:value},location.origin)}>{label}</button>)}</div>:<span className="muted">Teacher View</span>)}</div><iframe ref={frame} title={master?'Shared academic master':'Syllabus Studio'} className="academic-studio-frame" src={initial.current} onLoad={send}/></section>;
+}

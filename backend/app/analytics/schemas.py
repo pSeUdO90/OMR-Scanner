@@ -141,6 +141,15 @@ class ChapterCell(BaseModel):
     questions: list[int] = Field(default_factory=list)
 
 
+class QuestionCell(BaseModel):
+    """One grid cell for the question performance map."""
+
+    model_config = ConfigDict(extra="forbid")
+    question_no: int
+    subject_name: str
+    outcome: Literal["right", "wrong", "blank", "invalid", "partial", "grace"]
+
+
 class HistoryPoint(BaseModel):
     model_config = ConfigDict(extra="forbid")
     exam_id: int
@@ -198,6 +207,7 @@ class AnalyticsSnapshot(BaseModel):
     history_available: bool = False
     history: list[HistoryPoint] = Field(default_factory=list)
     chapters: list[ChapterCell] = Field(default_factory=list)
+    questions: list[QuestionCell] = Field(default_factory=list)
     actions: list[ActionItem] = Field(default_factory=list)
     target_label: str = ""
     target_approved: bool = False

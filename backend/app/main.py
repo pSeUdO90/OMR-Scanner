@@ -10,7 +10,7 @@ from fastapi.middleware.trustedhost import TrustedHostMiddleware
 import re
 from pathlib import Path
 
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, Request, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
@@ -21,6 +21,7 @@ from sqlalchemy.exc import OperationalError
 from .database import Base, SessionLocal, engine
 from .routers import auth, exams, layouts, students, subjects, syllabus, question_mapping, performance, academics, exam_templates
 from .routers import question_bank, question_tagging, student_scorecards, teachers, student_reports, historical_exams, online_tagging, analytics
+from . import academic_models
 from . import analytics_models  # noqa: F401 — register Analytics 2.0 tables with Base.metadata
 from .academic import seed_existing
 from .security import user_from_token
@@ -151,7 +152,8 @@ def check_machine_license():
 async def lifespan(_app):
     check_machine_license()
     stop = threading.Event()
-    threading.Thread(target=online_tag_pull.repeat_pull,
+    if os.environ.get("ACADEMIC_SUITE") != "1":
+        threading.Thread(target=online_tag_pull.repeat_pull,
                      args=(stop, logging.getLogger(__name__)),
                      name="omr-tag-pull", daemon=True).start()
     try:
@@ -163,6 +165,11 @@ async def lifespan(_app):
 app = FastAPI(title="GV OMR App - Designed by SID", version="1.0.0", lifespan=lifespan,
     docs_url=None if hosted() else '/docs',redoc_url=None if hosted() else '/redoc',openapi_url=None if hosted() else '/openapi.json')
 
+@app.exception_handler(HTTPException)
+async def shared_error_response(request: Request, error: HTTPException):
+    return JSONResponse({"ok":False,"detail":error.detail,"error":error.detail},status_code=error.status_code,headers=error.headers)
+
+
 app.add_middleware(
     CORSMiddleware,
     allow_origins=HOSTING_SETTINGS["origins"],
@@ -173,6 +180,13 @@ app.add_middleware(
 if hosted():
     app.add_middleware(TrustedHostMiddleware,allowed_hosts=HOSTING_SETTINGS['hosts'])
 
+from .routers import student_portal, academic_studio, local_setup, navigation_roles
+from .routers import academic_sync
+app.include_router(navigation_roles.router)
+app.include_router(local_setup.router)
+app.include_router(student_portal.router)
+app.include_router(academic_studio.router)
+app.include_router(academic_sync.router)
 app.include_router(auth.router)
 app.include_router(syllabus.router)
 app.include_router(question_mapping.router)
@@ -192,7 +206,7 @@ app.include_router(question_tagging.router)
 app.include_router(student_scorecards.router)
 app.include_router(analytics.router)
 
-PUBLIC_API = {"/api/health", "/api/ready", "/api/auth/login", "/api/branding/logo", "/api/branding/version"}
+PUBLIC_API = {"/api/academic-setup/password","/api/health", "/api/ready", "/api/auth/login", "/api/branding/logo", "/api/branding/version"}
 
 # Reachable while an account still owes a password change, so the user can see
 # who they are, set a new password, and sign out. Everything else waits.
@@ -229,6 +243,8 @@ async def hosting_protection(request:Request,call_next):
 @app.middleware("http")
 async def require_api_login(request: Request, call_next):
     path = request.url.path
+    if os.environ.get("ACADEMIC_SUITE") == "1" and (path.startswith("/api/online-tagging") or (os.environ.get("ACADEMIC_DESKTOP") != "1" and path.startswith(("/api/system/update", "/api/system/restart")))):
+        return JSONResponse({"detail": "External publishing and desktop updates are unavailable in the academic suite"}, status_code=403)
     if request.method == "OPTIONS":
         return await call_next(request)
     if path.startswith("/api/") and path not in PUBLIC_API:
@@ -240,6 +256,7 @@ async def require_api_login(request: Request, call_next):
             user = user_from_token(db, token)
             must_change = bool(user.must_change_password) if user else False
             is_teacher = user is not None and user.role == "teacher"
+            is_student = user is not None and user.role == "student"
         if user is None:
             return JSONResponse({"detail": "Not authenticated"}, status_code=401)
         if must_change and path not in PASSWORD_CHANGE_API:
@@ -247,9 +264,11 @@ async def require_api_login(request: Request, call_next):
                 {"detail": "Set a new password before using the app"},
                 status_code=403,
             )
+        if is_student and path not in PASSWORD_CHANGE_API and not (path == "/api/student-portal" or path.startswith("/api/student-portal/")):
+            return JSONResponse({"detail": "Student access is limited to your own portal"}, status_code=403)
         if (is_teacher and path not in PASSWORD_CHANGE_API
                 and not any(path == prefix or path.startswith(prefix + "/") for prefix in (
-                    "/api/question-bank", "/api/question-tagging",
+                    "/api/question-bank", "/api/question-tagging", "/api/academic-studio",
                 ))):
             return JSONResponse({"detail": "Teacher accounts can only access question tagging"}, status_code=403)
     return await call_next(request)

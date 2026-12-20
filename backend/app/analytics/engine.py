@@ -68,19 +68,20 @@ def _peer_evidence(
     denominator = totals["R"] + totals["W"] + totals["L"]
     share = (100.0 * totals["R"] / denominator) if denominator else None
     suppressed = len(sheets) < settings.rules.peer_min_cohort
-    show_detail = audience == "admin" and allow(settings, "detailed_peer_charts", "admin") and not suppressed
+    # Full peer response totals stay on the snapshot for the compact PDF.
+    # student_view() strips counts for the student API JSON payload.
     band = None if share is None or suppressed else peer_correct_band(share, settings.rules.peer_bands)
     recommendation = ""
     if allow(settings, "peer_recommendations", audience):
         recommendation = peer_guidance(category=category, correct_share=None if suppressed else share, suppressed=suppressed)
     return PeerEvidence(
         peers=0 if suppressed and audience == "student" else len(sheets),
-        peer_right=totals["R"] if show_detail else 0,
-        peer_wrong=totals["W"] if show_detail else 0,
-        peer_left=totals["L"] if show_detail else 0,
-        response_denominator=denominator if show_detail else 0,
-        correct_share=share if show_detail else None,
-        band=band if show_detail else None,
+        peer_right=0 if suppressed else totals["R"],
+        peer_wrong=0 if suppressed else totals["W"],
+        peer_left=0 if suppressed else totals["L"],
+        response_denominator=0 if suppressed else denominator,
+        correct_share=None if suppressed else share,
+        band=band,
         suppressed=suppressed,
         recommendation=recommendation,
     )

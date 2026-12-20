@@ -219,7 +219,7 @@ def start(port):
     env = os.environ.copy()
     for key in ("OMR_DATA_DIR", "OMR_UPLOAD_DIR", "PYTHONHOME", "PYTHONPATH", "OMR_ADMIN_PASSWORD"):
         env.pop(key, None)
-    env.update(OMR_STORAGE_ROOT=str(data), PYTHONUTF8="1", PYTHONDONTWRITEBYTECODE="1")
+    env.update(ACADEMIC_SUITE="1", ACADEMIC_DESKTOP="1", OMR_STORAGE_ROOT=str(data), PYTHONUTF8="1", PYTHONDONTWRITEBYTECODE="1")
     log = data / "logs/main-omr.log"
     log.parent.mkdir(parents=True, exist_ok=True)
     # Explicit app-dir makes this independent of cwd and machine Python settings.

@@ -11,6 +11,7 @@ export type AuthUser = {
   teacher_subject_id?: number | null;
   teacher_subject_name?: string | null;
   permissions?: Record<string, string[]>;
+  hidden_menus?: string[];
 };
 
 type AuthContextValue = {
@@ -49,6 +50,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       })
       .finally(() => setReady(true));
   }, []);
+
+  useEffect(() => {
+    if (!user) return;
+    const update = () => { void api.get<AuthUser>("/api/auth/me").then(setUser).catch(() => {}); };
+    const timer = window.setInterval(update, 60000);
+    window.addEventListener('focus', update);
+    return () => { window.clearInterval(timer); window.removeEventListener('focus', update); };
+  }, [user?.id]);
 
   const value = useMemo<AuthContextValue>(
     () => ({
