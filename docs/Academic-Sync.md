@@ -45,3 +45,7 @@ Backups are under the receiving data folder at
 `private/academic-sync/backups/`. Restore the database with that application
 stopped; copied media originals are retained. Keep this private folder out of
 public hosting and source releases.
+
+## v2026.022 connection and transfer checks
+
+Test connection checks website availability, backend readiness and the saved administrator session. The UI receives a timeout within 20 seconds. Sync shows its phase, current category, file count and chunk bytes. Destination preflight validates all records before any file transfer. Already present media is copied locally into the verified media store instead of uploaded again. Downloads reuse an export manifest rather than rehashing the whole category for each chunk. Sync will not delete receiving login accounts: choose the copy containing them or leave Accounts unselected. Both desktop and receiver require protocol 2 (v2026.022 or later).

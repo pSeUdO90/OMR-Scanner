@@ -13,6 +13,7 @@ import json
 from pathlib import Path
 import re
 import secrets
+import shutil
 import sqlite3
 import threading
 import time
@@ -38,6 +39,9 @@ PRIVATE = STORAGE_ROOT / 'private' / 'academic-sync'
 LOCK = threading.RLock()
 CHUNK = 2 * 1024 * 1024
 MAX_FILE = 512 * 1024 * 1024
+PROTOCOL = 2
+EXPORTS = {}
+EXPORT_LOCK = threading.Lock()
 SUFFIXES = {'.png','.jpg','.jpeg','.webp','.gif','.pdf','.csv','.xlsx','.svg','.json','.txt'}
 # A reused numeric ID must never silently link another student's result/account.
 IDENTITIES = {'students':('roll_no',), 'app_users':('username',), 'subjects':('name',),
@@ -177,7 +181,7 @@ def receive_chunk(reference, offset, total, data):
    destination.parent.mkdir(parents=True,exist_ok=True);temporary.replace(destination)
   return {'complete':end==total,'offset':end}
 
-def apply_documents(documents, expected):
+def apply_documents(documents, expected, *, dry_run=False):
  if not isinstance(documents,list) or any(not isinstance(d,dict) or not isinstance(d.get('group'),str) for d in documents) or len(documents)!=len({d.get('group') for d in documents}):fail('Invalid category selection.',400)
  for doc in documents:validate_document(doc)
  groups=[d['group'] for d in documents];tables=tables_for(groups)
@@ -188,10 +192,16 @@ def apply_documents(documents, expected):
    current=manifest(groups,db)
    if any(current[g]['digest']!=expected[g] for g in groups):fail('These records changed after preview. Preview again.')
    # A destination backup is complete before its first row changes.
-   backup_dir=PRIVATE/'backups';backup_dir.mkdir(parents=True,exist_ok=True)
-   backup=backup_dir/(datetime.now().strftime('%Y%m%d-%H%M%S')+'-'+uuid4().hex[:8]+'.db')
-   with connect_db() as source,sqlite3.connect(backup) as target:source.backup(target)
+   backup=None
+   if not dry_run:
+    backup_dir=PRIVATE/'backups';backup_dir.mkdir(parents=True,exist_ok=True)
+    backup=backup_dir/(datetime.now().strftime('%Y%m%d-%H%M%S')+'-'+uuid4().hex[:8]+'.db')
+    with connect_db() as source,sqlite3.connect(backup) as target:source.backup(target)
    incoming={name:rows for doc in documents for name,rows in doc['tables'].items()}
+   if 'app_users' in incoming:
+    existing_users={row[0] for row in db.execute('SELECT id FROM app_users')}
+    if existing_users-{row['id'] for row in incoming['app_users']}:
+     fail('The receiving copy has login accounts missing from the selected source. Sync will not remove existing accounts. Choose the copy containing those accounts as the source, or leave Accounts unselected.')
    for doc in documents:
     allowed={name for dependency in DEPENDENCIES[doc['group']] for name in GROUPS[dependency][1] if name in IDENTITIES}
     if set(doc['identities'])!=allowed:fail('Snapshot record identities are incomplete.',400)
@@ -209,10 +219,11 @@ def apply_documents(documents, expected):
      existing=db.execute(f'SELECT * FROM "{name}" WHERE {where}',[row[k] for k in keys]).fetchone()
      if existing and any(existing[k]!=row[k] for k in IDENTITIES.get(name,())):
       fail('Record identities differ between copies ('+name+'). Reconcile them before syncing; nothing was replaced.')
-   for doc in documents:
-    for reference,info in doc['files'].items():
-     path=media_path(reference)
-     if not path.is_file() or path.stat().st_size!=info['size'] or file_hash(path)!=info['sha256']:fail('A required media file has not finished transferring.')
+   if not dry_run:
+    for doc in documents:
+     for reference,info in doc['files'].items():
+      path=media_path(reference)
+      if not path.is_file() or path.stat().st_size!=info['size'] or file_hash(path)!=info['sha256']:fail('A required media file has not finished transferring.')
    # UPSERT keeps referenced IDs stable; deletes are deferred until every new row exists.
    for table in Base.metadata.sorted_tables:
     name=table.name
@@ -242,6 +253,8 @@ def apply_documents(documents, expected):
     db.execute('DELETE FROM user_sessions');db.execute('DELETE FROM academic_receipts')
     if not db.execute("SELECT 1 FROM app_users WHERE role='admin' AND is_active=1 LIMIT 1").fetchone():fail('At least one active administrator must remain.')
    if db.execute('PRAGMA foreign_key_check').fetchone():fail('Related records are missing. Select their sync categories as well; no records were replaced.')
+   if dry_run:
+    db.rollback();return {'ok':True,'preflight':True,'groups':groups}
    db.commit()
    return {'ok':True,'groups':groups,'backup':backup.name,'relogin':'accounts' in groups}
   except sqlite3.IntegrityError:
@@ -252,18 +265,18 @@ def apply_documents(documents, expected):
 class Remote:
  def __init__(self, token):
   self.token=token;self.client=httpx.Client(trust_env=False,follow_redirects=False,timeout=75)
- def request(self,method,path,body=None,authenticated=True):
+ def request(self,method,path,body=None,authenticated=True,*,wait_timeout=180):
   if not path.startswith('/api/'):fail('Invalid academic API request.',400)
   headers={'Origin':DESTINATION,'X-Academic-Fetch':'1','Accept':'application/json'}
   if authenticated:headers['Authorization']='Bearer '+self.token
-  response=self.client.request(method,DESTINATION+path,json=body,headers=headers)
-  deadline=time.monotonic()+3600
+  deadline=time.monotonic()+wait_timeout
+  response=self.client.request(method,DESTINATION+path,json=body,headers=headers,timeout=min(75,wait_timeout))
   while response.status_code==202:
    pending=response.json()
    if not pending.get('academic_request') or not pending.get('ticket'):break
-   if time.monotonic()>deadline:fail('The academic computer did not finish responding.',503)
+   if time.monotonic()>deadline:fail('The academic computer did not respond within the time limit. Check the connection, then preview again; do not repeat an uncertain record replacement.',503)
    time.sleep(.4)
-   response=self.client.get(DESTINATION+'/connection/academic-rpc.php',params={'bridge':'result','id':pending['academic_request']},headers={'X-Academic-Ticket':pending['ticket']})
+   response=self.client.get(DESTINATION+'/connection/academic-rpc.php',params={'bridge':'result','id':pending['academic_request']},headers={'X-Academic-Ticket':pending['ticket']},timeout=max(.1,min(15,deadline-time.monotonic())))
   if response.status_code>=400:
    try:detail=response.json().get('detail','Academic connection failed.')
    except ValueError:detail='Academic connection failed.'
@@ -323,8 +336,80 @@ def preview(groups):
   write_private('preview.json',plan);return plan
  finally:remote.close()
 
-def transfer(source,target,document,paths=None):
- for reference,info in document['files'].items():
+def progress(phase,**details):
+ write_private('progress.json',{'phase':phase,'updated':time.time(),**details})
+
+def test_connection():
+ started=time.monotonic();result={'ok':False,'website_reachable':False,'backend_ready':False,'signed_in':False}
+ remote=Remote('')
+ try:
+  response=remote.client.get(DESTINATION+'/connection/academic-rpc.php?bridge=status',timeout=5)
+  response.raise_for_status();state=response.json();result['website_reachable']=True
+  if not state.get('online'):
+   result['message']='Website reachable. The academic backend computer is offline or reconnecting.';return result
+  result['backend_ready']=bool(remote.request('GET','/api/ready',authenticated=False,wait_timeout=6).get('ok'))
+  if not result['backend_ready']:result['message']='Website reachable, but its academic backend is not ready.';return result
+  settings=read_private('connection.json')
+  if not settings:result['message']='Website and academic backend are ready. Connect your website administrator account to enable sync.';result['ok']=True;return result
+  remote.token=decrypt_token(settings['token'])
+  identity=remote.request('GET','/api/academic-sync/wire/identity',wait_timeout=6)
+  result['signed_in']=True;result['protocol']=identity.get('protocol',1)
+  if identity['instance']!=settings['instance']:result['message']='The destination database changed. Disconnect and connect again.';return result
+  if result['protocol']<PROTOCOL:result['message']='The website receiver needs the latest Academic Studio update.';return result
+  result['ok']=True;result['message']='Website, academic backend and administrator session are ready.'
+ except HTTPException as error:result['message']=str(error.detail)
+ except (httpx.HTTPError,ValueError,OSError):result['message']='Connection test failed or timed out. Check internet access and the academic backend computer.'
+ finally:
+  remote.close();result['elapsed_ms']=round((time.monotonic()-started)*1000)
+ return result
+
+def export_snapshot(group):
+ document,paths=snapshot(group)
+ with EXPORT_LOCK:EXPORTS[group]={'digest':fingerprint(document),'paths':paths,'expires':time.monotonic()+900}
+ return document
+
+def export_media(group,digest,reference,offset):
+ with EXPORT_LOCK:entry=EXPORTS.get(group)
+ if not entry or entry['expires']<time.monotonic() or entry['digest']!=digest:
+  export_snapshot(group)
+  with EXPORT_LOCK:entry=EXPORTS[group]
+ if entry['digest']!=digest:fail('The source changed during file transfer. Preview again.')
+ path=entry['paths'].get(reference)
+ if path is None:fail('Media is not part of this category.',404)
+ if offset<0 or offset>path.stat().st_size:fail('Invalid media offset.',400)
+ with path.open('rb') as stream:stream.seek(offset);return base64.b64encode(stream.read(CHUNK)).decode()
+
+def prepare_media(documents):
+ for document in documents:validate_document(document)
+ wanted={ref:info for document in documents for ref,info in document['files'].items()};present=[];needed={}
+ for ref,info in wanted.items():
+  path=media_path(ref)
+  if path.is_file() and path.stat().st_size==info['size'] and file_hash(path)==info['sha256']:present.append(ref)
+  else:needed[ref]=info
+ if needed:
+  # Hash each existing category once, rather than once per network chunk.
+  available={}
+  for group in GROUPS:
+   try:_,paths=snapshot(group)
+   except HTTPException:continue
+   available.update({ref:path for ref,path in paths.items() if ref in needed})
+  for ref,info in needed.items():
+   source=available.get(ref)
+   if source is None:continue
+   target=media_path(ref);target.parent.mkdir(parents=True,exist_ok=True)
+   temporary=target.with_name(target.name+'.'+uuid4().hex+'.tmp')
+   try:
+    shutil.copyfile(source,temporary)
+    if temporary.stat().st_size!=info['size'] or file_hash(temporary)!=info['sha256']:fail('Existing media changed. Preview again.')
+    temporary.replace(target);present.append(ref)
+   finally:temporary.unlink(missing_ok=True)
+ return {'present':present,'missing':len(wanted)-len(present)}
+
+def transfer(source,target,document,paths=None,present=None):
+ present=set(present or [])
+ for index,(reference,info) in enumerate(document['files'].items(),1):
+  progress('Transferring files',group=GROUPS[document['group']][0],file=index,files=len(document['files']),skipped=len(present))
+  if reference in present:continue
   total=info['size'];offset=0
   while offset<total or total==0 and offset==0:
    if source is None:
@@ -332,23 +417,27 @@ def transfer(source,target,document,paths=None):
    else:
     chunk=source.request('POST','/api/academic-sync/wire/read-media',{'group':document['group'],'reference':reference,'offset':offset,'digest':fingerprint(document)})
     data=chunk['data']
-   result=receive_chunk(reference,offset,total,data) if target is None else target.request('POST','/api/academic-sync/wire/write-media',{'reference':reference,'offset':offset,'total':total,'data':data})
+   result=receive_chunk(reference,offset,total,data) if target is None else target.request('POST','/api/academic-sync/wire/write-media',{'reference':reference,'offset':offset,'total':total,'data':data,'protocol':PROTOCOL})
    offset=result['offset']
+   progress('Transferring files',group=GROUPS[document['group']][0],file=index,files=len(document['files']),bytes=offset,total_bytes=total)
    if result['complete']:break
 
 def synchronize(plan_id,choices):
- # Both targets use compare-and-swap. If one target fails, preview again to
- # resume; the completed target is not rolled back across an unreliable link.
+ # Validate the entire receiving transaction before uploading any media.
  with LOCK:
   plan=read_private('preview.json')
   if not plan or not secrets.compare_digest(str(plan_id),plan['id']) or time.time()-plan['created']>900:fail('The preview expired. Preview again.')
   if not isinstance(choices,dict) or set(choices)-{r['group'] for r in plan['rows']}:fail('Invalid sync choices.',400)
   remote,settings=remote_connection()
   try:
-   if settings['instance']!=plan['instance']:fail('The connection changed. Preview again.')
-   latest=remote.request('POST','/api/academic-sync/wire/manifest',{'groups':[r['group'] for r in plan['rows']]})
+   progress('Checking destination')
+   identity=remote.request('GET','/api/academic-sync/wire/identity',wait_timeout=20)
+   if identity.get('protocol',1)<PROTOCOL:fail('Update the academic website receiver before syncing.')
+   if settings['instance']!=plan['instance'] or identity['instance']!=settings['instance']:fail('The connection changed. Preview again.')
+   groups=[r['group'] for r in plan['rows']]
+   latest=remote.request('POST','/api/academic-sync/wire/manifest',{'groups':groups})
    if latest['instance']!=settings['instance']:fail('The destination changed. Connect again.')
-   current=manifest([r['group'] for r in plan['rows']]);push=[];pull=[];expected_remote={};expected_local={}
+   current=manifest(groups);push=[];pull=[];paths_by_group={};expected_remote={};expected_local={}
    for row in plan['rows']:
     group=row['group'];action=row['action']
     if current[group]['digest']!=row['local']['digest'] or latest['groups'][group]['digest']!=row['website']['digest']:fail('Records changed since preview. Preview again.')
@@ -357,21 +446,33 @@ def synchronize(plan_id,choices):
     if action=='push':
      document,paths=snapshot(group)
      if fingerprint(document)!=row['local']['digest']:fail('Local records changed. Preview again.')
-     transfer(None,remote,document,paths);push.append(document);expected_remote[group]=row['website']['digest']
+     push.append(document);paths_by_group[group]=paths;expected_remote[group]=row['website']['digest']
     elif action=='pull':
      document=remote.request('POST','/api/academic-sync/wire/snapshot',{'group':group})
      if fingerprint(document)!=row['website']['digest']:fail('Website records changed. Preview again.')
-     validate_document(document);transfer(remote,None,document);pull.append(document);expected_local[group]=row['local']['digest']
-   remote_result=remote.request('POST','/api/academic-sync/wire/apply',{'documents':push,'expected':expected_remote}) if push else None
+     validate_document(document);pull.append(document);expected_local[group]=row['local']['digest']
+   progress('Validating records before file transfer')
+   if push:remote.request('POST','/api/academic-sync/wire/preflight',{'documents':push,'expected':expected_remote})
+   if pull:apply_documents(pull,expected_local,dry_run=True)
+   progress('Finding files already present')
+   remote_present=remote.request('POST','/api/academic-sync/wire/prepare-media',{'documents':push})['present'] if push else []
+   local_present=prepare_media(pull)['present'] if pull else []
+   for document in push:transfer(None,remote,document,paths_by_group[document['group']],remote_present)
+   for document in pull:transfer(remote,None,document,present=local_present)
+   progress('Backing up and applying reviewed records')
+   remote_result=remote.request('POST','/api/academic-sync/wire/apply',{'documents':push,'expected':expected_remote,'protocol':PROTOCOL}) if push else None
    local_result=apply_documents(pull,expected_local) if pull else None
-   # A successful account push revokes the remote session deliberately.
    relogin=bool(remote_result and remote_result.get('relogin')) or bool(local_result and local_result.get('relogin'))
    if not relogin:
-    local_final=manifest([r['group'] for r in plan['rows']]);remote_final=remote.request('POST','/api/academic-sync/wire/manifest',{'groups':[r['group'] for r in plan['rows']]})['groups']
+    progress('Verifying synchronized versions')
+    local_final=manifest(groups);remote_final=remote.request('POST','/api/academic-sync/wire/manifest',{'groups':groups})['groups']
     baseline=read_private('baseline.json',{});entry=baseline.setdefault(settings['instance'],{})
     for group in local_final:
      if local_final[group]['digest']==remote_final[group]['digest']:entry[group]=local_final[group]['digest']
     write_private('baseline.json',baseline)
-   write_private('preview.json',None)
+   write_private('preview.json',None);progress('Completed',complete=True)
    return {'ok':True,'pushed':[d['group'] for d in push],'pulled':[d['group'] for d in pull],'relogin':relogin}
+  except BaseException as error:
+   progress('Stopped',complete=True,error=str(error.detail) if isinstance(error,HTTPException) else 'Connection or transfer failed. Test connection and preview again before retrying.')
+   raise
   finally:remote.close()

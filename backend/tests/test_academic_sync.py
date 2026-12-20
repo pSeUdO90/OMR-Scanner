@@ -18,6 +18,7 @@ from app.main import app
 
 @pytest.fixture
 def copies(tmp_path,monkeypatch):
+ monkeypatch.setattr(sync,'EXPORTS',{})
  roots={}
  for name in ('local','website'):
   root=tmp_path/name;(root/'database').mkdir(parents=True);(root/'uploads').mkdir()
@@ -130,11 +131,14 @@ def test_sync_wire_endpoints_require_an_administrator():
 def test_actual_two_way_sync_uses_baseline_and_stops_conflicts(copies,monkeypatch):
  class Website:
   def close(self):pass
-  def request(self,method,path,body=None):
+  def request(self,method,path,body=None,**kwargs):
    with copies('website'):
+    if path.endswith('/identity'):return {'instance':sync.instance_id(),'protocol':sync.PROTOCOL}
     if path.endswith('/manifest'):return {'instance':sync.instance_id(),'groups':sync.manifest(body['groups'])}
     if path.endswith('/snapshot'):return sync.snapshot(body['group'])[0]
     if path.endswith('/apply'):return sync.apply_documents(body['documents'],body['expected'])
+    if path.endswith('/preflight'):return sync.apply_documents(body['documents'],body['expected'],dry_run=True)
+    if path.endswith('/prepare-media'):return sync.prepare_media(body['documents'])
     raise AssertionError(path)
  with copies('website'):identity=sync.instance_id()
  with copies('local'):

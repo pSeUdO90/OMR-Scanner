@@ -1,6 +1,6 @@
 {
   "product": "OMR Software",
   "display_name": "GV OMR App - Designed by SID",
-  "version": "2026.021",
-  "features": "Combined Academic Studio desktop: full OMR and Syllabus with one login, shared masters, linked accounts and private student access. Settings > Data sync connects to academic.jeeneetprep.in with selectable categories, two-way category synchronization, conflict review, destination backups and verified media transfers. Existing local data and machine settings are preserved. Website data and credentials are not included. Legacy OMR website publishing is disabled."
+  "version": "2026.022",
+  "features": "Sync improvements: Test connection checks website, academic backend and administrator session with a 20-second UI deadline. Live sync phase/file/byte progress. Record preflight before uploads; reuse verified existing media instead of uploading it again. Cached export manifests avoid rehashing every file per chunk. Existing login accounts cannot be removed by sync. Update both desktop and academic receiver for this protocol. Existing local data and machine settings are preserved."
 }
