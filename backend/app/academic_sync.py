@@ -198,6 +198,9 @@ def apply_documents(documents, expected, *, dry_run=False):
     backup=backup_dir/(datetime.now().strftime('%Y%m%d-%H%M%S')+'-'+uuid4().hex[:8]+'.db')
     with connect_db() as source,sqlite3.connect(backup) as target:source.backup(target)
    incoming={name:rows for doc in documents for name,rows in doc['tables'].items()}
+   catalog_roots={'omr_layouts','exams','exam_templates'} if 'exams' in groups else set()
+   incoming_exam_ids={row['id'] for row in incoming.get('exams',[])}
+   retained_catalog={name:len({row[0] for row in db.execute('SELECT id FROM "'+name+'"')}-{row['id'] for row in incoming[name]}) for name in catalog_roots}
    if 'app_users' in incoming:
     existing_users={row[0] for row in db.execute('SELECT id FROM app_users')}
     if existing_users-{row['id'] for row in incoming['app_users']}:
@@ -205,9 +208,16 @@ def apply_documents(documents, expected, *, dry_run=False):
    for doc in documents:
     allowed={name for dependency in DEPENDENCIES[doc['group']] for name in GROUPS[dependency][1] if name in IDENTITIES}
     if set(doc['identities'])!=allowed:fail('Snapshot record identities are incomplete.',400)
+    from .sync_exam_dependencies import scope_exam_dependencies
+    required=scope_exam_dependencies(doc,incoming,db,fail)
     for name,proofs in doc['identities'].items():
      keys=[c.name for c in Base.metadata.tables[name].primary_key];fields=set(keys)|set(IDENTITIES[name])
      if not isinstance(proofs,list) or any(not isinstance(p,dict) or set(p)!=fields for p in proofs):fail('Invalid record identity proof.',400)
+     if required is not None:
+      needed=required.get(name,set())
+      provided={tuple(proof[k] for k in keys) for proof in proofs}
+      if not needed<=provided:fail('An incoming exam is missing identity proof for a referenced '+name+' record. Include its related category in the sync.')
+      proofs=[proof for proof in proofs if tuple(proof[k] for k in keys) in needed]
      destination={tuple(row[k] for k in keys):row for row in incoming.get(name,[]) } if name in incoming else {tuple(row[k] for k in keys):dict(row) for row in db.execute('SELECT * FROM "'+name+'"')}
      for proof in proofs:
       row=destination.get(tuple(proof[k] for k in keys))
@@ -217,6 +227,8 @@ def apply_documents(documents, expected, *, dry_run=False):
     for row in rows:
      where=' AND '.join('"'+key+'"=?' for key in keys)
      existing=db.execute(f'SELECT * FROM "{name}" WHERE {where}',[row[k] for k in keys]).fetchone()
+     if existing and 'exams' in groups and name in GROUPS['exams'][1] and 'exam_id' in row and existing['exam_id']!=row['exam_id'] and existing['exam_id'] not in incoming_exam_ids:
+      fail('An incoming catalog row conflicts with a website-only exam. Reconcile that row before syncing; no records were replaced.')
      if existing and any(existing[k]!=row[k] for k in IDENTITIES.get(name,())):
       fail('Record identities differ between copies ('+name+'). Reconcile them before syncing; nothing was replaced.')
    if not dry_run:
@@ -243,20 +255,24 @@ def apply_documents(documents, expected, *, dry_run=False):
      db.execute(sql,values)
    for table in reversed(Base.metadata.sorted_tables):
     if table.name not in incoming:continue
+    if table.name in catalog_roots:continue
     keys=[c.name for c in table.primary_key];keep={tuple(r[k] for k in keys) for r in incoming[table.name]}
-    for row in db.execute('SELECT '+','.join('"'+k+'"' for k in keys)+' FROM "'+table.name+'"').fetchall():
-     if tuple(row) not in keep:
+    for row in db.execute('SELECT * FROM "'+table.name+'"').fetchall():
+     if 'exams' in groups and table.name in GROUPS['exams'][1] and 'exam_id' in row.keys() and row['exam_id'] not in incoming_exam_ids:continue
+     row_key=tuple(row[k] for k in keys)
+     if row_key not in keep:
       if table.name in IDENTITIES and set(groups)!=set(GROUPS):fail('Removing master identities requires all categories in the same receiving transaction, to protect related records.')
-      db.execute('DELETE FROM "'+table.name+'" WHERE '+' AND '.join('"'+k+'"=?' for k in keys),tuple(row))
+      db.execute('DELETE FROM "'+table.name+'" WHERE '+' AND '.join('"'+k+'"=?' for k in keys),row_key)
    if 'accounts' in groups:
     # Old sessions cannot acquire another account's identity after an import.
     db.execute('DELETE FROM user_sessions');db.execute('DELETE FROM academic_receipts')
     if not db.execute("SELECT 1 FROM app_users WHERE role='admin' AND is_active=1 LIMIT 1").fetchone():fail('At least one active administrator must remain.')
    if db.execute('PRAGMA foreign_key_check').fetchone():fail('Related records are missing. Select their sync categories as well; no records were replaced.')
    if dry_run:
-    db.rollback();return {'ok':True,'preflight':True,'groups':groups}
+    db.rollback();return {'ok':True,'preflight':True,'groups':groups,'retained_catalog':retained_catalog}
+   catalog_version=manifest(['exams'],db)['exams']['digest'] if 'exams' in groups else None
    db.commit()
-   return {'ok':True,'groups':groups,'backup':backup.name,'relogin':'accounts' in groups}
+   return {'ok':True,'groups':groups,'backup':backup.name,'relogin':'accounts' in groups,'catalog_version':catalog_version,'retained_catalog':retained_catalog}
   except sqlite3.IntegrityError:
    db.rollback();fail('The copies have conflicting record links. Reconcile them before syncing; nothing was replaced.')
   except BaseException:
@@ -264,9 +280,11 @@ def apply_documents(documents, expected, *, dry_run=False):
 
 class Remote:
  def __init__(self, token):
-  self.token=token;self.client=httpx.Client(trust_env=False,follow_redirects=False,timeout=75)
+  self.token=token;self.operation_id=None;self.client=httpx.Client(trust_env=False,follow_redirects=False,timeout=75)
  def request(self,method,path,body=None,authenticated=True,*,wait_timeout=180):
   if not path.startswith('/api/'):fail('Invalid academic API request.',400)
+  if self.operation_id and isinstance(body,dict) and path.startswith('/api/academic-sync/wire/') and not path.endswith('/operation'):
+   body={**body,'operation_id':self.operation_id}
   headers={'Origin':DESTINATION,'X-Academic-Fetch':'1','Accept':'application/json'}
   if authenticated:headers['Authorization']='Bearer '+self.token
   deadline=time.monotonic()+wait_timeout
@@ -330,7 +348,9 @@ def preview(groups):
   rows=[]
   for group in groups:
    a=local[group]['digest'];b=remote_manifest['groups'][group]['digest'];previous=base.get(group)
-   action='same' if a==b else 'push' if previous==b else 'pull' if previous==a else 'review'
+   old_local=previous.get('local') if isinstance(previous,dict) else previous
+   old_website=previous.get('website') if isinstance(previous,dict) else previous
+   action='same' if a==b or (group=='exams' and a==old_local and b==old_website) else 'push' if old_website==b else 'pull' if old_local==a else 'review'
    rows.append({'group':group,'label':GROUPS[group][0],'local':local[group],'website':remote_manifest['groups'][group],'action':action})
   plan={'id':secrets.token_urlsafe(24),'created':time.time(),'instance':settings['instance'],'rows':rows}
   write_private('preview.json',plan);return plan
@@ -406,7 +426,7 @@ def prepare_media(documents):
  return {'present':present,'missing':len(wanted)-len(present)}
 
 def transfer(source,target,document,paths=None,present=None):
- present=set(present or [])
+ present=present if isinstance(present,set) else set(present or [])
  for index,(reference,info) in enumerate(document['files'].items(),1):
   progress('Transferring files',group=GROUPS[document['group']][0],file=index,files=len(document['files']),skipped=len(present))
   if reference in present:continue
@@ -421,6 +441,7 @@ def transfer(source,target,document,paths=None,present=None):
    offset=result['offset']
    progress('Transferring files',group=GROUPS[document['group']][0],file=index,files=len(document['files']),bytes=offset,total_bytes=total)
    if result['complete']:break
+  present.add(reference)
 
 def synchronize(plan_id,choices):
  # Validate the entire receiving transaction before uploading any media.
@@ -437,12 +458,13 @@ def synchronize(plan_id,choices):
    groups=[r['group'] for r in plan['rows']]
    latest=remote.request('POST','/api/academic-sync/wire/manifest',{'groups':groups})
    if latest['instance']!=settings['instance']:fail('The destination changed. Connect again.')
-   current=manifest(groups);push=[];pull=[];paths_by_group={};expected_remote={};expected_local={}
+   current=manifest(groups);push=[];pull=[];paths_by_group={};expected_remote={};expected_local={};directions={}
    for row in plan['rows']:
     group=row['group'];action=row['action']
     if current[group]['digest']!=row['local']['digest'] or latest['groups'][group]['digest']!=row['website']['digest']:fail('Records changed since preview. Preview again.')
     if action=='review':action=choices.get(group)
     if action not in ('same','push','pull'):fail('Choose which copy to use for every category marked Review.',400)
+    directions[group]=action
     if action=='push':
      document,paths=snapshot(group)
      if fingerprint(document)!=row['local']['digest']:fail('Local records changed. Preview again.')
@@ -451,12 +473,16 @@ def synchronize(plan_id,choices):
      document=remote.request('POST','/api/academic-sync/wire/snapshot',{'group':group})
      if fingerprint(document)!=row['website']['digest']:fail('Website records changed. Preview again.')
      validate_document(document);pull.append(document);expected_local[group]=row['local']['digest']
+   documents_by_group={document['group']:document for document in push+pull}
+   operation_groups=[{'id':row['group'],'direction':directions[row['group']],'records':(row['website'] if directions[row['group']]=='pull' else row['local'])['records'],'files':documents_by_group.get(row['group'],{}).get('files',{})} for row in plan['rows']]
+   remote.operation_id=remote.request('POST','/api/academic-sync/wire/operation',{'groups':operation_groups})['operation_id']
    progress('Validating records before file transfer')
    if push:remote.request('POST','/api/academic-sync/wire/preflight',{'documents':push,'expected':expected_remote})
    if pull:apply_documents(pull,expected_local,dry_run=True)
    progress('Finding files already present')
-   remote_present=remote.request('POST','/api/academic-sync/wire/prepare-media',{'documents':push})['present'] if push else []
-   local_present=prepare_media(pull)['present'] if pull else []
+   remote_present=set(remote.request('POST','/api/academic-sync/wire/prepare-media',{'documents':push})['present']) if push else set()
+   local_present=set(prepare_media(pull)['present']) if pull else set()
+   if pull:remote.request('POST','/api/academic-sync/wire/operation-status',{'phase':'Local files checked','present':list(local_present),'direction':'pull'})
    for document in push:transfer(None,remote,document,paths_by_group[document['group']],remote_present)
    for document in pull:transfer(remote,None,document,present=local_present)
    progress('Backing up and applying reviewed records')
@@ -469,10 +495,21 @@ def synchronize(plan_id,choices):
     baseline=read_private('baseline.json',{});entry=baseline.setdefault(settings['instance'],{})
     for group in local_final:
      if local_final[group]['digest']==remote_final[group]['digest']:entry[group]=local_final[group]['digest']
+     elif group=='exams':
+      row=next(r for r in plan['rows'] if r['group']==group);direction=directions[group]
+      expected_a=local_result.get('catalog_version') if direction=='pull' and local_result else row['local']['digest']
+      expected_b=remote_result.get('catalog_version') if direction=='push' and remote_result else row['website']['digest']
+      if local_final[group]['digest']==expected_a and remote_final[group]['digest']==expected_b:entry[group]={'local':expected_a,'website':expected_b}
     write_private('baseline.json',baseline)
    write_private('preview.json',None);progress('Completed',complete=True)
+   try:remote.request('POST','/api/academic-sync/wire/operation-status',{'phase':'Completed' if not relogin else 'Completed; sign in again','complete':True},wait_timeout=5)
+   except Exception:pass
    return {'ok':True,'pushed':[d['group'] for d in push],'pulled':[d['group'] for d in pull],'relogin':relogin}
   except BaseException as error:
-   progress('Stopped',complete=True,error=str(error.detail) if isinstance(error,HTTPException) else 'Connection or transfer failed. Test connection and preview again before retrying.')
+   message=str(error.detail) if isinstance(error,HTTPException) else 'Connection or transfer failed. Test connection and preview again before retrying.'
+   progress('Stopped',complete=True,error=message)
+   if getattr(remote,'operation_id',None):
+    try:remote.request('POST','/api/academic-sync/wire/operation-status',{'phase':'Stopped','complete':True,'error':message[:800]},wait_timeout=5)
+    except Exception:pass
    raise
   finally:remote.close()

@@ -30,6 +30,7 @@ import OmrStudioHome from "./pages/OmrStudioHome";
 import UserRoles from "./pages/UserRoles";
 import AcademicMaster from "./pages/AcademicMaster";
 
+const FactoryReset = lazy(() => import('./pages/FactoryReset'));
 const OldExams = lazy(() => import("./pages/OldExams"));
 const Teachers = lazy(() => import("./pages/Teachers"));
 const QuestionBank = lazy(() => import("./pages/QuestionBank"));
@@ -152,6 +153,7 @@ export default function App() {
           <Route path="/evaluation" element={<Guard tab="evaluation" user={user}><Evaluation /></Guard>} />
           <Route path="/reports" element={<Navigate to="/analytics/reports" replace />} />
           <Route path="/analytics/*" element={<Guard tab="reports" user={user}><Analytics /></Guard>} />
+          <Route path="/settings/factory-reset" element={user.role==='admin'?<FactoryReset/>:<Navigate to="/" replace/>}/>
           <Route path="/settings/user-roles" element={user.role==='admin'?<UserRoles/>:<Navigate to="/" replace/>}/>
           <Route path="/settings" element={<Guard tab="settings" user={user}><Settings /></Guard>} />
           <Route path="/settings/update-history" element={<Guard tab="settings" user={user}><UpdateHistory /></Guard>} />

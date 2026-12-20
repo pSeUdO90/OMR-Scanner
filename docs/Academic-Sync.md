@@ -49,3 +49,27 @@ public hosting and source releases.
 ## v2026.022 connection and transfer checks
 
 Test connection checks website availability, backend readiness and the saved administrator session. The UI receives a timeout within 20 seconds. Sync shows its phase, current category, file count and chunk bytes. Destination preflight validates all records before any file transfer. Already present media is copied locally into the verified media store instead of uploaded again. Downloads reuse an export manifest rather than rehashing the whole category for each chunk. Sync will not delete receiving login accounts: choose the copy containing them or leave Accounts unselected. Both desktop and receiver require protocol 2 (v2026.022 or later).
+
+
+## v2026.023 website reset and office upload
+
+On academic.jeeneetprep.in, the owner administrator can open Settings > Factory reset.
+Choose individual categories or Select all data, then Preview selected reset. Include any
+required dependent categories and preview again. Send owner email code, enter the six-digit
+code within five minutes, type RESET ACADEMIC WEBSITE, and confirm. A complete private
+backup must pass database and file verification first. The owner administrator is retained;
+all website sessions are revoked. Desktop data and omr.jeeneetprep.in are outside this reset.
+Unreferenced uploads remain private, so this is not secure file erasure.
+
+After signing in again, use the OFFICE computer's v2026.023 app, Settings > Data sync.
+Test connection, connect to the academic administrator, and choose Update all categories.
+Review every direction as Computer > website. Apply only after confirming that the office
+copy has the desired records. Accounts copies password hashes and roles from the source,
+including administrator credentials, and requires signing in again with those credentials.
+Do not use another computer's older data copy as the source. Keep both PCs awake and online.
+
+Website Settings > Data sync shows category progress for operations belonging to the same
+administrator account. An interruption shows the last received update; preview again before
+repeating an uncertain transfer. Only referenced student identities are checked for exam
+catalog imports. Receiving-only exams, templates and layouts are retained during ordinary
+catalog sync; a deliberate website reset removes them first.

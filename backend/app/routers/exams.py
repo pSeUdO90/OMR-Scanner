@@ -111,7 +111,7 @@ def validate_custom_test_id(db: Session, value: str, layout: OmrLayout, *, exam:
         grid = config.get("test_id") or {}
         sizes = [int(grid["cols"])] if grid.get("cols") else []
     if sizes and len(value) > min(sizes):
-        raise HTTPException(400, f"The selected layoutâ€™s Test ID block has only {min(sizes)} columns.")
+        raise HTTPException(400, f"The selected layout’s Test ID block has only {min(sizes)} columns.")
     # Treat equivalent zero-padded IDs as duplicates, but keep the entered text.
     existing = db.query(Exam.test_id)
     if exam is not None:

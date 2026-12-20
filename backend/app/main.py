@@ -186,6 +186,8 @@ app.include_router(navigation_roles.router)
 app.include_router(local_setup.router)
 app.include_router(student_portal.router)
 app.include_router(academic_studio.router)
+from .routers import factory_reset
+app.include_router(factory_reset.router)
 app.include_router(academic_sync.router)
 app.include_router(auth.router)
 app.include_router(syllabus.router)
@@ -271,6 +273,13 @@ async def require_api_login(request: Request, call_next):
                     "/api/question-bank", "/api/question-tagging", "/api/academic-studio",
                 ))):
             return JSONResponse({"detail": "Teacher accounts can only access question tagging"}, status_code=403)
+    if path.startswith('/api/') and request.method in {'POST','PUT','PATCH','DELETE'} and not path.startswith('/api/factory-reset/'):
+        from . import factory_reset
+        try:
+            with factory_reset.write_request():
+                return await call_next(request)
+        except HTTPException as error:
+            return JSONResponse({'detail':error.detail},status_code=error.status_code)
     return await call_next(request)
 
 

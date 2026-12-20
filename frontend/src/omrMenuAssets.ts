@@ -99,6 +99,7 @@ export const OMR_MENU_ASSETS:Record<string,{file:string;glyph:string;color:strin
     "glyph": "history",
     "color": "#d5b89b"
   },
+  "/settings/factory-reset": {"file": "settings.png", "glyph": "settings", "color": "#f3b77d"},
   "/settings/user-roles": {
     "file": "user-roles.png",
     "glyph": "lock",

@@ -133,6 +133,8 @@ def test_actual_two_way_sync_uses_baseline_and_stops_conflicts(copies,monkeypatc
   def close(self):pass
   def request(self,method,path,body=None,**kwargs):
    with copies('website'):
+    if path.endswith('/operation'):return {'operation_id':'0'*32}
+    if path.endswith('/operation-status'):return {'ok':True}
     if path.endswith('/identity'):return {'instance':sync.instance_id(),'protocol':sync.PROTOCOL}
     if path.endswith('/manifest'):return {'instance':sync.instance_id(),'groups':sync.manifest(body['groups'])}
     if path.endswith('/snapshot'):return sync.snapshot(body['group'])[0]

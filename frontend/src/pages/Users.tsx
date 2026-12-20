@@ -30,6 +30,8 @@ export default function Users({accountRole}:{accountRole?:"student"|"teacher"}) 
   const [saving, setSaving] = useState(false);
   const [err, setErr] = useState("");
   const [issued, setIssued] = useState<{ username: string; password: string } | null>(null);
+  const [selected,setSelected]=useState<number[]>([]);
+  const [deletionNotice,setDeletionNotice]=useState('');
   const confirm = useConfirm();
   const load = () => api.get<AppUserRow[]>("/api/users").then(setRows);
   function loadSubjects() {
@@ -53,8 +55,15 @@ export default function Users({accountRole}:{accountRole?:"student"|"teacher"}) 
     setStudentId(row?.student_id??0);
   }
 
-  useEffect(()=>{resetForm();},[accountRole]);
+  useEffect(()=>{resetForm();setSelected([]);},[accountRole]);
   const visibleRows=rows.filter(row=>accountRole?row.role===accountRole:!["student","teacher"].includes(row.role));
+  const selectedVisible=selected.filter(id=>visibleRows.some(row=>row.id===id));
+  const bulkDelete=async()=>{
+    const ids=[...selectedVisible];if(!ids.length||saving)return;
+    const ok=await confirm({title:`Delete ${ids.length} student login account${ids.length===1?'':'s'}?`,message:`This revokes login access and removes the selected account links. Student master records, exams and results are retained. A private backup is saved before deletion. Selected usernames: ${visibleRows.filter(row=>ids.includes(row.id)).map(row=>row.username).slice(0,12).join(', ')}${ids.length>12?'…':''}`,confirmLabel:`Delete ${ids.length} accounts`});
+    if(!ok)return;setSaving(true);setErr('');setDeletionNotice('');
+    try{const result=await api.post<{deleted:number}>('/api/users/bulk-delete-students',{user_ids:ids});setSelected([]);if(editing&&ids.includes(editing.id))resetForm();await load();setDeletionNotice(`${result.deleted} login accounts deleted. Student records, exams and results were retained.`);}catch(error){setErr(error instanceof Error?error.message:'Could not delete selected accounts.');}finally{setSaving(false);}
+  };
 
   const onSubmit = async (e: FormEvent) => {
     e.preventDefault();
@@ -127,14 +136,17 @@ export default function Users({accountRole}:{accountRole?:"student"|"teacher"}) 
         {editing && <button type="button" className="secondary" disabled={saving} onClick={() => resetForm()}>Cancel</button>}
       </form>
       {err && <p className="error">{err}</p>}
+      {deletionNotice&&<p role="status">{deletionNotice}</p>}
       <div className="card">
+        {accountRole==='student'&&<div className="row-actions" style={{marginBottom:16}}><label className="inline-check"><input type="checkbox" aria-label="Select all student accounts" disabled={saving||!visibleRows.length} checked={!!visibleRows.length&&selectedVisible.length===visibleRows.length} onChange={e=>setSelected(e.target.checked?visibleRows.map(row=>row.id):[])}/>Select all</label><span>{selectedVisible.length} selected</span><button type="button" className="danger" disabled={saving||!selectedVisible.length} onClick={()=>void bulkDelete()}>Delete selected accounts</button><button type="button" className="secondary" disabled={saving||!selectedVisible.length} onClick={()=>setSelected([])}>Clear selection</button></div>}
         <table>
           <thead>
-            <tr><th>Username</th><th>Name</th><th>Role</th><th>Status</th><th></th></tr>
+            <tr>{accountRole==='student'&&<th>Select</th>}<th>Username</th><th>Name</th><th>Role</th><th>Status</th><th></th></tr>
           </thead>
           <tbody>
             {visibleRows.map((row) => (
               <tr key={row.id}>
+                {accountRole==='student'&&<td><input type="checkbox" aria-label={`Select account ${row.username}`} disabled={saving} checked={selectedVisible.includes(row.id)} onChange={e=>setSelected(e.target.checked?[...selected,row.id]:selected.filter(id=>id!==row.id))}/></td>}
                 <td>{row.username}</td>
                 <td>{row.display_name}</td>
                 <td>{row.role === "teacher" ? `Teacher · ${row.teacher_subject_name ?? "No subject assigned"}` : row.role}</td>

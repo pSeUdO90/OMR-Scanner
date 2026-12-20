@@ -6,6 +6,8 @@ import asyncio
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 from .. import academic_sync as sync
+from .. import sync_activity as activity
+from ..models import AppUser
 from ..security import require_admin
 
 router=APIRouter(prefix='/api/academic-sync',tags=['academic synchronization'],dependencies=[Depends(require_admin)])
@@ -20,11 +22,13 @@ class Apply(BaseModel):
  choices:dict[str,str]={}
 class Snapshot(BaseModel):
  group:str
+ operation_id:str|None=None
 class ReadMedia(Snapshot):
  reference:str
  offset:int=Field(ge=0)
  digest:str
 class WriteMedia(BaseModel):
+ operation_id:str|None=None
  protocol:int=1
  reference:str
  offset:int=Field(ge=0)
@@ -61,6 +65,31 @@ async def test_connection():
 @router.get('/progress',dependencies=[Depends(desktop_only)])
 def progress():return sync.read_private('progress.json',{'phase':'Idle'})
 
+@router.get('/activity',dependencies=[Depends(require_admin)])
+def sync_activity(current:AppUser=Depends(require_admin)):
+ return activity.view(sync,current.id)
+
+class OperationIn(BaseModel):
+ groups:list[dict]=Field(min_length=1,max_length=8)
+
+class OperationStatusIn(BaseModel):
+ operation_id:str
+ phase:str=Field(min_length=1,max_length=180)
+ complete:bool=False
+ error:str|None=Field(default=None,max_length=800)
+ present:list[str]=Field(default_factory=list,max_length=10000)
+ direction:str|None=None
+
+@router.post('/wire/operation',dependencies=[Depends(require_admin)])
+def operation(payload:OperationIn,current:AppUser=Depends(require_admin)):
+ sync_enabled();return activity.start(sync,current.id,payload.groups)
+
+@router.post('/wire/operation-status',dependencies=[Depends(require_admin)])
+def operation_status(payload:OperationStatusIn,current:AppUser=Depends(require_admin)):
+ if payload.direction in ('push','pull'):activity.reuse(sync,current.id,payload.operation_id,payload.present,payload.direction)
+ activity.phase(sync,current.id,payload.operation_id,payload.phase,complete=payload.complete,error=payload.error)
+ return {'ok':True}
+
 @router.post('/preview',dependencies=[Depends(desktop_only)])
 def preview(payload:Groups):return sync.preview(payload.groups)
 
@@ -77,31 +106,52 @@ def manifest(payload:Groups):return {'instance':sync.instance_id(),'groups':sync
 def snapshot(payload:Snapshot):return sync.export_snapshot(payload.group)
 
 @router.post('/wire/read-media')
-def read_media(payload:ReadMedia):
- return {'data':sync.export_media(payload.group,payload.digest,payload.reference,payload.offset)}
+def read_media(payload:ReadMedia,current:AppUser=Depends(require_admin)):
+ data=sync.export_media(payload.group,payload.digest,payload.reference,payload.offset)
+ activity.media(sync,current.id,payload.operation_id,payload.reference,'pull',payload.offset+len(base64.b64decode(data)))
+ return {'data':data}
 
 class Documents(BaseModel):
  documents:list[dict]=Field(max_length=8)
  expected:dict[str,str]=Field(default_factory=dict)
+ operation_id:str|None=None
 
 @router.post('/wire/preflight')
-def preflight(payload:Documents):
+def preflight(payload:Documents,current:AppUser=Depends(require_admin)):
  sync_enabled()
- return sync.apply_documents(payload.documents,payload.expected,dry_run=True)
+ operation_id=payload.operation_id or activity.legacy_start(sync,current.id,payload.documents)
+ activity.phase(sync,current.id,operation_id,'Validating records before file transfer')
+ from ..sync_student_diagnostic import record_comparison
+ report=record_comparison(sync,payload.documents,payload.expected)
+ try:
+  result=sync.apply_documents(payload.documents,payload.expected,dry_run=True)
+ except HTTPException as error:
+  activity.phase(sync,current.id,operation_id,'Blocked before file transfer',complete=True,error=str(error.detail))
+  if report is not None:
+   report['server_preflight']='blocked';report['error']=str(error.detail);sync.write_private('student-comparison.json',report)
+  raise
+ if report is not None:
+  report['server_preflight']='passed';sync.write_private('student-comparison.json',report)
+ activity.phase(sync,current.id,operation_id,'Records validated; waiting for computer')
+ return result
 
 @router.post('/wire/prepare-media')
-def prepare_media(payload:Documents):
+def prepare_media(payload:Documents,current:AppUser=Depends(require_admin)):
  sync_enabled()
- return sync.prepare_media(payload.documents)
+ result=sync.prepare_media(payload.documents)
+ activity.reuse(sync,current.id,payload.operation_id,result['present'],'push')
+ return result
 
 @router.post('/wire/write-media')
-def write_media(payload:WriteMedia):
+def write_media(payload:WriteMedia,current:AppUser=Depends(require_admin)):
  sync_enabled()
  if payload.protocol<sync.PROTOCOL:raise HTTPException(409,'Update the desktop app to v2026.022 or newer before syncing.')
- return sync.receive_chunk(payload.reference,payload.offset,payload.total,payload.data)
+ result=sync.receive_chunk(payload.reference,payload.offset,payload.total,payload.data)
+ activity.media(sync,current.id,payload.operation_id,payload.reference,'push',result['offset'])
+ return result
 
 @router.post('/wire/apply')
-async def wire_apply(request:Request):
+async def wire_apply(request:Request,current:AppUser=Depends(require_admin)):
  sync_enabled()
  body=bytearray()
  async for chunk in request.stream():
@@ -109,8 +159,15 @@ async def wire_apply(request:Request):
   if len(body)>28*1024*1024:sync.fail('Selected records exceed the 28 MB transaction limit. Sync fewer categories together.',413)
  try:
   payload=json.loads(body)
+  if not isinstance(payload,dict):raise ValueError()
   if payload.get('protocol',1)<sync.PROTOCOL:raise HTTPException(409,'Update the desktop app to v2026.022 or newer before syncing.')
-  if set(payload)!={'documents','expected','protocol'} or not isinstance(payload['expected'],dict):raise ValueError()
+  if not {'documents','expected','protocol'}<=set(payload) or set(payload)-{'documents','expected','protocol','operation_id'} or not isinstance(payload['expected'],dict):raise ValueError()
  except (ValueError,TypeError):sync.fail('Invalid sync transaction.',400)
  from starlette.concurrency import run_in_threadpool
- return await run_in_threadpool(sync.apply_documents,payload['documents'],payload['expected'])
+ operation_id=payload.get('operation_id')
+ activity.phase(sync,current.id,operation_id,'Backing up and applying website records')
+ try:result=await run_in_threadpool(sync.apply_documents,payload['documents'],payload['expected'])
+ except HTTPException as error:
+  activity.phase(sync,current.id,operation_id,'Stopped',complete=True,error=str(error.detail));raise
+ activity.applied(sync,current.id,operation_id,result['groups'])
+ return result

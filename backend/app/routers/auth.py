@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import secrets
 import os
+import sqlite3
+from datetime import datetime
 from io import BytesIO
 from pathlib import Path
 from uuid import uuid4
@@ -12,7 +14,7 @@ from PIL import Image
 from pydantic import BaseModel, Field, StrictInt
 from sqlalchemy.orm import Session
 
-from ..database import UPLOAD_DIR, get_db
+from ..database import UPLOAD_DIR, DATA_DIR, Base, get_db
 from ..academic import lock_for_change
 from ..models import AppUser, Subject, UserSession, Student
 from ..academic_models import StudentAccount
@@ -223,6 +225,42 @@ def update_user(user_id: int, payload: UserIn, _: AppUser = Depends(require_admi
     db.commit()
     db.refresh(row)
     return _user_out(row, db)
+
+
+class StudentBulkDeleteIn(BaseModel):
+    user_ids: list[StrictInt] = Field(min_length=1, max_length=500)
+
+
+@router.post('/users/bulk-delete-students')
+def bulk_delete_students(payload: StudentBulkDeleteIn, current: AppUser = Depends(require_admin), db: Session = Depends(get_db)):
+    ids=payload.user_ids
+    if len(ids)!=len(set(ids)) or any(value<=0 or value>2**63-1 for value in ids):
+        raise HTTPException(400,'Choose distinct valid student account IDs.')
+    lock_for_change(db)
+    rows=db.query(AppUser).filter(AppUser.id.in_(ids)).all()
+    if len(rows)!=len(ids):raise HTTPException(409,'The account list changed. Reload it before deleting.')
+    if any(row.role!='student' or row.id==current.id for row in rows):
+        raise HTTPException(400,'Bulk delete accepts student login accounts only. No accounts were deleted.')
+    owned={'user_sessions','academic_student_accounts','academic_receipts'}
+    references=[]
+    for table in Base.metadata.tables.values():
+        for column in table.columns:
+            if any(fk.target_fullname=='app_users.id' for fk in column.foreign_keys):
+                references.append((table,column))
+                if table.name not in owned and not column.nullable:
+                    if db.execute(table.select().where(column.in_(ids)).limit(1)).first():
+                        raise HTTPException(409,'A selected account owns history that must be retained. Disable that account or reassign its history before deleting; nothing was deleted.')
+    folder=DATA_DIR/'account-backups';folder.mkdir(parents=True,exist_ok=True)
+    backup=folder/('before-student-bulk-delete-'+datetime.now().strftime('%Y%m%d-%H%M%S')+'-'+uuid4().hex[:8]+'.db')
+    with sqlite3.connect((DATA_DIR/'omr.db').resolve().as_uri()+'?mode=ro',uri=True) as source,sqlite3.connect(backup) as target:
+        source.backup(target)
+        if target.execute('PRAGMA integrity_check').fetchone()[0]!='ok':raise HTTPException(503,'The account backup could not be verified. Nothing was deleted.')
+    for table,column in references:
+        if table.name in owned:db.execute(table.delete().where(column.in_(ids)))
+        elif column.nullable:db.execute(table.update().where(column.in_(ids)).values({column.name:None}))
+    for row in rows:db.delete(row)
+    db.commit()
+    return {'ok':True,'deleted':len(rows),'student_records_preserved':True,'backup_created':True}
 
 
 @router.delete("/users/{user_id}")

@@ -134,6 +134,10 @@
       {
         "to": "/settings/update-history",
         "label": "Version history"
+      },
+      {
+        "to": "/settings/factory-reset",
+        "label": "Factory reset"
       }
     ]
   }
