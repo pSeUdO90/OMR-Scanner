@@ -75,6 +75,9 @@ def _ensure_columns() -> None:
             conn.execute(text("ALTER TABLE exam_sheets ADD COLUMN partial_count INTEGER NOT NULL DEFAULT 0"))
         if sheet_cols and "numeric_responses" not in sheet_cols:
             conn.execute(text("ALTER TABLE exam_sheets ADD COLUMN numeric_responses JSON NOT NULL DEFAULT '{}'"))
+        student_cols = {row[1] for row in conn.execute(text("PRAGMA table_info(students)")).fetchall()}
+        if student_cols and "email" not in student_cols:
+            conn.execute(text("ALTER TABLE students ADD COLUMN email VARCHAR(254) NOT NULL DEFAULT ''"))
         user_cols = {row[1] for row in conn.execute(text("PRAGMA table_info(app_users)")).fetchall()}
         if user_cols and "must_change_password" not in user_cols:
             conn.execute(text("ALTER TABLE app_users ADD COLUMN must_change_password BOOLEAN DEFAULT 0"))
@@ -98,6 +101,11 @@ def _ensure_columns() -> None:
                 conn.execute(text(f'ALTER TABLE teachers ADD COLUMN {column} {declaration}'))
         if teacher_cols:
             conn.execute(text('CREATE UNIQUE INDEX IF NOT EXISTS uq_teacher_login ON teachers(user_id) WHERE user_id IS NOT NULL'))
+        bank_cols = {row[1] for row in conn.execute(text('PRAGMA table_info(question_bank_questions)'))}
+        if bank_cols and 'correct_options' not in bank_cols:
+            conn.execute(text('ALTER TABLE question_bank_questions ADD COLUMN correct_options JSON'))
+        if bank_cols and 'details' not in bank_cols:
+            conn.execute(text('ALTER TABLE question_bank_questions ADD COLUMN details JSON'))
         _ensure_indexes(conn)
 
 
@@ -135,7 +143,14 @@ def init_db() -> None:
 
 
 HOSTING_SETTINGS=settings()
-init_db()
+if os.environ.get("ACADEMIC_PRESERVE_DATA")=="1":
+    from .database import DATA_DIR
+    if not (DATA_DIR/"omr.db").is_file():raise RuntimeError("Existing academic database is required; no replacement was created")
+    _ensure_columns()
+    from .question_bank_models import BankAiJob
+    BankAiJob.__table__.create(bind=engine, checkfirst=True)
+else:
+    init_db()
 if hosted():
     from .models import AppUser
     from .security import verify_password
@@ -182,12 +197,15 @@ if hosted():
 
 from .routers import student_portal, academic_studio, local_setup, navigation_roles
 from .routers import academic_sync
+from .routers import workspace_preview
+app.include_router(workspace_preview.router)
 app.include_router(navigation_roles.router)
 app.include_router(local_setup.router)
 app.include_router(student_portal.router)
 app.include_router(academic_studio.router)
-from .routers import factory_reset
+from .routers import factory_reset,password_recovery
 app.include_router(factory_reset.router)
+app.include_router(password_recovery.router)
 app.include_router(academic_sync.router)
 app.include_router(auth.router)
 app.include_router(syllabus.router)
@@ -208,7 +226,7 @@ app.include_router(question_tagging.router)
 app.include_router(student_scorecards.router)
 app.include_router(analytics.router)
 
-PUBLIC_API = {"/api/academic-setup/password","/api/health", "/api/ready", "/api/auth/login", "/api/branding/logo", "/api/branding/version"}
+PUBLIC_API = {"/api/auth/recovery/options","/api/auth/recovery/request","/api/auth/recovery/reset","/api/academic-setup/password","/api/health", "/api/ready", "/api/auth/login", "/api/branding/logo", "/api/branding/version"}
 
 # Reachable while an account still owes a password change, so the user can see
 # who they are, set a new password, and sign out. Everything else waits.

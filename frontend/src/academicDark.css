@@ -312,3 +312,10 @@
 .academic-dark .tabs button{background:transparent;color:var(--muted);border:1px solid var(--line)}.academic-dark .tabs button.active{background:#203020;color:var(--green);border-color:#385035}
 .academic-dark .academic-frame-heading p{color:var(--muted)}
 }
+/* Compact notifications anchored to the workspace viewport. */
+.toast-stack{position:fixed;right:16px;bottom:16px;top:auto;left:auto;transform:none;max-width:min(340px,calc(100vw - 32px));gap:8px;pointer-events:none}
+.academic-dark .toast-stack .toast{background:rgba(16,28,20,.86);color:#d6f3b1;border:1px solid rgba(159,193,133,.3);padding:9px 12px;font-size:12px;line-height:1.45;border-radius:8px;box-shadow:0 5px 18px #0004;backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);overflow-wrap:anywhere;box-sizing:border-box;animation:compact-toast-in .16s ease-out}
+
+.academic-dark .toast-stack .toast-error{color:#ffc0c8;border-color:rgba(239,164,174,.35);background:rgba(42,22,27,.86)}
+@keyframes compact-toast-in{from{opacity:0;transform:translateY(5px)}to{opacity:1;transform:translateY(0)}}
+@media(prefers-reduced-motion:reduce){.academic-dark .toast-stack .toast{animation:none}}

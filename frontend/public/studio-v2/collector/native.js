@@ -1,5 +1,6 @@
 import {blank,parseRange,subjectFor,trail,withPrimary} from './logic.js';
 export async function mountCollector(root,hooks={}){
+let initialBootstrap=hooks.bootstrap||null;
 
 
 const $=id=>root.querySelector('[data-omr-id="'+id+'"], [id="'+id+'"]'),state={catalog:null,teacher:null,csrf:'',revision:0,entries:new Map(),dirty:new Set(),page:0,busy:false,requestId:null};
@@ -64,7 +65,7 @@ function openMore(q){dialogQuestion=q;dialogDraft=structuredClone(entry(q));$('m
 
 async function load(){if(!exam()||!syllabus()){$('questions').replaceChildren();return;}state.busy=true;render();try{const result=await api('load',{exam_id:exam().id,syllabus_id:syllabus().id});state.entries=new Map(result.questions.map(q=>[q.question_no,q]));state.revision=result.revision;state.dirty.clear();state.requestId=null;state.page=0;picker('batch',state.teacher.subject_ids,null,()=>{});render();}catch(e){message(e.message,true);}finally{state.busy=false;render();}}
 
-async function start(){const result=await api('bootstrap');state.catalog=result.catalog;state.teacher=result.teacher;state.csrf=result.csrf;$('login').classList.add('hidden');$('workspace').classList.remove('hidden');$('logout').classList.remove('hidden');$('teacher').textContent=state.teacher.name;options($('exam'),state.catalog.exams,e=>`${e.name} · ${e.exam_date}`,state.catalog.exams.length?'Choose exam':'No allotted exams');options($('syllabus'),state.catalog.syllabi,c=>`${c.name} · ${c.class_name} · ${c.version}`,'Choose syllabus');options($('subjectFilter'),state.catalog.subjects.filter(s=>state.teacher.subject_ids.includes(s.id)),s=>s.name,'All subjects');render();await hooks.onAuthenticated?.({teacher:{...state.teacher,subject_ids:result.account_subject_ids??state.teacher.subject_ids},catalog:state.catalog,role:result.role,admin_connection_pending:result.admin_connection_pending});}
+async function start(){const result=initialBootstrap||await api('bootstrap');initialBootstrap=null;state.catalog=result.catalog;state.teacher=result.teacher;state.csrf=result.csrf;$('login').classList.add('hidden');$('workspace').classList.remove('hidden');$('logout').classList.remove('hidden');$('teacher').textContent=state.teacher.name;options($('exam'),state.catalog.exams,e=>`${e.name} · ${e.exam_date}`,state.catalog.exams.length?'Choose exam':'No allotted exams');options($('syllabus'),state.catalog.syllabi,c=>`${c.name} · ${c.class_name} · ${c.version}`,'Choose syllabus');options($('subjectFilter'),state.catalog.subjects.filter(s=>state.teacher.subject_ids.includes(s.id)),s=>s.name,'All subjects');render();await hooks.onAuthenticated?.({teacher:{...state.teacher,subject_ids:result.account_subject_ids??state.teacher.subject_ids},catalog:state.catalog,role:result.role,admin_connection_pending:result.admin_connection_pending});}
 
 $('login').replaceChildren();$('login').hidden=true;
 

@@ -22,7 +22,7 @@ export const ACADEMIC_MENU_GROUPS:Group[]=[
   ]},
  {label:'Syllabus Studio',icon:'syllabus',items:[
   {to:'/studio/syllabus',label:'Syllabus progress',admin:true},
-  {to:'/studio/teacherdashboard',label:'Teacher dashboard',staff:true},{to:'/studio/entry',label:'Daily progress',staff:true},
+  {to:'/studio/entry',label:'Daily progress',staff:true},
   {to:'/studio/collector',label:'Question mapping',staff:true},{to:'/studio/activity',label:'Activity and submissions',staff:true},
   {to:'/studio/settings',label:'Import, reports and backup',admin:true}]},
  {label:'Question Bank',icon:'subjects',items:[{to:'/question-bank',label:'Question bank',staff:true}]},

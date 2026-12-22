@@ -17,10 +17,10 @@ export function ToastProvider({ children }: { children: ReactNode }) {
     const text = message.trim();
     if (!text) return;
     const id = Date.now() + Math.random();
-    setItems((current) => [...current, { id, kind, message: text }]);
+    setItems((current) => [...current.slice(-3), { id, kind, message: text }]);
     window.setTimeout(() => {
       setItems((current) => current.filter((item) => item.id !== id));
-    }, 2000);
+    }, kind === "error" ? 7000 : 3500);
   }, []);
 
   useEffect(() => {

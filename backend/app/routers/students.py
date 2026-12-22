@@ -4,6 +4,8 @@ from sqlalchemy.orm import Session, joinedload, selectinload
 from sqlalchemy.exc import IntegrityError
 
 from ..database import get_db
+from ..models import AppUser
+from ..security import get_current_user
 from ..exam_roster import ExamRosterMember
 from ..marking import JEE_ADV
 from ..permissions import require_resource_permission
@@ -66,7 +68,8 @@ def student_field_options(db: Session = Depends(get_db)):
 
 
 @router.post("", response_model=StudentOut)
-def create_student(payload: StudentIn, db: Session = Depends(get_db)):
+def create_student(payload: StudentIn, db: Session = Depends(get_db), user: AppUser = Depends(get_current_user)):
+    if payload.email and user.role!="admin":raise HTTPException(403,"Only an administrator can set recovery email addresses")
     payload.class_name,payload.section=validate_assignment(db,payload.class_name,payload.section)
     if db.query(Student).filter(Student.roll_no == payload.roll_no).first():
         raise HTTPException(400, "Roll number already exists")
@@ -78,7 +81,7 @@ def create_student(payload: StudentIn, db: Session = Depends(get_db)):
 
 
 @router.put("/{student_id}", response_model=StudentOut)
-def update_student(student_id: int, payload: StudentIn, db: Session = Depends(get_db)):
+def update_student(student_id: int, payload: StudentIn, db: Session = Depends(get_db), user: AppUser = Depends(get_current_user)):
     payload.class_name,payload.section=validate_assignment(db,payload.class_name,payload.section)
     student = db.get(Student, student_id)
     if not student:
@@ -86,7 +89,8 @@ def update_student(student_id: int, payload: StudentIn, db: Session = Depends(ge
     taken = db.query(Student).filter(Student.roll_no == payload.roll_no, Student.id != student_id).first()
     if taken:
         raise HTTPException(400, "Roll number already exists")
-    for key, value in payload.model_dump().items():
+    if "email" in payload.model_fields_set and payload.email!=student.email and user.role!="admin":raise HTTPException(403,"Only an administrator can change recovery email addresses")
+    for key, value in payload.model_dump(exclude_unset=True).items():
         setattr(student, key, value)
     db.commit()
     db.refresh(student)
@@ -159,6 +163,7 @@ def import_students(
     file: UploadFile = File(...),
     on_conflict: str = Query("update"),
     db: Session = Depends(get_db),
+    user: AppUser = Depends(get_current_user),
 ):
     content = file.file.read()
     try:
@@ -167,6 +172,11 @@ def import_students(
         raise HTTPException(400, str(exc)) from exc
     if on_conflict not in ("update", "skip"):
         raise HTTPException(400, "on_conflict must be update or skip")
+    if user.role!="admin":
+        for row in rows:
+            previous=db.query(Student).filter_by(roll_no=row["roll_no"]).first()
+            if "email" in row and row["email"]!=(previous.email if previous else ""):
+                raise HTTPException(403,"Only an administrator can change recovery email addresses")
     created = updated = skipped = 0
     # Validate the entire upload before modifying a single student.
     for row in rows:validate_assignment(db,row.get('class_name',''),row.get('section',''))

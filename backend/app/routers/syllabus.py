@@ -166,7 +166,8 @@ def edit_node(node_id:int,payload:NodeEdit,db:Session=Depends(get_db)):
 
 @router.get('/template.xlsx')
 def import_template():
-    return Response(workbook(['Subject','Class','Branch','Unit','Chapter','Topic','Sub-Topic'],[],sheet_name='Combined'),media_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',headers={'Content-Disposition':'attachment; filename=syllabus-template.xlsx'})
+    rows=[['Physics','12','A','Mechanics','Laws of Motion','Newton’s Laws','Inertia',10,3],['Physics','12','A','Mechanics','Laws of Motion','Newton’s Laws','Momentum',10,7]]
+    return Response(workbook(['Subject','Class','Branch','Unit','Chapter','Topic','Sub-Topic','Chapter Periods','Topic Periods'],rows,sheet_name='Combined'),media_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',headers={'Content-Disposition':'attachment; filename=syllabus-period-allocation-template.xlsx'})
 
 
 @router.get('/curricula/{curriculum_id}/export.xlsx')
@@ -177,8 +178,8 @@ def export_library(curriculum_id:int,db:Session=Depends(get_db)):
         chain=[by_id[x] for x in n['ancestors']]+[n]
         levels={x['level']:x['name'] for x in chain}
         if n['id'] in parent_ids:continue
-        rows.append([n['subject_name'],n['class_name'],n['branch'],n['unit'],levels.get('chapter',''),levels.get('topic',''),levels.get('subtopic','')])
-    return Response(workbook(['Subject','Class','Branch','Unit','Chapter','Topic','Sub-Topic'],rows,nodes,sheet_name='Combined'),media_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',headers={'Content-Disposition':'attachment; filename=syllabus-library.xlsx'})
+        rows.append([n['subject_name'],n['class_name'],n['branch'],n['unit'],levels.get('chapter',''),levels.get('topic',''),levels.get('subtopic',''),'',''])
+    return Response(workbook(['Subject','Class','Branch','Unit','Chapter','Topic','Sub-Topic','Chapter Periods','Topic Periods'],rows,nodes,sheet_name='Combined'),media_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',headers={'Content-Disposition':'attachment; filename=syllabus-library.xlsx'})
 
 
 def library_import_key(subject_id, class_name, branch, unit):

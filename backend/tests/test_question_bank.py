@@ -113,7 +113,6 @@ def test_bank_lifecycle_keeps_one_durable_row_and_parent_path(library):
     assert list_bank(client, curriculum_id=curriculum["id"], status="all")["total"] == 1
     assert succeeded(client.get(url))["archived"]
     assert not succeeded(client.put(f"{url}/archive", json={"archived": False}))["archived"]
-    assert client.delete(url).status_code == 405
     assert client.get(f"{BANK}/9999999").status_code == 404
 
     reopened = create_engine(engine.url)
@@ -124,6 +123,8 @@ def test_bank_lifecycle_keeps_one_durable_row_and_parent_path(library):
             assert not row.archived
     finally:
         reopened.dispose()
+    assert client.delete(url).status_code == 204
+    assert client.get(url).status_code == 404
 
 
 def test_filters_roll_up_actual_lineage_and_search_literal_unicode(library):

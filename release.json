@@ -1,6 +1,6 @@
 {
   "product": "OMR Software",
   "display_name": "GV OMR App - Designed by SID",
-  "version": "2026.024",
-  "features": "Results sync checks only login accounts referenced by incoming records. Unrelated accounts no longer block a Results-only transfer. If a referenced login differs or is missing, sync stops and identifies the record and account ID. Accounts sync still rejects conflicting identities."
+  "version": "2026.025",
+  "features": "Question Bank popup editor with the existing theme, rendered LaTeX in imports/cards/editor, optional answer keys and solutions, diagram attachments, AI assistance with progress/cancel/resume and bulk actions, API connection tests. Data sync includes Check Changes with record and field comparisons, visible progress and error details."
 }

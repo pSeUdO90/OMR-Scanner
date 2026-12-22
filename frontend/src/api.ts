@@ -223,6 +223,7 @@ export const api = {
 };
 
 export type Student = {
+  email?: string;
   id: number;
   roll_no: string;
   name: string;

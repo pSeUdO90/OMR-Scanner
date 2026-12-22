@@ -27,8 +27,9 @@ async function mountNativeCollector(){
     const login=nativeCollectorRoot.querySelector('[data-omr-id="login"]');login.replaceChildren();login.hidden=true;
     const ownLogout=document.createElement('button');ownLogout.dataset.omrId='logout';ownLogout.id='omr-logout';ownLogout.className='hidden';ownLogout.textContent='Sign Out';nativeCollectorRoot.prepend(ownLogout);
     if(view==='collector')$('#nativeCollectorHost').replaceChildren(nativeCollectorRoot);
-    const {mountCollector}=await import(new URL('collector/native.js',location.origin+GV_ONLINE_BASE).href);
-    nativeCollectorController=await mountCollector(nativeCollectorRoot,{onAuthenticated:async data=>{await importOmrMetadata(data);if(view==='collector')$('#collectorLoginState').textContent=data.admin_connection_pending?'Administrator · Live connection pending':'Signed in: '+data.teacher.name;updateUnifiedIdentity()},onNeedsLogin:()=>{$('#collectorLoginState')?.replaceChildren(document.createTextNode('Sign in once with your OMR account'))},onLogout:()=>{omrIdentity=null;session=null},onUseSyllabus:catalog=>offerOmrImport(catalog)});
+    const {mountCollector}=await import(new URL('collector/native.js?v=on-demand-1',location.origin+GV_ONLINE_BASE).href);
+    const initial=typeof cloudCollectorBootstrap!=='undefined'?cloudCollectorBootstrap:null;if(initial)cloudCollectorBootstrap=null;
+    nativeCollectorController=await mountCollector(nativeCollectorRoot,{bootstrap:initial,onAuthenticated:async data=>{const mode=typeof cloudWorkspaceMode!=='undefined'&&!cloudLoaded?cloudWorkspaceMode:null;if(!(mode==='collector'&&data.catalog.version===state.omrSync?.version))await importOmrMetadata({...data,...(mode?{workspace_mode:mode}:{})});if(view==='collector')$('#collectorLoginState').textContent=data.admin_connection_pending?'Administrator · Live connection pending':'Signed in: '+data.teacher.name;updateUnifiedIdentity()},onNeedsLogin:()=>{$('#collectorLoginState')?.replaceChildren(document.createTextNode('Sign in once with your OMR account'))},onLogout:()=>{omrIdentity=null;session=null},onUseSyllabus:catalog=>offerOmrImport(catalog)});
   }catch(err){nativeCollectorRoot=null;if(view==='collector')$('#nativeCollectorHost').textContent='Unable to load collector: '+err.message}finally{nativeCollectorLoading=false}
 }
 function offerOmrImport(catalog){

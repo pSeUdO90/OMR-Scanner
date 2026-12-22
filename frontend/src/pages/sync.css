@@ -31,3 +31,7 @@
 .tagging-sync-options strong { color: var(--ink); }
 .tagging-sync-connection { margin-top: 1rem; }
 .tagging-sync-connection form { padding-top: .65rem; }
+.sync-change-table { overflow-x: auto; margin-block: .6rem; }
+.sync-change-field { display: block; margin-top: .3rem; }
+.tagging-sync details { margin-top: .6rem; }
+.sync-progress-panel progress { display: block; width: 100%; height: 1rem; accent-color: var(--accent); }

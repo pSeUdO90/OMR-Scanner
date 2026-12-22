@@ -14,6 +14,7 @@ function mergeChoices(base: string[], extra: string[], current: string) {
 }
 
 const empty = {
+  email: "",
   roll_no: "",
   name: "",
   gender: "M",
@@ -22,6 +23,7 @@ const empty = {
   session: "",
 };
 const labels: Record<string, string> = {
+  email: "Recovery email",
   roll_no: "Roll no",
   name: "Student Name",
   gender: "Gender",
@@ -167,7 +169,7 @@ export default function Students() {
       </div>
       <details className="card student-form-panel" ref={entryRef} open={studentFormOpen||editingId!==null} onToggle={event=>setStudentFormOpen(event.currentTarget.open)}><summary><h3>{editingId ? "Edit student" : "Add student"}</h3><span>{studentFormOpen?"Collapse form":"Expand form"}</span></summary><form className="student-entry-form" onSubmit={onSubmit}>
         <div className="row">
-          {(["roll_no", "name", "gender", "class_name", "section", "session"] as const).map((key) => (
+          {(["roll_no", "name", "email", "gender", "class_name", "section", "session"] as const).map((key) => (
             <label key={key}>
               {labels[key]}
               {key === "gender" ? (
@@ -198,7 +200,7 @@ export default function Students() {
                   ))}
                 </select>
               ) : (
-                <input value={form[key]} onChange={(e) => setForm({ ...form, [key]: e.target.value })} required={key === "roll_no" || key === "name"} />
+                <input type={key === "email" ? "email" : "text"} value={form[key]} onChange={(e) => setForm({ ...form, [key]: e.target.value })} required={key === "roll_no" || key === "name"} />
               )}
             </label>
           ))}
@@ -239,6 +241,7 @@ export default function Students() {
                     onClick={() => {
                       setEditingId(s.id);
                       setForm({
+                        email: s.email || "",
                         roll_no: s.roll_no,
                         name: s.name,
                         gender: s.gender || "M",
@@ -279,6 +282,7 @@ export default function Students() {
                     onClick={() => {
                       setEditingId(s.id);
                       setForm({
+                        email: s.email || "",
                         roll_no: s.roll_no,
                         name: s.name,
                         gender: s.gender || "M",

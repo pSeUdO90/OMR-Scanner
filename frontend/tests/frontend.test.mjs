@@ -10,6 +10,7 @@ import { runQualityCheck, qualitySummary } from "../src/omrStudio/qualityCheck.t
 import { localDateISO } from "../src/dates.ts";
 import { api, getToken, setToken } from "../src/api.ts";
 import { UploadBar } from "../src/components/TaskProgress";
+import { AcademicSyncProgress, SyncChangeReport } from "../src/components/AcademicSyncDetails";
 import { selectionForConcept, conceptOptions, addLinkedConcept, mappingEquals, withConcepts } from '../src/conceptSelection';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
@@ -21,6 +22,29 @@ import "./studioTypography.test.mjs";
 import "./studioDecorations.test.mjs";
 import "./studioPlacement.test.mjs";
 import "./examMarking.test.mjs";
+
+test("sync changes show same-count edits, affected IDs, and file differences", () => {
+  const rows = [{ group: "accounts", label: "Accounts", changes: {
+    tables: [{ table: "app_users", modified: 1, local_only: 0, website_only: 0,
+      fields: ["password_hash"], examples: { modified: [[25]], local_only: [], website_only: [] } }],
+    files: { local_only: 1, website_only: 2 },
+    related: [],
+  } }];
+  const html = renderToStaticMarkup(createElement(SyncChangeReport, { rows }));
+  assert.match(html, /Same ID, different values/);
+  assert.match(html, /Changed fields: Password/);
+  assert.match(html, /IDs: 25/);
+  assert.match(html, /1 computer only, 2 website only/);
+  assert.match(html, /No records or files were applied/);
+  assert.doesNotMatch(html, /password_hash/);
+});
+
+test("sync progress is indeterminate when waiting and uses measured counts when known", () => {
+  const render = value => renderToStaticMarkup(createElement(AcademicSyncProgress, { title: "Data sync", value }));
+  assert.doesNotMatch(render({ phase: "Waiting for website" }), /<progress[^>]*value=/);
+  assert.match(render({ phase: "Comparing", step_done: 1, step_total: 3 }), /<progress[^>]*max="3"[^>]*value="1"/);
+  assert.match(render({ phase: "Transferring files", bytes: 4, total_bytes: 10 }), /<progress[^>]*max="10"[^>]*value="4"/);
+});
 
 test("Quality Check rejects mixing lettered and numbered question blocks", () => {
   const config = defaultConfig();

@@ -30,7 +30,7 @@ def test_combined_sheet_and_header_alias_preserve_context_and_round_trip(setup_l
     assert all(n['unit']=='Unit 1' and 'Class '+n['class_name'] in n['path'] for n in imported)
     exported=client.get(f'/api/syllabus/curricula/{c["id"]}/export.xlsx')
     book=load_workbook(BytesIO(exported.content));assert book.active.title=='Combined'
-    assert list(next(book.active.values))==['Subject','Class','Branch','Unit','Chapter','Topic','Sub-Topic'];book.close()
+    assert list(next(book.active.values))==['Subject','Class','Branch','Unit','Chapter','Topic','Sub-Topic','Chapter Periods','Topic Periods'];book.close()
     again=client.post(url,files={'file':('round-trip.xlsx',exported.content)})
     assert again.json()['valid'] and again.json()['new_concepts']==0,again.text
 

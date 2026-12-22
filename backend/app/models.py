@@ -58,6 +58,7 @@ class Student(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     roll_no: Mapped[str] = mapped_column(String(32), unique=True, index=True)
     name: Mapped[str] = mapped_column(String(200))
+    email: Mapped[str] = mapped_column(String(254), default="", server_default="")
     gender: Mapped[str] = mapped_column(String(20), default="")
     class_name: Mapped[str] = mapped_column(String(40), default="")
     section: Mapped[str] = mapped_column(String(20), default="")

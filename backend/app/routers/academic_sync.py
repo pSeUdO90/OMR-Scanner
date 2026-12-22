@@ -3,6 +3,7 @@ import base64
 import json
 import os
 import asyncio
+from threading import Lock
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 from .. import academic_sync as sync
@@ -14,12 +15,16 @@ router=APIRouter(prefix='/api/academic-sync',tags=['academic synchronization'],d
 
 class Groups(BaseModel):
  groups:list[str]=Field(min_length=1,max_length=8)
+class Preview(Groups):
+ track_changes:bool=False
+ operation_id:str|None=Field(default=None,pattern=r'^[a-f0-9-]{36}$')
 class Pair(BaseModel):
  username:str=Field(min_length=1,max_length=80)
  password:str=Field(min_length=1,max_length=128)
 class Apply(BaseModel):
  plan_id:str
  choices:dict[str,str]={}
+ operation_id:str|None=Field(default=None,pattern=r'^[a-f0-9-]{36}$')
 class Snapshot(BaseModel):
  group:str
  operation_id:str|None=None
@@ -90,11 +95,26 @@ def operation_status(payload:OperationStatusIn,current:AppUser=Depends(require_a
  activity.phase(sync,current.id,payload.operation_id,payload.phase,complete=payload.complete,error=payload.error)
  return {'ok':True}
 
+_desktop_operation=Lock()
+
+def desktop_operation(operation_id, run):
+ if not _desktop_operation.acquire(blocking=False):
+  raise HTTPException(409,'Another sync or check is already running. Wait for it to finish.')
+ token=sync.PROGRESS_ID.set(operation_id)
+ try:
+  sync.progress('Starting')
+  return run()
+ finally:
+  sync.PROGRESS_ID.reset(token)
+  _desktop_operation.release()
+
 @router.post('/preview',dependencies=[Depends(desktop_only)])
-def preview(payload:Groups):return sync.preview(payload.groups)
+def preview(payload:Preview):
+ return desktop_operation(payload.operation_id,lambda:sync.preview(payload.groups,track=payload.track_changes))
 
 @router.post('/apply',dependencies=[Depends(desktop_only)])
-def apply(payload:Apply):return sync.synchronize(payload.plan_id,payload.choices)
+def apply(payload:Apply):
+ return desktop_operation(payload.operation_id,lambda:sync.synchronize(payload.plan_id,payload.choices))
 
 @router.get('/wire/identity')
 def identity():return {'instance':sync.instance_id(),'schema':1,'protocol':sync.PROTOCOL}

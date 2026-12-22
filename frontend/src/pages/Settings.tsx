@@ -4,6 +4,7 @@ import { api, type AppSettings, type FolderListing } from "../api";
 import { useAuth } from "../auth";
 import { brandingLogoUrl, notifyLogoUpdated } from "../branding";
 import PageTitle from "../components/PageTitle";
+import PdfImportCredentials from "../components/PdfImportCredentials";
 import { UploadBar, useUpload } from "../components/TaskProgress";
 
 type TabDef = { key: string; label: string };
@@ -109,6 +110,7 @@ export default function Settings() {
         actions={<>{admin && <Link className="btn secondary" to="/settings/sync">Sync</Link>}<Link className="btn secondary" to="/settings/update-history">Update History</Link></>}>
         Settings
       </PageTitle>
+      {admin && <PdfImportCredentials />}
       <div className="card">
         <h3>Software Logo</h3>
         <p className="muted">PNG, JPG, WEBP, GIF, or SVG. Maximum size 1 MB.</p>

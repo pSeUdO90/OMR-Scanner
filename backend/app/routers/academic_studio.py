@@ -4,6 +4,7 @@ from datetime import datetime
 from zoneinfo import ZoneInfo
 from fastapi import APIRouter,Depends,HTTPException,Request
 from fastapi.responses import JSONResponse
+from starlette.concurrency import run_in_threadpool
 from pydantic import ValidationError
 from sqlalchemy import update
 from sqlalchemy.orm import Session
@@ -119,6 +120,19 @@ def scope(db,state,user):
  s['master']['allocations']={sec:[a for a in values if (sec,a['subject']) in allowed] for sec,values in s['master']['allocations'].items()}
  s.pop('deletedTeachers',None);s.pop('deletedMaster',None);return s
 
+def preview_state(state):
+ groups={}
+ for row in state.get('rows',[]):
+  key=(row.get('section',''),row.get('subject',''),row.get('chapter',''));entry=groups.setdefault(key,{'completed':True,'started':False})
+  entry['completed']=entry['completed'] and row.get('status')=='Completed';entry['started']=entry['started'] or row.get('status')!='Pending'
+ sections={}
+ for (section,subject,chapter),status in groups.items():
+  counts=sections.setdefault(section,{}).setdefault(subject,{'completed':0,'running':0,'pending':0,'total':0});counts['total']+=1
+  counts['completed' if status['completed'] else 'running' if status['started'] else 'pending']+=1
+ for section,allocations in state.get('master',{}).get('allocations',{}).items():
+  for allocation in allocations:sections.setdefault(section,{}).setdefault(allocation['subject'],{'completed':0,'running':0,'pending':0,'total':0})
+ return {'sections':[{'name':section,'subjects':[{'name':subject,**counts} for subject,counts in sorted(subjects.items())]} for section,subjects in sorted(sections.items())],'topics':len(state.get('rows',[])),'entries':len(state.get('entries',[]))}
+
 def document(db):
  row=db.get(AcademicDocument,'studio')
  return row,(json.loads(row.body) if row else None)
@@ -145,8 +159,9 @@ async def studio(request:Request,db:Session=Depends(get_db)):
  user=get_current_user(request,db);require_staff(user)
  if request.query_params.get('route')=='admin' and action!='logout':require_admin(user)
  if request.method=='POST':require_csrf(request)
- if action=='bootstrap' and request.method=='GET':
-  catalog,_=catalog_for(db,user);return {'ok':True,'role':user.role,'teacher':person(db,user),'csrf':csrf_for(request),'catalog':catalog}
+ if request.method=='GET' and action in ('bootstrap','preview','state','topics'):
+  from .. import studio_reads
+  return await run_in_threadpool(studio_reads.response,db,user,action,dict(request.query_params),csrf_for(request))
  if action=='logout' and request.method=='POST':
   db.query(UserSession).filter_by(token=token_for(request)).delete();db.commit();response=JSONResponse({'ok':True});response.delete_cookie('omr_token');return response
  if action=='users' and request.method=='GET':
@@ -159,10 +174,9 @@ async def studio(request:Request,db:Session=Depends(get_db)):
   role='user' if body.get('role')=='operator' else body.get('role')
   auth.update_user(target.id,auth.UserIn(username=target.username,display_name=target.display_name,role=role,teacher_subject_id=target.teacher_subject_id if role=='teacher' else None,is_active=target.is_active),user,db)
   return {'ok':True}
- if action=='state' and request.method=='GET':
-  row,state=document(db);return {'ok':True,'revision':row.revision if row else 0,'state':scope(db,state,user)}
  if action=='save-state' and request.method=='POST':
   require_admin(user);state=body.get('state')
+  if isinstance(state,dict) and state.get('__partial_workspace'):reject('Load the complete workspace before saving. Partial topic pages cannot replace planning data.',409)
   if not isinstance(state,dict) or any(not isinstance(state.get(k),list) for k in ('rows','entries','teachers')) or not isinstance(state.get('master'),dict):reject('Invalid Studio state')
   lock_for_change(db);row,previous=document(db)
   if body.get('revision')!=(row.revision if row else 0):reject('Another user changed the workspace. Reload before saving.',409)
@@ -194,8 +208,11 @@ async def studio(request:Request,db:Session=Depends(get_db)):
 
 @router.api_route('/collector',methods=['GET','POST'])
 async def collector(request:Request,db:Session=Depends(get_db)):
- user=get_current_user(request,db);require_staff(user);action=request.query_params.get('action');catalog,subjects=catalog_for(db,user)
- if action=='bootstrap' and request.method=='GET':return {'ok':True,'role':user.role,'account_subject_ids':person(db,user)['subject_ids'],'teacher':{**person(db,user),'subject_ids':sorted(x for x in subjects if x)},'csrf':csrf_for(request),'catalog':catalog}
+ user=get_current_user(request,db);require_staff(user);action=request.query_params.get('action')
+ if action=='bootstrap' and request.method=='GET':
+  from .. import studio_reads
+  return await run_in_threadpool(studio_reads.collector_bootstrap,db,user,csrf_for(request))
+ catalog,subjects=catalog_for(db,user)
  if request.method!='POST':reject('Method not allowed',405)
  require_csrf(request);body=await request.json();exam=next((e for e in catalog['exams'] if e['id']==body.get('exam_id')),None)
  if not exam:reject('Choose an allotted exam',403)

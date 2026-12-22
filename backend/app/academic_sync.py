@@ -18,6 +18,7 @@ import sqlite3
 import threading
 import time
 from uuid import uuid4
+from contextvars import ContextVar
 
 import httpx
 from fastapi import HTTPException
@@ -37,6 +38,7 @@ GROUPS = {
 }
 PRIVATE = STORAGE_ROOT / 'private' / 'academic-sync'
 LOCK = threading.RLock()
+PROGRESS_ID = ContextVar('academic_sync_progress_id', default=None)
 CHUNK = 2 * 1024 * 1024
 MAX_FILE = 512 * 1024 * 1024
 PROTOCOL = 2
@@ -138,9 +140,11 @@ def snapshot(group, connection=None):
  finally:
   if owned:db.close()
 
+def summarize(doc):
+ return {'digest':fingerprint(doc),'records':sum(map(len,doc['tables'].values())), 'files':len(doc['files'])}
+
 def manifest(groups, connection=None):
- return {group:{'digest':fingerprint(doc),'records':sum(map(len,doc['tables'].values())),
-                'files':len(doc['files'])} for group in groups for doc,_ in [snapshot(group,connection)]}
+ return {group:summarize(snapshot(group,connection)[0]) for group in groups}
 
 def validate_document(document):
  if not isinstance(document,dict) or document.get('schema')!=1:fail('Unsupported sync snapshot.',400)
@@ -368,25 +372,51 @@ def pair(username,password):
   return {'connected':True,'destination':DESTINATION,'username':username}
  finally:remote.close()
 
-def preview(groups):
- tables_for(groups);remote,settings=remote_connection()
+def preview(groups, *, track=False):
+ remote=None
  try:
+  tables_for(groups)
+  write_private('preview.json',None)
+  remote,settings=remote_connection()
+  progress('Checking the website for changes')
   remote_manifest=remote.request('POST','/api/academic-sync/wire/manifest',{'groups':groups})
   if remote_manifest['instance']!=settings['instance']:fail('The destination database changed. Connect again before syncing.')
-  local=manifest(groups);base=read_private('baseline.json',{}).get(settings['instance'],{})
+  base=read_private('baseline.json',{}).get(settings['instance'],{})
   rows=[]
-  for group in groups:
-   a=local[group]['digest'];b=remote_manifest['groups'][group]['digest'];previous=base.get(group)
+  for index,group in enumerate(groups):
+   label=GROUPS[group][0]
+   progress('Reading records and checking files on this computer',group=label,step_done=index,step_total=len(groups))
+   document,_=snapshot(group)
+   local=summarize(document);website=remote_manifest['groups'][group]
+   a=local['digest'];b=website['digest'];previous=base.get(group)
    old_local=previous.get('local') if isinstance(previous,dict) else previous
    old_website=previous.get('website') if isinstance(previous,dict) else previous
    action='same' if a==b or (group=='exams' and a==old_local and b==old_website) else 'push' if old_website==b else 'pull' if old_local==a else 'review'
-   rows.append({'group':group,'label':GROUPS[group][0],'local':local[group],'website':remote_manifest['groups'][group],'action':action})
+   row={'group':group,'label':label,'local':local,'website':website,'action':action}
+   if track and a!=b:
+    from .sync_changes import compare
+    progress('Reading website record details',group=label,step_done=index,step_total=len(groups))
+    incoming=remote.request('POST','/api/academic-sync/wire/snapshot',{'group':group})
+    if fingerprint(incoming)!=b:fail('Website records changed during the check. Run Check Changes again.')
+    validate_document(incoming)
+    if incoming['group']!=group:fail('The website returned an unexpected category.')
+    progress('Comparing records and file fingerprints',group=label,step_done=index,step_total=len(groups))
+    row['changes']=compare(document,incoming)
+   rows.append(row)
   plan={'id':secrets.token_urlsafe(24),'created':time.time(),'instance':settings['instance'],'rows':rows}
-  write_private('preview.json',plan);return plan
- finally:remote.close()
+  write_private('preview.json',plan)
+  progress('Changes checked' if track else 'Preview ready',step_done=len(groups),step_total=len(groups),complete=True)
+  return plan
+ except Exception as error:
+  message=str(error.detail) if isinstance(error,HTTPException) else 'Could not check changes. Test the connection and retry.'
+  progress('Stopped with an error',complete=True,error=message)
+  raise
+ finally:
+  if remote is not None:remote.close()
 
 def progress(phase,**details):
- write_private('progress.json',{'phase':phase,'updated':time.time(),**details})
+ key=PROGRESS_ID.get()
+ write_private('progress.json',{'operation_id':key,'phase':phase,'updated':time.time(),**details})
 
 def test_connection():
  started=time.monotonic();result={'ok':False,'website_reachable':False,'backend_ready':False,'signed_in':False}
@@ -456,15 +486,18 @@ def prepare_media(documents):
 
 def transfer(source,target,document,paths=None,present=None):
  present=present if isinstance(present,set) else set(present or [])
+ digest=fingerprint(document) if source is not None else None
  for index,(reference,info) in enumerate(document['files'].items(),1):
-  progress('Transferring files',group=GROUPS[document['group']][0],file=index,files=len(document['files']),skipped=len(present))
-  if reference in present:continue
+  if reference in present:
+   progress('Reusing a verified file',group=GROUPS[document['group']][0],file=index,files=len(document['files']))
+   continue
   total=info['size'];offset=0
+  progress('Transferring files',group=GROUPS[document['group']][0],file=index,files=len(document['files']),bytes=0,total_bytes=total)
   while offset<total or total==0 and offset==0:
    if source is None:
     with paths[reference].open('rb') as stream:stream.seek(offset);data=base64.b64encode(stream.read(CHUNK)).decode()
    else:
-    chunk=source.request('POST','/api/academic-sync/wire/read-media',{'group':document['group'],'reference':reference,'offset':offset,'digest':fingerprint(document)})
+    chunk=source.request('POST','/api/academic-sync/wire/read-media',{'group':document['group'],'reference':reference,'offset':offset,'digest':digest})
     data=chunk['data']
    result=receive_chunk(reference,offset,total,data) if target is None else target.request('POST','/api/academic-sync/wire/write-media',{'reference':reference,'offset':offset,'total':total,'data':data,'protocol':PROTOCOL})
    offset=result['offset']
@@ -485,8 +518,10 @@ def synchronize(plan_id,choices):
    if identity.get('protocol',1)<PROTOCOL:fail('Update the academic website receiver before syncing.')
    if settings['instance']!=plan['instance'] or identity['instance']!=settings['instance']:fail('The connection changed. Preview again.')
    groups=[r['group'] for r in plan['rows']]
+   progress('Checking whether website records changed since preview')
    latest=remote.request('POST','/api/academic-sync/wire/manifest',{'groups':groups})
    if latest['instance']!=settings['instance']:fail('The destination changed. Connect again.')
+   progress('Checking whether this computer changed since preview')
    current=manifest(groups);push=[];pull=[];paths_by_group={};expected_remote={};expected_local={};directions={}
    for row in plan['rows']:
     group=row['group'];action=row['action']
@@ -495,10 +530,12 @@ def synchronize(plan_id,choices):
     if action not in ('same','push','pull'):fail('Choose which copy to use for every category marked Review.',400)
     directions[group]=action
     if action=='push':
+     progress('Preparing records from this computer',group=row['label'])
      document,paths=snapshot(group)
      if fingerprint(document)!=row['local']['digest']:fail('Local records changed. Preview again.')
      push.append(document);paths_by_group[group]=paths;expected_remote[group]=row['website']['digest']
     elif action=='pull':
+     progress('Receiving website record details',group=row['label'])
      document=remote.request('POST','/api/academic-sync/wire/snapshot',{'group':group})
      if fingerprint(document)!=row['website']['digest']:fail('Website records changed. Preview again.')
      validate_document(document);pull.append(document);expected_local[group]=row['local']['digest']
