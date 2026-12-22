@@ -181,6 +181,22 @@ def receive_chunk(reference, offset, total, data):
    destination.parent.mkdir(parents=True,exist_ok=True);temporary.replace(destination)
   return {'complete':end==total,'offset':end}
 
+def result_account_references(document):
+ """Keep the Results wire format; scope account validation on the receiver."""
+ references={}
+ for name,rows in document['tables'].items():
+  table=Base.metadata.tables[name]
+  for column in table.columns:
+   if not any(fk.target_fullname=='app_users.id' for fk in column.foreign_keys):continue
+   for row in rows:
+    value=row[column.name]
+    if value is None:continue
+    if type(value) is not int:fail('A Results record contains an invalid login account ID.',400)
+    record=', '.join(f'{key.name}={row[key.name]}' for key in table.primary_key)
+    references.setdefault((value,),f'{name} ({record})')
+ return references
+
+
 def apply_documents(documents, expected, *, dry_run=False):
  if not isinstance(documents,list) or any(not isinstance(d,dict) or not isinstance(d.get('group'),str) for d in documents) or len(documents)!=len({d.get('group') for d in documents}):fail('Invalid category selection.',400)
  for doc in documents:validate_document(doc)
@@ -210,18 +226,31 @@ def apply_documents(documents, expected, *, dry_run=False):
     if set(doc['identities'])!=allowed:fail('Snapshot record identities are incomplete.',400)
     from .sync_exam_dependencies import scope_exam_dependencies
     required=scope_exam_dependencies(doc,incoming,db,fail)
+    result_accounts=result_account_references(doc) if doc['group']=='results' else None
     for name,proofs in doc['identities'].items():
      keys=[c.name for c in Base.metadata.tables[name].primary_key];fields=set(keys)|set(IDENTITIES[name])
      if not isinstance(proofs,list) or any(not isinstance(p,dict) or set(p)!=fields for p in proofs):fail('Invalid record identity proof.',400)
-     if required is not None:
+     checking_results_accounts=name=='app_users' and result_accounts is not None
+     if checking_results_accounts:
+      provided={tuple(proof[k] for k in keys) for proof in proofs}
+      missing=set(result_accounts)-provided
+      if missing:
+       account=min(missing)
+       fail(f'Results record {result_accounts[account]} is missing identity proof for login account #{account[0]}.',400)
+      proofs=[proof for proof in proofs if tuple(proof[k] for k in keys) in result_accounts]
+     elif required is not None:
       needed=required.get(name,set())
       provided={tuple(proof[k] for k in keys) for proof in proofs}
       if not needed<=provided:fail('An incoming exam is missing identity proof for a referenced '+name+' record. Include its related category in the sync.')
       proofs=[proof for proof in proofs if tuple(proof[k] for k in keys) in needed]
      destination={tuple(row[k] for k in keys):row for row in incoming.get(name,[]) } if name in incoming else {tuple(row[k] for k in keys):dict(row) for row in db.execute('SELECT * FROM "'+name+'"')}
      for proof in proofs:
-      row=destination.get(tuple(proof[k] for k in keys))
-      if row is None or any(row[k]!=proof[k] for k in fields):fail('Related record identities differ ('+name+'). Sync those categories together or reconcile the copies first.')
+      identity=tuple(proof[k] for k in keys)
+      row=destination.get(identity)
+      if row is None or any(row[k]!=proof[k] for k in fields):
+       if checking_results_accounts:
+        fail(f'Results record {result_accounts[identity]} refers to login account #{identity[0]}, which is missing or different on the receiving copy. Reconcile that account before syncing; no records were replaced.')
+       fail('Related record identities differ ('+name+'). Sync those categories together or reconcile the copies first.')
    for name,rows in incoming.items():
     keys=[c.name for c in Base.metadata.tables[name].primary_key]
     for row in rows:

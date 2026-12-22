@@ -1,6 +1,6 @@
 {
   "product": "OMR Software",
   "display_name": "GV OMR App - Designed by SID",
-  "version": "2026.023",
-  "features": "Academic sync: validate only referenced exam dependencies; retain receiving-only exam catalog entries; per-category website progress and bulk category selection/direction controls. Student account bulk deletion with verified backups preserves student records. Website owner-only factory reset offers selectable categories, dependency preview, rate-limited email OTP, typed confirmation and verified private backups. Desktop data and the original OMR website remain separate."
+  "version": "2026.024",
+  "features": "Results sync checks only login accounts referenced by incoming records. Unrelated accounts no longer block a Results-only transfer. If a referenced login differs or is missing, sync stops and identifies the record and account ID. Accounts sync still rejects conflicting identities."
 }
