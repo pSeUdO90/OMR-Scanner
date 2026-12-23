@@ -38,16 +38,18 @@ def bucket(values):
 def collect(db,student_id,curriculum_id=None,exam_type=None,from_date=None,to_date=None):
     if not db.get(Student,student_id):raise HTTPException(404,'Student not found')
     if from_date and to_date and from_date>to_date:raise HTTPException(400,'Start date must be on or before end date')
-    assignments={a.exam_id:a.curriculum_id for a in db.query(ExamSyllabus).all()}
-    sheets=db.query(ExamSheet).options(joinedload(ExamSheet.exam).joinedload(Exam.layout),selectinload(ExamSheet.question_results)).filter_by(student_id=student_id).all()
+    query=db.query(ExamSheet).join(Exam).options(joinedload(ExamSheet.exam).joinedload(Exam.layout),selectinload(ExamSheet.question_results)).filter(ExamSheet.student_id==student_id)
+    if curriculum_id:query=query.join(ExamSyllabus,ExamSyllabus.exam_id==Exam.id).filter(ExamSyllabus.curriculum_id==curriculum_id)
+    if exam_type:query=query.filter(Exam.exam_type==exam_type)
+    if from_date:query=query.filter(Exam.exam_date>=from_date)
+    if to_date:query=query.filter(Exam.exam_date<=to_date)
+    sheets=query.all()
+    assignments={s.exam_id:s.exam.syllabus_assignment.curriculum_id for s in sheets if s.exam.syllabus_assignment}
     approved={a.exam_id:a.sheet_id for a in db.query(PerformanceAttempt).filter_by(student_id=student_id).all()}
     grouped=defaultdict(list);pending=[]
     for s in sheets:
         exam=s.exam
         if not exam:continue
-        if curriculum_id and assignments.get(exam.id)!=curriculum_id:continue
-        if exam_type and exam.exam_type!=exam_type:continue
-        if from_date and exam.exam_date<from_date or to_date and exam.exam_date>to_date:continue
         if s.status=='evaluated' and exam.status in ('evaluated','published'):grouped[exam.id].append(s)
         else:pending.append({'exam_id':exam.id,'exam_name':exam.name,'sheet_id':s.id,'status':s.status,'reason':s.error_message or 'Result is not finalised'})
     chosen=[];duplicates=[]
@@ -119,7 +121,7 @@ def build_performance(db,student_id,curriculum_id=None,exam_type=None,from_date=
     peer_sheets=db.query(ExamSheet).filter(ExamSheet.exam_id.in_([h['exam_id'] for h in history]),ExamSheet.status=='evaluated',ExamSheet.student_id.is_not(None)).all() if history else []
     peer_groups=defaultdict(list)
     for s in peer_sheets:peer_groups[(s.exam_id,s.student_id)].append(s)
-    peer_approvals={(a.exam_id,a.student_id):a.sheet_id for a in db.query(PerformanceAttempt).all()}
+    peer_approvals={(a.exam_id,a.student_id):a.sheet_id for a in db.query(PerformanceAttempt).filter(PerformanceAttempt.exam_id.in_([h['exam_id'] for h in history])).all()} if history else {}
     peer_scores=defaultdict(list)
     for key,options in peer_groups.items():
         selected=options[0] if len(options)==1 else next((s for s in options if s.id==peer_approvals.get(key)),None)
@@ -132,9 +134,9 @@ def build_performance(db,student_id,curriculum_id=None,exam_type=None,from_date=
         total=sum(h['max_score'] for h in rows)
         return round(sum(h['score'] for h in rows)/total*100,2) if total else None
     actions=[];action_catalogues={}
-    for action in db.query(StudyAction).filter_by(student_id=student_id).order_by(StudyAction.created_at.desc()).all():
-        node=db.get(SyllabusNode,action.node_id)
-        if not node or curriculum_id and node.curriculum_id!=curriculum_id:continue
+    action_query=db.query(StudyAction,SyllabusNode).join(SyllabusNode,StudyAction.node_id==SyllabusNode.id).filter(StudyAction.student_id==student_id)
+    if curriculum_id:action_query=action_query.filter(SyllabusNode.curriculum_id==curriculum_id)
+    for action,node in action_query.order_by(StudyAction.created_at.desc()).all():
         if node.curriculum_id not in action_catalogues:
             action_catalogues[node.curriculum_id]={n['id']:n['path'] for n in catalog(db,node.curriculum_id)}
         path=action_catalogues[node.curriculum_id].get(node.id,f'Concept #{node.id}')
@@ -155,8 +157,14 @@ def build_performance(db,student_id,curriculum_id=None,exam_type=None,from_date=
 
 @router.get('/{student_id}/performance')
 def performance(student_id:int,curriculum_id:int|None=None,exam_type:str|None=None,from_date:date|None=None,to_date:date|None=None,
-                cohort:Literal['same_exam','class','section','session']='same_exam',db:Session=Depends(get_db)):
-    return build_performance(db,student_id,curriculum_id,exam_type,from_date,to_date,cohort)
+                cohort:Literal['same_exam','class','section','session']='same_exam',include_report:bool=False,
+                db:Session=Depends(get_db)):
+    document=build_performance(db,student_id,curriculum_id,exam_type,from_date,to_date,cohort)
+    if not include_report:
+        return document
+    from ..report_evidence import build_report
+    context=dict(curriculum_id=curriculum_id,exam_type=exam_type,from_date=from_date,to_date=to_date,cohort=cohort)
+    return {**document,'report':build_report(db,student_id,document,context)}
 
 
 @router.get('/{student_id}/performance/questions')

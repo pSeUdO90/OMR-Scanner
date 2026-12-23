@@ -1,4 +1,4 @@
-import { FormEvent, useEffect, useState } from "react";
+import { FormEvent, useEffect, useRef, useState } from "react";
 import { Link,useNavigate,useSearchParams } from "react-router-dom";
 import {applyTemplate,type ExamTemplate} from '../examTemplates';
 import { api, Exam, Layout, Student, Subject } from "../api";
@@ -26,6 +26,9 @@ export default function Exams({createOnly=false}:{createOnly?:boolean}) {
   const [students, setStudents] = useState<Student[]>([]);
   const [maps, setMaps] = useState<{ subject_id?: number; subject?: string; start_q: number; end_q: number }[]>([]);
   const [err, setErr] = useState("");
+  const [pageBusy,setPageBusy]=useState(false),[hasMore,setHasMore]=useState(false),[total,setTotal]=useState(0);
+  const pageGeneration=useRef(0);
+  async function loadExamPage(reset=false){const generation=++pageGeneration.current;setPageBusy(true);setErr('');try{const result=await api.get<{items:Exam[];total:number;has_more:boolean}>(`/api/workspace-preview/exams?limit=12&offset=${reset?0:exams.length}`);if(generation!==pageGeneration.current)return;setExams(current=>reset?result.items:[...current,...result.items.filter(row=>!current.some(item=>item.id===row.id))]);setTotal(result.total);setHasMore(result.has_more);}catch(error){if(generation===pageGeneration.current)setErr(error instanceof Error?error.message:'Could not load exams');}finally{if(generation===pageGeneration.current)setPageBusy(false);}}
   const [selected, setSelected] = useState<Set<number>>(new Set());
   const confirm = useConfirm();
   const [form, setForm] = useState<ExamFormState>({
@@ -48,16 +51,15 @@ export default function Exams({createOnly=false}:{createOnly?:boolean}) {
   });
 
   useEffect(() => {
+    if(!createOnly){void loadExamPage(true);return ()=>{pageGeneration.current++;};}
     Promise.all([
-      api.get<Exam[]>("/api/exams"),
       api.get<Layout[]>("/api/layouts"),
       api.get<Subject[]>("/api/subjects"),
       api.get<Student[]>("/api/students"),
       api.get<{ test_id: string }>("/api/exams/next-test-id"),
       api.get<ExamTemplate[]>('/api/exam-templates'),
-    ]).then(([examRows, layoutRows, subjectRows, studentRows, nextId,templateRows]) => {
+    ]).then(([layoutRows, subjectRows, studentRows, nextId,templateRows]) => {
       const usable = layoutRows.filter((item) => item.is_finalized || item.is_builtin);
-      setExams(examRows);
       setLayouts(usable);
       setSubjects(subjectRows);
       setStudents(studentRows);
@@ -78,7 +80,7 @@ export default function Exams({createOnly=false}:{createOnly?:boolean}) {
       const chosen=templateRows.find(row=>row.id===requestedTemplate);
       if(chosen){setTemplateId(chosen.id);setForm(current=>applyTemplate({...current,test_id:nextId.test_id},chosen));setMaps(chosen.config.subject_maps);}
     }).catch(e=>setErr(e instanceof Error?e.message:'Could not load exams'));
-  }, [requestedTemplate]);
+  }, [requestedTemplate,createOnly]);
 
   const onSubmit = async (e: FormEvent) => {
     e.preventDefault();
@@ -88,7 +90,7 @@ export default function Exams({createOnly=false}:{createOnly?:boolean}) {
       if(createOnly){navigate(`/exams/${created.id}`);return;}
       const nextId = await api.get<{ test_id: string }>("/api/exams/next-test-id");
       setForm((f) => ({ ...f, name: "", test_id: nextId.test_id, test_id_override: null }));
-      setExams(await api.get<Exam[]>("/api/exams"));
+      await loadExamPage(true);
     } catch (error) {
       setErr(error instanceof Error ? error.message : "Could not create exam");
     }
@@ -115,7 +117,7 @@ export default function Exams({createOnly=false}:{createOnly?:boolean}) {
       />
       </>}
       {!createOnly&&<div className="card">
-        <div className="collection-heading"><h3>All exams <span className="collection-count">{exams.length} assessments</span></h3><RecordViewToggle view={view} onChange={setView}/></div>
+        <div className="collection-heading"><h3>All exams <span className="collection-count">{pageBusy&&!exams.length?'Loading…':`${total} assessments`}</span></h3><RecordViewToggle view={view} onChange={setView}/></div>
         <BulkBar
           count={selected.size}
           onDelete={async () => {
@@ -127,13 +129,13 @@ export default function Exams({createOnly=false}:{createOnly?:boolean}) {
             try {
               for (const id of selected) await api.del(`/api/exams/${id}`);
               setSelected(new Set());
-              setExams(await api.get<Exam[]>("/api/exams"));
+              await loadExamPage(true);
             } catch (error) {
               setErr(error instanceof Error ? error.message : "Could not delete exam");
             }
           }}
         />
-{view==='cards'?<><label className="collection-select-all"><input type="checkbox" checked={exams.length>0&&exams.every(exam=>selected.has(exam.id))} onChange={event=>setSelected(setAll(exams.map(exam=>exam.id),event.target.checked))}/>Select all exams</label><div className="record-grid">{exams.map(exam=><ExamCard key={exam.id} exam={exam} selected={selected.has(exam.id)} onSelect={on=>setSelected(toggleId(selected,exam.id,on))} actions={<>
+{view==='cards'?<><label className="collection-select-all"><input type="checkbox" checked={exams.length>0&&exams.every(exam=>selected.has(exam.id))} onChange={event=>setSelected(setAll(exams.map(exam=>exam.id),event.target.checked))}/>{hasMore?'Select loaded exams':'Select all exams'}</label><div className="record-grid">{exams.map(exam=><ExamCard key={exam.id} exam={exam} selected={selected.has(exam.id)} onSelect={on=>setSelected(toggleId(selected,exam.id,on))} actions={<>
                   <EditLink to={`/exams/${exam.id}?tab=edit`}>Edit</EditLink>
                   <Link className="btn secondary" to={`/exams/${exam.id}?tab=evaluation`}>Evaluate</Link>
                   <DeleteButton
@@ -142,7 +144,7 @@ export default function Exams({createOnly=false}:{createOnly?:boolean}) {
                       if (!ok) return;
                       try {
                         await api.del(`/api/exams/${exam.id}`);
-                        setExams(await api.get<Exam[]>("/api/exams"));
+                        await loadExamPage(true);
                       } catch (error) {
                         setErr(error instanceof Error ? error.message : "Could not delete exam");
                       }
@@ -183,7 +185,7 @@ export default function Exams({createOnly=false}:{createOnly?:boolean}) {
                       if (!ok) return;
                       try {
                         await api.del(`/api/exams/${exam.id}`);
-                        setExams(await api.get<Exam[]>("/api/exams"));
+                        await loadExamPage(true);
                       } catch (error) {
                         setErr(error instanceof Error ? error.message : "Could not delete exam");
                       }
@@ -196,7 +198,11 @@ export default function Exams({createOnly=false}:{createOnly?:boolean}) {
             ))}
           </tbody>
         </table></div>}
-      {exams.length===0&&<p className="muted">No exams yet. Create an exam to get started.</p>}
+      {err&&<p className="error" role="alert">{err} <button className="secondary" onClick={()=>void loadExamPage(exams.length===0)}>Retry</button></p>}
+      {pageBusy&&<p role="status">Loading assessments…</p>}
+      {hasMore&&<button className="secondary" disabled={pageBusy} onClick={()=>void loadExamPage()}>{pageBusy?'Loading…':'Load more exams'}</button>}
+      {hasMore&&<p className="muted">Showing {exams.length} of {pageBusy&&!exams.length?'Loading…':`${total} assessments`}. Selection applies to loaded exams.</p>}
+      {!pageBusy&&!err&&exams.length===0&&<p className="muted">No exams yet. Create an exam to get started.</p>}
       </div>}
     </>
   );

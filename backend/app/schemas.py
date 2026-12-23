@@ -1,10 +1,21 @@
 from datetime import date, datetime
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 from .marking import MarkingScheme, MarkingSection
 
 
 class StudentIn(BaseModel):
+    email: str = Field(default="", max_length=254)
+
+    @field_validator("email")
+    @classmethod
+    def valid_recovery_email(cls, value):
+        import re
+        value=value.strip().lower()
+        if value and not re.fullmatch(r"[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+",value):
+            raise ValueError("Enter a valid student or parent email address")
+        return value
+
     roll_no: str
     name: str
     gender: str = ""

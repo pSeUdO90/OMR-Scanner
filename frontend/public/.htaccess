@@ -1,0 +1,20 @@
+Options -Indexes
+DirectoryIndex index.html
+RewriteEngine On
+RewriteRule ^studio-v2/.*\.php$ - [F,L,NC]
+RewriteRule ^api/ connection/academic-rpc.php [L,QSA]
+<FilesMatch "^(default\.php|index\.php|.*\.(sql|log|sqlite|db|zip|bak))$">
+ Require all denied
+</FilesMatch>
+RewriteCond %{REQUEST_FILENAME} !-f
+RewriteCond %{REQUEST_FILENAME} !-d
+RewriteRule ^ index.html [L]
+
+<IfModule mod_headers.c>
+ <FilesMatch "-[A-Za-z0-9_-]{8,}\.(js|css|woff2?|ttf)$">
+  Header set Cache-Control "public, max-age=31536000, immutable"
+ </FilesMatch>
+ <FilesMatch "(^index\.html$|^academic-connection\.js$)">
+  Header always set Cache-Control "no-cache, no-store, must-revalidate"
+ </FilesMatch>
+</IfModule>

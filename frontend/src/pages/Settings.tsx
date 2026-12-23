@@ -2,7 +2,7 @@ import { FormEvent, useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { api, type AppSettings, type FolderListing } from "../api";
 import { useAuth } from "../auth";
-import { brandingLogoUrl, notifyLogoUpdated } from "../branding";
+import { brandingLogoUrl, notifyLogoUpdated, useBrandingLogo } from "../branding";
 import PageTitle from "../components/PageTitle";
 import { UploadBar, useUpload } from "../components/TaskProgress";
 
@@ -17,7 +17,8 @@ export default function Settings() {
   const [actions, setActions] = useState<string[]>(["view", "edit", "delete"]);
   const [roles, setRoles] = useState<string[]>(["admin", "user"]);
   const [matrix, setMatrix] = useState<RoleMatrix>({});
-  const [logoUrl, setLogoUrl] = useState(brandingLogoUrl());
+  const logoUrl = useBrandingLogo();
+  const setLogoUrl = (url:string) => notifyLogoUpdated(url);
   const [hasCustomLogo, setHasCustomLogo] = useState(false);
   const logoRef = useRef<HTMLInputElement>(null);
   const upload = useUpload();
@@ -195,47 +196,7 @@ export default function Settings() {
           </div>
         )}
       </form>
-      <form className="card" onSubmit={saveRoles}>
-        <h3>User Roles</h3>
-        <p className="muted">Tick View, Edit, and Delete for every tab. Users only see tabs they can view.</p>
-        <div className="role-tables">
-          {roles.map((role) => (
-            <div className="role-table-wrap" key={role}>
-              <h4>{role === "admin" ? "Admin" : "User"}</h4>
-              <table className="role-matrix">
-                <thead>
-                  <tr>
-                    <th>Tab</th>
-                    {actions.map((action) => (
-                      <th key={action}>{action[0].toUpperCase() + action.slice(1)}</th>
-                    ))}
-                  </tr>
-                </thead>
-                <tbody>
-                  {tabs.map((tab) => (
-                    <tr key={`${role}-${tab.key}`}>
-                      <td>{tab.label}</td>
-                      {actions.map((action) => (
-                        <td key={action}>
-                          <input
-                            type="checkbox"
-                            disabled={!admin}
-                            checked={(matrix[role]?.[tab.key] || []).includes(action)}
-                            onChange={() => toggle(role, tab.key, action)}
-                            aria-label={`${role} ${tab.label} ${action}`}
-                          />
-                        </td>
-                      ))}
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          ))}
-        </div>
-        {admin && <button type="submit">Save Role Settings</button>}
-        {!admin && <p className="muted">Only an admin can change role permissions.</p>}
-      </form>
+      {admin&&<section className="card"><h3>User Roles</h3><p className="muted">Assign account roles, control submenu visibility and manage view, edit and delete permissions.</p><Link className="btn secondary" to="/settings/user-roles">Manage User Roles</Link></section>}
       {msg && <p>{msg}</p>}
       {err && <p className="error">{err}</p>}
       {browseOpen && (

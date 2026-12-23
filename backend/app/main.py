@@ -10,7 +10,7 @@ from fastapi.middleware.trustedhost import TrustedHostMiddleware
 import re
 from pathlib import Path
 
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, Request, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
@@ -21,6 +21,7 @@ from sqlalchemy.exc import OperationalError
 from .database import Base, SessionLocal, engine
 from .routers import auth, exams, layouts, students, subjects, syllabus, question_mapping, performance, academics, exam_templates
 from .routers import question_bank, question_tagging, student_scorecards, teachers, student_reports, historical_exams, online_tagging, analytics
+from . import academic_models
 from . import analytics_models  # noqa: F401 — register Analytics 2.0 tables with Base.metadata
 from .academic import seed_existing
 from .security import user_from_token
@@ -30,94 +31,8 @@ from .seed import seed_reference_data
 
 
 def _ensure_columns() -> None:
-    with engine.begin() as conn:
-        cols = {row[1] for row in conn.execute(text("PRAGMA table_info(exams)")).fetchall()}
-        if cols and "teacher_ids" not in cols:
-            conn.execute(text("ALTER TABLE exams ADD COLUMN teacher_ids JSON NOT NULL DEFAULT '[]'"))
-        if cols and "sample_path" not in cols:
-            conn.execute(text("ALTER TABLE exams ADD COLUMN sample_path VARCHAR(500) DEFAULT ''"))
-        layout_cols = {row[1] for row in conn.execute(text("PRAGMA table_info(omr_layouts)")).fetchall()}
-        if layout_cols and "sample_path" not in layout_cols:
-            conn.execute(text("ALTER TABLE omr_layouts ADD COLUMN sample_path VARCHAR(500) DEFAULT ''"))
-        if layout_cols and "field_map_json" not in layout_cols:
-            conn.execute(text("ALTER TABLE omr_layouts ADD COLUMN field_map_json TEXT DEFAULT '{}'"))
-        if layout_cols and "is_finalized" not in layout_cols:
-            conn.execute(text("ALTER TABLE omr_layouts ADD COLUMN is_finalized BOOLEAN DEFAULT 1"))
-        if cols and "test_id" not in cols:
-            conn.execute(text("ALTER TABLE exams ADD COLUMN test_id VARCHAR(40) DEFAULT ''"))
-        if cols and "test_no" not in cols:
-            conn.execute(text("ALTER TABLE exams ADD COLUMN test_no VARCHAR(40) DEFAULT ''"))
-        if cols and "field_map_json" not in cols:
-            conn.execute(text("ALTER TABLE exams ADD COLUMN field_map_json TEXT DEFAULT '{}'"))
-        if cols and "grace_marks" not in cols:
-            conn.execute(text("ALTER TABLE exams ADD COLUMN grace_marks FLOAT DEFAULT 0"))
-        if cols and "grace_questions_json" not in cols:
-            conn.execute(text("ALTER TABLE exams ADD COLUMN grace_questions_json TEXT DEFAULT '[]'"))
-        if cols and "marking_scheme" not in cols:
-            conn.execute(text("ALTER TABLE exams ADD COLUMN marking_scheme VARCHAR(20) NOT NULL DEFAULT 'standard'"))
-        if cols and "marking_sections" not in cols:
-            conn.execute(text("ALTER TABLE exams ADD COLUMN marking_sections JSON NOT NULL DEFAULT '[]'"))
-        if cols and "class_name" not in cols:
-            conn.execute(text("ALTER TABLE exams ADD COLUMN class_name VARCHAR(40) DEFAULT ''"))
-        if cols and "class_names" not in cols:
-            conn.execute(text("ALTER TABLE exams ADD COLUMN class_names JSON"))
-        if cols and "section" not in cols:
-            conn.execute(text("ALTER TABLE exams ADD COLUMN section VARCHAR(20) DEFAULT ''"))
-        if cols and "batch" not in cols:
-            conn.execute(text("ALTER TABLE exams ADD COLUMN batch VARCHAR(40) DEFAULT ''"))
-        sheet_cols = {row[1] for row in conn.execute(text("PRAGMA table_info(exam_sheets)")).fetchall()}
-        if sheet_cols and "assigned_manually" not in sheet_cols:
-            conn.execute(text("ALTER TABLE exam_sheets ADD COLUMN assigned_manually BOOLEAN DEFAULT 0"))
-        if sheet_cols and "alignment_json" not in sheet_cols:
-            conn.execute(text("ALTER TABLE exam_sheets ADD COLUMN alignment_json TEXT DEFAULT '{}'"))
-        if sheet_cols and "partial_count" not in sheet_cols:
-            conn.execute(text("ALTER TABLE exam_sheets ADD COLUMN partial_count INTEGER NOT NULL DEFAULT 0"))
-        if sheet_cols and "numeric_responses" not in sheet_cols:
-            conn.execute(text("ALTER TABLE exam_sheets ADD COLUMN numeric_responses JSON NOT NULL DEFAULT '{}'"))
-        user_cols = {row[1] for row in conn.execute(text("PRAGMA table_info(app_users)")).fetchall()}
-        if user_cols and "must_change_password" not in user_cols:
-            conn.execute(text("ALTER TABLE app_users ADD COLUMN must_change_password BOOLEAN DEFAULT 0"))
-        if user_cols and "teacher_subject_id" not in user_cols:
-            conn.execute(text("ALTER TABLE app_users ADD COLUMN teacher_subject_id INTEGER REFERENCES subjects(id)"))
-        setting_cols = {row[1] for row in conn.execute(text("PRAGMA table_info(app_settings)")).fetchall()}
-        if setting_cols and "role_permissions_json" not in setting_cols:
-            conn.execute(text("ALTER TABLE app_settings ADD COLUMN role_permissions_json TEXT DEFAULT '{}'"))
-        if setting_cols and "logo_path" not in setting_cols:
-            conn.execute(text("ALTER TABLE app_settings ADD COLUMN logo_path VARCHAR(500) DEFAULT ''"))
-        syllabus_cols = {row[1] for row in conn.execute(text('PRAGMA table_info(syllabus_nodes)')).fetchall()}
-        for column in ('class_name', 'branch', 'unit'):
-            if syllabus_cols and column not in syllabus_cols:
-                conn.execute(text(f"ALTER TABLE syllabus_nodes ADD COLUMN {column} VARCHAR(160) DEFAULT ''"))
-        audit_cols = {row[1] for row in conn.execute(text('PRAGMA table_info(question_mapping_audit)')).fetchall()}
-        if audit_cols and 'source' not in audit_cols:
-            conn.execute(text("ALTER TABLE question_mapping_audit ADD COLUMN source VARCHAR(24) NOT NULL DEFAULT ''"))
-        teacher_cols = {row[1] for row in conn.execute(text('PRAGMA table_info(teachers)')).fetchall()}
-        for column, declaration in [('subject_id','INTEGER REFERENCES subjects(id)'),('user_id','INTEGER REFERENCES app_users(id)'),('phone',"VARCHAR(40) DEFAULT ''"),('email',"VARCHAR(254) DEFAULT ''")]:
-            if teacher_cols and column not in teacher_cols:
-                conn.execute(text(f'ALTER TABLE teachers ADD COLUMN {column} {declaration}'))
-        if teacher_cols:
-            conn.execute(text('CREATE UNIQUE INDEX IF NOT EXISTS uq_teacher_login ON teachers(user_id) WHERE user_id IS NOT NULL'))
-        _ensure_indexes(conn)
-
-
-# Foreign keys that routers filter on. create_all() skips tables that already
-# exist, so databases created before these indexes need them added here.
-FK_INDEXES = (
-    ("ix_exams_layout_id", "exams", "layout_id"),
-    ("ix_exam_sheets_exam_id", "exam_sheets", "exam_id"),
-    ("ix_exam_sheets_student_id", "exam_sheets", "student_id"),
-    ("ix_exam_subject_maps_exam_id", "exam_subject_maps", "exam_id"),
-    ("ix_exam_subject_maps_subject_id", "exam_subject_maps", "subject_id"),
-    ("ix_sheet_question_results_sheet_id", "sheet_question_results", "sheet_id"),
-    ("ix_user_sessions_user_id", "user_sessions", "user_id"),
-)
-
-
-def _ensure_indexes(conn) -> None:
-    tables = {row[0] for row in conn.execute(text("SELECT name FROM sqlite_master WHERE type='table'")).fetchall()}
-    for name, table, column in FK_INDEXES:
-        if table in tables:
-            conn.execute(text(f"CREATE INDEX IF NOT EXISTS {name} ON {table} ({column})"))
+    from .schema_migrations import ensure_columns
+    ensure_columns(engine)
 
 
 def init_db() -> None:
@@ -151,9 +66,13 @@ def check_machine_license():
 async def lifespan(_app):
     check_machine_license()
     stop = threading.Event()
-    threading.Thread(target=online_tag_pull.repeat_pull,
+    if os.environ.get("ACADEMIC_SUITE") != "1":
+        threading.Thread(target=online_tag_pull.repeat_pull,
                      args=(stop, logging.getLogger(__name__)),
                      name="omr-tag-pull", daemon=True).start()
+    if os.environ.get('ACADEMIC_DESKTOP')=='1':
+        from . import sync_jobs,academic_sync as sync_engine
+        threading.Thread(target=sync_jobs.scheduler,args=(sync_engine,stop),name='academic-auto-sync',daemon=True).start()
     try:
         yield
     finally:
@@ -162,6 +81,29 @@ async def lifespan(_app):
 
 app = FastAPI(title="GV OMR App - Designed by SID", version="1.0.0", lifespan=lifespan,
     docs_url=None if hosted() else '/docs',redoc_url=None if hosted() else '/redoc',openapi_url=None if hosted() else '/openapi.json')
+
+@app.middleware('http')
+async def request_diagnostics(request: Request, call_next):
+    from uuid import uuid4
+    correlation = uuid4().hex[:16]
+    started = time.perf_counter()
+    response = await call_next(request)
+    elapsed = (time.perf_counter() - started) * 1000
+    response.headers['X-Request-ID'] = correlation
+    response.headers['Server-Timing'] = f'app;dur={elapsed:.1f}'
+    if response.status_code >= 500 or elapsed > 2000:
+        # Route templates exclude record IDs, query strings and request bodies.
+        route = getattr(request.scope.get('route'), 'path', 'unmatched')
+        logging.getLogger('omr.requests').warning(
+            'request id=%s method=%s route=%s status=%d duration_ms=%.1f',
+            correlation, request.method, route, response.status_code, elapsed,
+        )
+    return response
+
+@app.exception_handler(HTTPException)
+async def shared_error_response(request: Request, error: HTTPException):
+    return JSONResponse({"ok":False,"detail":error.detail,"error":error.detail},status_code=error.status_code,headers=error.headers)
+
 
 app.add_middleware(
     CORSMiddleware,
@@ -173,6 +115,19 @@ app.add_middleware(
 if hosted():
     app.add_middleware(TrustedHostMiddleware,allowed_hosts=HOSTING_SETTINGS['hosts'])
 
+from .routers import student_portal, academic_studio, local_setup, navigation_roles
+from .routers import academic_sync
+from .routers import workspace_preview
+app.include_router(workspace_preview.router)
+app.include_router(navigation_roles.router)
+app.include_router(local_setup.router)
+app.include_router(student_portal.router)
+app.include_router(academic_studio.router)
+from .routers import factory_reset,password_recovery,student_logins
+app.include_router(factory_reset.router)
+app.include_router(password_recovery.router)
+app.include_router(student_logins.router)
+app.include_router(academic_sync.router)
 app.include_router(auth.router)
 app.include_router(syllabus.router)
 app.include_router(question_mapping.router)
@@ -192,7 +147,7 @@ app.include_router(question_tagging.router)
 app.include_router(student_scorecards.router)
 app.include_router(analytics.router)
 
-PUBLIC_API = {"/api/health", "/api/ready", "/api/auth/login", "/api/branding/logo", "/api/branding/version"}
+PUBLIC_API = {"/api/auth/recovery/options","/api/auth/recovery/request","/api/auth/recovery/reset","/api/academic-setup/password","/api/health", "/api/ready", "/api/auth/login", "/api/branding/logo", "/api/branding/metadata", "/api/branding/version"}
 
 # Reachable while an account still owes a password change, so the user can see
 # who they are, set a new password, and sign out. Everything else waits.
@@ -222,13 +177,15 @@ async def hosting_protection(request:Request,call_next):
     if hosted():
         response.headers['X-Content-Type-Options']='nosniff'
         response.headers['Referrer-Policy']='no-referrer'
-        if request.url.path.startswith('/api/'):
+        if request.url.path.startswith('/api/') and request.url.path not in {'/api/branding/logo','/api/branding/metadata'}:
             response.headers['Cache-Control']='no-store'
     return response
 
 @app.middleware("http")
 async def require_api_login(request: Request, call_next):
     path = request.url.path
+    if os.environ.get("ACADEMIC_SUITE") == "1" and path.startswith(("/api/online-tagging", "/api/system/update", "/api/system/restart")):
+        return JSONResponse({"detail": "External publishing and desktop updates are unavailable in the academic suite"}, status_code=403)
     if request.method == "OPTIONS":
         return await call_next(request)
     if path.startswith("/api/") and path not in PUBLIC_API:
@@ -240,18 +197,31 @@ async def require_api_login(request: Request, call_next):
             user = user_from_token(db, token)
             must_change = bool(user.must_change_password) if user else False
             is_teacher = user is not None and user.role == "teacher"
+            is_student = user is not None and user.role == "student"
         if user is None:
             return JSONResponse({"detail": "Not authenticated"}, status_code=401)
+        # Reuse the identity already checked for this request. Only scalar user
+        # fields are consumed downstream; no session survives the request.
+        request.state.user = user
         if must_change and path not in PASSWORD_CHANGE_API:
             return JSONResponse(
                 {"detail": "Set a new password before using the app"},
                 status_code=403,
             )
+        if is_student and path not in PASSWORD_CHANGE_API and not (path == "/api/student-portal" or path.startswith("/api/student-portal/")):
+            return JSONResponse({"detail": "Student access is limited to your own portal"}, status_code=403)
         if (is_teacher and path not in PASSWORD_CHANGE_API
                 and not any(path == prefix or path.startswith(prefix + "/") for prefix in (
-                    "/api/question-bank", "/api/question-tagging",
+                    "/api/question-bank", "/api/question-tagging", "/api/academic-studio",
                 ))):
             return JSONResponse({"detail": "Teacher accounts can only access question tagging"}, status_code=403)
+    if path.startswith('/api/') and request.method in {'POST','PUT','PATCH','DELETE'} and not path.startswith('/api/factory-reset/'):
+        from . import factory_reset
+        try:
+            with factory_reset.write_request():
+                return await call_next(request)
+        except HTTPException as error:
+            return JSONResponse({'detail':error.detail},status_code=error.status_code)
     return await call_next(request)
 
 
@@ -291,7 +261,7 @@ def branding_version():
     except (OSError, ValueError):
         manifest = None
     version = manifest.get("version") if isinstance(manifest, dict) else None
-    if not isinstance(version, str) or not re.fullmatch(r"[0-9]{1,6}(?:\.[0-9]{1,6}){1,3}", version):
+    if not isinstance(version, str) or not re.fullmatch(r"[0-9]{1,6}(?:\.[0-9]{1,6}){0,3}", version):
         version = None
     return JSONResponse({"version": version}, headers={"Cache-Control": "no-store"})
 

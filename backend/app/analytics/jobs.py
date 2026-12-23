@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from hashlib import sha256
 from datetime import datetime, timedelta
 from uuid import uuid4
 
@@ -14,7 +15,6 @@ from ..analytics_models import AnalyticsReportJob
 from ..database import UPLOAD_DIR
 from ..models import AppUser, ExamSheet
 from .pdf_report import build_report_pdf
-from .rules import snapshot_cache_key
 from .service import build_snapshot, require_analytics_access
 from .store import load_settings
 
@@ -26,19 +26,13 @@ def require_audience(user: AppUser, audience: str) -> None:
         raise HTTPException(status_code=403, detail="Administrative reports are limited to administrator accounts.")
 
 
-def _revision(sheet: ExamSheet) -> str:
-    return "|".join(
-        str(value)
-        for value in (
-            sheet.raw_score,
-            sheet.max_score,
-            sheet.right_count,
-            sheet.wrong_count,
-            sheet.left_count,
-            sheet.invalid_count,
-            sheet.partial_count or 0,
-        )
-    )
+def _report_cache_key(snapshot, settings, library) -> str:
+    """Every rendered input participates; generation time alone does not."""
+    content = snapshot.model_dump(mode="json")
+    content["meta"].pop("generated_at", None)
+    payload = {"template": "report-cache-v2", "snapshot": content,
+               "settings": settings.model_dump(mode="json"), "guidance": library}
+    return sha256(json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode()).hexdigest()
 
 
 def create_report_job(
@@ -51,26 +45,25 @@ def create_report_job(
 ) -> AnalyticsReportJob:
     require_analytics_access(user, db)
     require_audience(user, audience)
+    # version includes the exam override revision, so a changed exam policy misses this cache.
     settings, version = load_settings(db, exam_id=exam_id)
     sheet = db.get(ExamSheet, sheet_id)
     if sheet is None or sheet.exam_id != exam_id:
         raise HTTPException(status_code=404, detail="Published scorecard not found.")
-    cohort_size = (
-        db.query(ExamSheet)
-        .filter(
-            ExamSheet.exam_id == exam_id,
-            ExamSheet.status == "evaluated",
-            ExamSheet.student_id.is_not(None),
-        )
-        .count()
-    )
-    cache_key = snapshot_cache_key(
-        student_id=sheet.student_id,
+    from .guidance import load_approved
+
+    library = load_approved(db) if audience == "student" else None
+    # Validate publication and current inputs before considering a cached PDF.
+    snapshot = build_snapshot(
+        db,
         exam_id=exam_id,
-        result_revision=_revision(sheet),
+        sheet_id=sheet_id,
+        audience=audience,
+        settings=settings,
         settings_version=version,
-        cohort_size=cohort_size,
+        user=user,
     )
+    cache_key = _report_cache_key(snapshot, settings, library)
     now = datetime.now()
     existing = (
         db.query(AnalyticsReportJob)
@@ -88,16 +81,7 @@ def create_report_job(
         if Path(existing.pdf_path).exists():
             return existing
 
-    snapshot = build_snapshot(
-        db,
-        exam_id=exam_id,
-        sheet_id=sheet_id,
-        audience=audience,  # type: ignore[arg-type]
-        settings=settings,
-        settings_version=version,
-        user=user,
-    )
-    pdf, pages = build_report_pdf(snapshot, settings)
+    pdf, pages = build_report_pdf(snapshot, settings, library=library)
     if audience == "student" and pages != 2:
         raise HTTPException(status_code=500, detail=f"Student report rendered {pages} pages; expected 2.")
     if audience == "admin" and pages > settings.rules.admin_page_max:

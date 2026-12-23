@@ -1,12 +1,13 @@
 from fastapi import HTTPException
-from sqlalchemy.orm import object_session
+from collections import defaultdict
+from sqlalchemy.orm import joinedload, object_session
 from .teacher_models import Teacher
 from .syllabus_models import QuestionMapping
 
 def assigned_teachers(exam):
     db=object_session(exam)
     ids=exam.teacher_ids or []
-    return db.query(Teacher).filter(Teacher.id.in_(ids)).order_by(Teacher.name).all() if ids else []
+    return db.query(Teacher).options(joinedload(Teacher.subject)).filter(Teacher.id.in_(ids)).order_by(Teacher.name).all() if ids else []
 
 def set_teachers(db,exam,ids):
     if ids is None:return
@@ -22,12 +23,39 @@ def set_teachers(db,exam,ids):
 
 def tagging_status(exam,online=None):
     db=object_session(exam)
-    tagged={r.question_no for r in db.query(QuestionMapping).filter_by(exam_id=exam.id) if r.concepts}
+    tagged={number for (number,) in db.query(QuestionMapping.question_no).filter(QuestionMapping.exam_id==exam.id,QuestionMapping.concepts.any())}
     if online:
         cid=exam.syllabus_assignment.curriculum_id if exam.syllabus_assignment else None
         tagged.update(online.get(f'{exam.id}:{cid}',[]))
+    return _tagging_rows(exam, tagged, assigned_teachers(exam))
+
+
+def tagging_status_many(db, exams):
+    """Read tag numbers and teachers in batches, without loading concept rows."""
+    tagged = defaultdict(set)
+    exam_ids = [exam.id for exam in exams]
+    teacher_ids = sorted({tid for exam in exams for tid in (exam.teacher_ids or [])})
+    teachers = {}
+    for start in range(0, len(exam_ids), 400):
+        for exam_id, number in db.query(QuestionMapping.exam_id, QuestionMapping.question_no).filter(
+            QuestionMapping.exam_id.in_(exam_ids[start:start + 400]),
+            QuestionMapping.concepts.any(),
+        ):
+            tagged[exam_id].add(number)
+    for start in range(0, len(teacher_ids), 400):
+        for teacher in db.query(Teacher).options(joinedload(Teacher.subject)).filter(
+            Teacher.id.in_(teacher_ids[start:start + 400])
+        ):
+            teachers[teacher.id] = teacher
+    return {exam.id: _tagging_rows(
+        exam, tagged[exam.id],
+        sorted((teachers[tid] for tid in (exam.teacher_ids or []) if tid in teachers), key=lambda row: row.name),
+    ) for exam in exams}
+
+
+def _tagging_rows(exam, tagged, teachers):
     rows=[]
-    for teacher in assigned_teachers(exam):
+    for teacher in teachers:
         questions={q for m in exam.subject_maps if m.subject_id==teacher.subject_id for q in range(m.start_q,m.end_q+1)}
         mapped=len(questions&tagged)
         rows.append({'teacher_id':teacher.id,'teacher_name':teacher.name,'subject':teacher.subject.name if teacher.subject else '',

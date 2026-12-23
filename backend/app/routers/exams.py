@@ -16,10 +16,11 @@ from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from openpyxl import Workbook
 from openpyxl.styles import Font
 from PIL import Image
+from sqlalchemy import case, func
 from sqlalchemy.orm import Session, joinedload, selectinload
 from starlette.concurrency import run_in_threadpool
 
-from ..exam_teachers import set_teachers, tagging_status
+from ..exam_teachers import set_teachers, tagging_status, tagging_status_many
 from ..database import UPLOAD_DIR, get_db
 from ..permissions import require_resource_permission
 from ..exam_audit import ExamAuditEvent, record_exam_change
@@ -111,7 +112,7 @@ def validate_custom_test_id(db: Session, value: str, layout: OmrLayout, *, exam:
         grid = config.get("test_id") or {}
         sizes = [int(grid["cols"])] if grid.get("cols") else []
     if sizes and len(value) > min(sizes):
-        raise HTTPException(400, f"The selected layoutâ€™s Test ID block has only {min(sizes)} columns.")
+        raise HTTPException(400, f"The selected layout’s Test ID block has only {min(sizes)} columns.")
     # Treat equivalent zero-padded IDs as duplicates, but keep the entered text.
     existing = db.query(Exam.test_id)
     if exam is not None:
@@ -122,7 +123,7 @@ def validate_custom_test_id(db: Session, value: str, layout: OmrLayout, *, exam:
     return value
 
 
-def _exam_out(exam: Exam, *, with_analysis: bool = False) -> ExamOut:
+def _exam_out(exam: Exam, *, with_analysis: bool = False, sheet_counts=None, tags=None) -> ExamOut:
     maps = []
     for mapping in exam.subject_maps:
         maps.append(
@@ -134,9 +135,11 @@ def _exam_out(exam: Exam, *, with_analysis: bool = False) -> ExamOut:
                 subject_name=mapping.subject.name if mapping.subject else "",
             )
         )
-    sheets = exam.sheets or []
+    if sheet_counts is None:
+        sheets = exam.sheets or []
+        sheet_counts = (len(sheets), sum(s.status in ("evaluated", "unmatched") for s in sheets))
     return ExamOut(
-        id=exam.id,teacher_ids=exam.teacher_ids or [],tagging_status=tagging_status(exam),
+        id=exam.id,teacher_ids=exam.teacher_ids or [],tagging_status=tagging_status(exam) if tags is None else tags,
         syllabus_id=exam.syllabus_assignment.curriculum_id if exam.syllabus_assignment else None,
         name=exam.name,
         exam_date=exam.exam_date,
@@ -155,8 +158,8 @@ def _exam_out(exam: Exam, *, with_analysis: bool = False) -> ExamOut:
         created_at=exam.created_at,
         subject_maps=maps,
         answer_key=json.loads(exam.answer_key_json or "{}"),
-        sheet_count=len(sheets),
-        evaluated_count=sum(1 for s in sheets if s.status in ("evaluated", "unmatched")),
+        sheet_count=sheet_counts[0],
+        evaluated_count=sheet_counts[1],
         has_sample=bool(getattr(exam, "sample_path", "")),
         test_id=getattr(exam, "test_id", "") or "",
         test_no=getattr(exam, "test_no", "") or "",
@@ -211,13 +214,17 @@ def list_exams(db: Session = Depends(get_db)):
         db.query(Exam)
         .options(
             joinedload(Exam.layout),
-            selectinload(Exam.sheets),
             selectinload(Exam.subject_maps).joinedload(ExamSubjectMap.subject),
         )
         .order_by(Exam.id.desc())
         .all()
     )
-    return [_exam_out(exam) for exam in exams]
+    counts = {exam_id: (total, evaluated) for exam_id, total, evaluated in db.query(
+        ExamSheet.exam_id, func.count(ExamSheet.id),
+        func.sum(case((ExamSheet.status.in_(("evaluated", "unmatched")), 1), else_=0)),
+    ).group_by(ExamSheet.exam_id)} if exams else {}
+    tags = tagging_status_many(db, exams)
+    return [_exam_out(exam, sheet_counts=counts.get(exam.id, (0, 0)), tags=tags[exam.id]) for exam in exams]
 
 
 @router.get("/next-test-id")
@@ -479,6 +486,9 @@ def delete_exam(exam_id: int, db: Session = Depends(get_db)):
     roster = db.get(ExamRoster, exam_id)
     if roster is not None:
         db.delete(roster)
+    # Mapping has no ORM relationship to Exam; flush its concept children and
+    # mapping rows before deleting the referenced exam under FK enforcement.
+    db.flush()
     db.delete(exam)
     db.commit()
     if dest.exists():
@@ -1154,7 +1164,7 @@ def sheet_overlay(exam_id: int, sheet_id: int, db: Session = Depends(get_db)):
 
 
 @router.get("/{exam_id}/sheets/{sheet_id}/image")
-def sheet_image(exam_id: int, sheet_id: int, db: Session = Depends(get_db), original: bool | None = None):
+def sheet_image(exam_id: int, sheet_id: int, db: Session = Depends(get_db), original: bool | None = None, compact: bool = False):
     sheet = _get_sheet(db, exam_id, sheet_id)
     if original is not True and sheet.overlay_path and Path(sheet.overlay_path).exists():
         path = sheet.overlay_path
@@ -1164,6 +1174,10 @@ def sheet_image(exam_id: int, sheet_id: int, db: Session = Depends(get_db), orig
         path = sheet.stored_path
     if not path or not Path(path).exists():
         raise HTTPException(404, "Sheet image not found")
+    if compact:
+        from ..image_previews import compact_image
+        try:path=compact_image(Path(path),UPLOAD_DIR/'academic-web-previews')
+        except (OSError,ValueError):pass
     return FileResponse(path)
 
 

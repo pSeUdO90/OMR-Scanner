@@ -1,10 +1,13 @@
 import { Link, Navigate, Route, Routes } from "react-router-dom";
-import { useEffect, useMemo, useState } from "react";
+import { CSSProperties, useEffect, useMemo, useState } from "react";
+import {OMR_MENU_ASSETS} from "../omrMenuAssets";
+import "./analyticsLauncher.css";
 import { api, authFileUrl, type Exam } from "../api";
 import PageTitle from "../components/PageTitle";
 import Reports from "./Reports";
 import AnalyticsSettingsPage from "./AnalyticsSettings";
 import AnalyticsReportPrint from "./AnalyticsReportPrint";
+import GuidanceLibrary from "./GuidanceLibrary";
 import { AcademicAnalytics, CumulativeAnalytics, InterventionsPage, StudentAnalytics } from "./AnalyticsWorkspaces";
 import "./analytics.css";
 
@@ -35,53 +38,28 @@ function AnalyticsHome() {
     <div className="analytics-hub">
       <PageTitle
         icon="reports"
-        subtitle="Student Learning Diagnostic & Counselling — compare to diagnose; personalise to improve; compete to excel."
+        subtitle="Reports, diagnostics and learning insights in one place."
       >
-        Analytics
+        Analytics Overview
       </PageTitle>
       {error && (
         <p className="error" role="alert">
           {error}
         </p>
       )}
-      {status && (
-        <p className="muted">
-          Analytics {status.analytics_version}
-          {status.enabled ? " enabled" : " disabled"} · settings v{status.version} · student report{" "}
-          {status.student_page_cap} pages · admin max {status.admin_page_max} pages
-          {status.preserve_legacy_reports ? " · legacy RWL exports preserved" : ""}
-        </p>
-      )}
-      <div className="analytics-grid">
-        <Link className="analytics-tile" to="/analytics/reports">
-          <strong>Reports</strong>
-          <span>Legacy RWL Excel/CSV exports and exam results entry points.</span>
-        </Link>
-        <Link className="analytics-tile" to="/analytics/generate">
-          <strong>Generate Diagnostic</strong>
-          <span>Student (2-page) or Administrative (≤8-page) printable learning reports.</span>
-        </Link>
-        <Link className="analytics-tile" to="/analytics/students">
-          <strong>Student Analytics</strong>
-          <span>Open a published scorecard, then print the personal learning report.</span>
-        </Link>
-        <Link className="analytics-tile" to="/analytics/cumulative">
-          <strong>Cumulative</strong>
-          <span>Comparable test trends and topic recurrence (uses student profile history).</span>
-        </Link>
-        <Link className="analytics-tile" to="/analytics/academic">
-          <strong>Academic</strong>
-          <span>Subject, chapter and topic aggregates across published exams.</span>
-        </Link>
-        <Link className="analytics-tile" to="/analytics/interventions">
-          <strong>Interventions</strong>
-          <span>Assignments, due dates and reassessment status (profile workflow).</span>
-        </Link>
-        <Link className="analytics-tile" to="/analytics/settings">
-          <strong>Analytics Settings</strong>
-          <span>Institution defaults, exam policies, display toggles and page caps.</span>
-        </Link>
-      </div>
+      <nav className="analytics-launcher-grid" aria-label="Analytics tools">
+        {[
+          {to:'/analytics/reports',label:'Reports',description:'Exam results and exports'},
+          {to:'/analytics/generate',label:'Generate diagnostic',description:'Create learning reports'},
+          {to:'/analytics/students',label:'Student analytics',description:'Individual performance'},
+          {to:'/analytics/cumulative',label:'Cumulative analytics',description:'Progress across exams'},
+          {to:'/analytics/academic',label:'Academic analytics',description:'Subject and topic insights'},
+          {to:'/analytics/settings',label:'Analytics settings',description:'Report and display preferences'},
+        ].map(item=>{const asset=OMR_MENU_ASSETS[item.to];return <Link key={item.to} to={item.to} className="analytics-launcher-card" style={{'--analytics-tone':asset.color} as CSSProperties}><span className="analytics-launcher-icon"><img src={'/menu-icons/'+asset.file} width="32" height="32" alt=""/></span><span className="analytics-launcher-copy"><strong>{item.label}</strong><small>{item.description}</small></span><span className="analytics-launcher-arrow" aria-hidden="true">↗</span></Link>;})}
+      </nav>
+      <div className="analytics-other-tools"><span>More tools</span><Link to="/analytics/interventions"><img src="/menu-icons/interventions.png" width="16" height="16" alt=""/>Interventions</Link><Link to="/analytics/guidance"><img src="/menu-icons/question-bank.png" width="16" height="16" alt=""/>Guidance library</Link></div>
+      {status&&!status.enabled&&<p className="muted">Analytics is turned off. Open Analytics settings to enable reports.</p>}
+
     </div>
   );
 }
@@ -292,6 +270,7 @@ export default function Analytics() {
       <Route path="cumulative" element={<CumulativeAnalytics />} />
       <Route path="academic" element={<AcademicAnalytics />} />
       <Route path="interventions" element={<InterventionsPage />} />
+      <Route path="guidance" element={<GuidanceLibrary />} />
       <Route path="settings" element={<AnalyticsSettingsPage />} />
       <Route path="print/:examId/:sheetId" element={<AnalyticsReportPrint />} />
       <Route path="*" element={<Navigate to="/analytics" replace />} />

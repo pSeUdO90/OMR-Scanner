@@ -12,6 +12,7 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
 
 from app.database import Base
+from app.database import SessionLocal
 from app.exam_validation import parse_key_text, validate_key, validate_marking, validate_subject_maps
 from app.models import Exam, ExamSheet, OmrLayout, Student
 from app.omr.processor import read_choice, read_digit_grid
@@ -21,6 +22,7 @@ from app.omr.layouts import gyana_vikash_180
 from app.scoring import bind_sheet_student, build_analytics, find_student_by_roll, parse_question_numbers, score_sheet
 from conftest import TestClient
 from app.main import app
+from app.models import AppUser
 
 
 @pytest.mark.parametrize("fills,expected", [([1, .7], "MULTI"), ([.6, 1], "MULTI"), ([1, 1], "MULTI"), ([1, 0], "A"), ([0, 0], None)])
@@ -393,8 +395,22 @@ def test_backend_enforces_view_edit_delete_permissions(api_exam):
 def test_last_admin_cannot_be_deactivated():
     client = TestClient(app)
     admin = client.get('/api/auth/me').json()
-    response = client.put('/api/users/'+str(admin['id']), json={
-        'username': admin['username'], 'role': 'admin', 'is_active': False,
-    })
-    assert response.status_code == 400
-    assert client.get('/api/auth/me').status_code == 200
+    with SessionLocal() as db:
+        other_admins = db.query(AppUser).filter(
+            AppUser.role == 'admin', AppUser.id != admin['id'], AppUser.is_active.is_(True)
+        ).all()
+        other_admin_ids = [row.id for row in other_admins]
+        for row in other_admins:
+            row.is_active = False
+        db.commit()
+    try:
+        response = client.put('/api/users/'+str(admin['id']), json={
+            'username': admin['username'], 'role': 'admin', 'is_active': False,
+        })
+        assert response.status_code == 400
+        assert client.get('/api/auth/me').status_code == 200
+    finally:
+        with SessionLocal() as db:
+            for row in db.query(AppUser).filter(AppUser.id.in_(other_admin_ids)).all():
+                row.is_active = True
+            db.commit()

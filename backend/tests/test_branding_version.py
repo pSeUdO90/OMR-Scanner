@@ -15,7 +15,7 @@ def test_branding_version_reads_the_running_installation_on_every_request(monkey
     (tmp_path / "release.json").write_text('{"version":"1999.1.1.1"}', encoding="utf-8")
     client = TestClient(main.app)
 
-    for version in ("2026.12.11.3", "2026.002"):
+    for version in ("2026.12.11.3", "2026.002", "25"):
         manifest.write_text(json.dumps({"version": version, "files": {"private": "hash"}}), encoding="utf-8-sig")
         response = client.get("/api/branding/version")
         assert response.status_code == 200

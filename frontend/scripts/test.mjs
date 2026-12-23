@@ -19,7 +19,7 @@ try {
     define: { "process.env.NODE_ENV": '"test"' },
   });
   await writeFile(bundle, result.outputFiles[0].text);
-  const run = spawnSync(process.execPath, ["--test", bundle], { stdio: "inherit" });
+  const run = spawnSync(process.execPath, ["--test", bundle, "tests/academicConnection.test.mjs"], { stdio: "inherit" });
   if (run.error) throw run.error;
   process.exitCode = run.status ?? 1;
 } finally {

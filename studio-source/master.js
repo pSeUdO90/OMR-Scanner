@@ -1,0 +1,32 @@
+function syncMaster(){
+  state.master??={sessions:['2026-2027'],classes:[],sections:[],subjects:[]};
+  const m=state.master;
+  for(const row of state.rows){
+    const c=classOf(row.section),s=sectionOf(row.section);
+    if(!m.classes.includes(c))m.classes.push(c);
+    if(!m.sections.some(x=>x.className===c&&x.name===s))m.sections.push({className:c,name:s});
+    if(!m.subjects.some(x=>x.name===row.subject))m.subjects.push({name:row.subject,short:shortSubjectNames[row.subject]||row.subject});
+  }
+  m.subjects.forEach(s=>shortSubjectNames[s.name]=s.short);
+}
+syncMaster();save();
+const masterNav=document.createElement('button');masterNav.dataset.view='master';masterNav.innerHTML='<span class="nav-icon">▦</span>Master';document.querySelector('[data-view="teachers"]').before(masterNav);masterNav.onclick=()=>go('master');
+const renderBeforeMaster=render;
+render=function(){syncMaster();if(view==='master'){renderMaster();return}renderBeforeMaster();};
+function masterList(items){return `<div class="master-list">${items.join('')||'<p class="sub">No records yet.</p>'}</div>`}
+function renderMaster(){
+  const m=state.master;
+  document.querySelectorAll('[data-view]').forEach(b=>b.classList.toggle('active',b.dataset.view==='master'));$('#breadcrumb').textContent='Master';
+  $('#app').innerHTML=title('Academic Master','Create the sessions, classes, sections, and subjects used across your school.')+`<div class="notice">Master records are saved in this browser. Add classes first, then their sections. Creating a session registers the academic year; separate session-wise syllabus storage is not connected yet.</div><div class="master-grid">
+  <section class="panel"><div class="panel-top"><h2>Sessions</h2><span class="pill">${m.sessions.length} records</span></div><form id="masterSession"><div class="master-fields"><label>Start year<input id="sessionStart" type="number" min="2000" max="2100" value="2026" required></label><label>End year<input id="sessionEnd" type="number" min="2001" max="2101" value="2027" required></label></div><button class="primary">Add Session</button></form>${masterList(m.sessions.map(s=>`<div class="master-item"><b>${esc(s)}</b><span class="sub">Academic session</span></div>`))}</section>
+  <section class="panel"><div class="panel-top"><h2>Classes</h2><span class="pill">${m.classes.length} records</span></div><form id="masterClass"><label>Class name<input id="newClass" placeholder="e.g. 10, 11, 12, Nursery" required maxlength="30"></label><button class="primary">Add Class</button></form>${masterList(m.classes.map(c=>`<div class="master-item"><b>Class ${esc(c)}</b><span class="sub">${m.sections.filter(s=>s.className===c).length} sections</span></div>`))}</section>
+  <section class="panel"><div class="panel-top"><h2>Sections</h2><span class="pill">${m.sections.length} records</span></div><form id="masterSection"><div class="master-fields"><label>Class<select id="sectionClass" required><option value="">Select Class</option>${opts(m.classes)}</select></label><label>Section name<input id="newSection" placeholder="e.g. A" required maxlength="20"></label></div><button class="primary" ${!m.classes.length?'disabled':''}>Add Section</button></form>${masterList(m.sections.map(s=>`<div class="master-item"><b>Class ${esc(s.className)}</b><span class="pill">Section ${esc(s.name)}</span></div>`))}</section>
+  <section class="panel"><div class="panel-top"><h2>Subjects</h2><span class="pill">${m.subjects.length} records</span></div><form id="masterSubject"><div class="master-fields"><label>Subject name<input id="newSubject" placeholder="e.g. Physics" required maxlength="60"></label><label>Short name<input id="newSubjectShort" placeholder="e.g. Phy" required maxlength="12"></label></div><button class="primary">Add Subject</button></form>${masterList(m.subjects.map(s=>`<div class="master-item"><b>${esc(s.name)}</b><span class="pill">${esc(s.short)}</span></div>`))}</section></div>`;
+  const finish=message=>{save();render();toast(message)};
+  $('#masterSession').onsubmit=e=>{e.preventDefault();let a=Number($('#sessionStart').value),b=Number($('#sessionEnd').value);if(b!==a+1)return toast('The end year must be the year after the start year.');let val=`${a}-${b}`;if(m.sessions.includes(val))return toast('This session already exists.');m.sessions.push(val);finish('Academic session created.')};
+  $('#masterClass').onsubmit=e=>{e.preventDefault();let val=$('#newClass').value.trim();if(!val)return;if(/[-_]/.test(val))return toast('Use a class name without hyphens or underscores.');if(m.classes.some(c=>c.toLowerCase()===val.toLowerCase()))return toast('This class already exists.');m.classes.push(val);finish('Class created. You can now add its sections.')};
+  $('#masterSection').onsubmit=e=>{e.preventDefault();let c=$('#sectionClass').value,s=$('#newSection').value.trim().toUpperCase();if(!c||!s)return;if(/[-_]/.test(s))return toast('Use a section name without hyphens or underscores.');if(m.sections.some(x=>x.className===c&&x.name.toLowerCase()===s.toLowerCase()))return toast('This section already exists for the selected class.');m.sections.push({className:c,name:s});finish('Section created and available in teacher assignments.')};
+  $('#masterSubject').onsubmit=e=>{e.preventDefault();let name=$('#newSubject').value.trim(),short=$('#newSubjectShort').value.trim();if(!name||!short)return;if(m.subjects.some(s=>s.name.toLowerCase()===name.toLowerCase()))return toast('This subject already exists.');if(m.subjects.some(s=>s.short.toLowerCase()===short.toLowerCase()))return toast('This short name is already used by another subject.');m.subjects.push({name,short});finish('Subject created and available in teacher assignments.')};
+}
+const masterStyles=document.createElement('style');masterStyles.textContent=`.master-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:20px}.master-grid .panel-top{margin-bottom:18px}.master-grid form{padding-bottom:18px;border-bottom:1px solid var(--line)}.master-grid form button{margin-top:8px}.master-fields{display:grid;grid-template-columns:1fr 1fr;gap:14px}.master-list{margin-top:10px;max-height:270px;overflow:auto}.master-item{display:flex;align-items:center;justify-content:space-between;gap:15px;padding:12px 0;border-bottom:1px solid var(--line);font-size:14px}.master-item b{font-weight:500}@media(max-width:850px){.master-grid{grid-template-columns:1fr}}@media(max-width:450px){.master-fields{grid-template-columns:1fr}}`;document.head.append(masterStyles);
+render();

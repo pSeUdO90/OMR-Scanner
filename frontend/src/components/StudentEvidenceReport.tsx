@@ -10,19 +10,19 @@ type Category='strengths'|'practice'|'opportunities'|'watchouts';
 type Item={id:string;category:Category;text:string;evidence:string;confidence:string;node_id:number|null};
 type Edited={text:string;include:boolean};
 type Timeline={id:string;name:string;exam_date:string;score:number;max_score:number;percentage:number;source:string;syllabus:string;exam_type:string};
-type Report={identity:{name:string;roll_no:string;class_name:string;section:string;session:string};coverage:{valid_answers:number;accepted_tests:number;mapped_percentage:number|null;confidence:string;excluded_grace:number;historical_tests:number};story:string[];items:Item[];timeline:Timeline[];
+export type Report={identity:{name:string;roll_no:string;class_name:string;section:string;session:string};coverage:{valid_answers:number;accepted_tests:number;mapped_percentage:number|null;confidence:string;excluded_grace:number;historical_tests:number};story:string[];items:Item[];timeline:Timeline[];
   historical_trends:{group:string;exam_type:string;max_score:number;syllabus:string;tests:number;change_points:number|null;history:(Omit<Timeline,'id'>&{id:number})[]}[];
   review:{current:boolean;items:Record<string,Edited>;teacher_summary:string;reviewed_by:string;reviewed_at:string}|null;
   since_review:{new_tests:number;changed_tests:number;completed_tasks:number}|null;fingerprint:string;next_actions:{node_id:number;path:string;reasons:string[]}[];explanation:string};
 const labels:Record<Category,string>={strengths:'Strengths',practice:'Practice needs',opportunities:'Opportunities',watchouts:'Watch-outs'};
 const pct=(v:number|null)=>v==null?'Not available':`${v.toFixed(1)}%`;
 
-export default function StudentEvidenceReport({studentId,query,editable,topics,onConcept,onPlan,trend}:{studentId:number;query:string;editable:boolean;topics:LearningTopic[];trend:ProfileAnalytics['trends'][number]|undefined;onConcept:(t:LearningTopic)=>void;onPlan:(t:LearningTopic)=>void}){
+export default function StudentEvidenceReport({studentId,query,editable,topics,onConcept,onPlan,trend,initialReport,onChanged}:{studentId:number;query:string;editable:boolean;topics:LearningTopic[];trend:ProfileAnalytics['trends'][number]|undefined;initialReport?:Report;onChanged?:()=>Promise<void>;onConcept:(t:LearningTopic)=>void;onPlan:(t:LearningTopic)=>void}){
   const [data,setData]=useState<Report|null>(null),[error,setError]=useState(''),[busy,setBusy]=useState(false),[dirty,setDirty]=useState(false);
   const [edits,setEdits]=useState<Record<string,Edited>>({}),[summary,setSummary]=useState('');
   const url=`/api/students/${studentId}/performance/report?${query}`;
   const accept=useCallback((result:Report)=>{setData(result);setEdits(Object.fromEntries(result.items.map(i=>[i.id,result.review?.current&&result.review.items[i.id]?result.review.items[i.id]:{text:i.text,include:true}])));setSummary(result.review?.teacher_summary||'');setDirty(false);},[]);
-  useEffect(()=>{let cancelled=false;setData(null);setError('');api.get<Report>(url).then(r=>{if(!cancelled)accept(r);}).catch(e=>{if(!cancelled)setError(e.message);});return()=>{cancelled=true;};},[url,accept]);
+  useEffect(()=>{if(initialReport){accept(initialReport);return;}let cancelled=false;setData(null);setError('');api.get<Report>(url).then(r=>{if(!cancelled)accept(r);}).catch(e=>{if(!cancelled)setError(e.message);});return()=>{cancelled=true;};},[url,accept,initialReport]);
   useEffect(()=>{document.documentElement.classList.add('evidence-report-active');return()=>document.documentElement.classList.remove('evidence-report-active');},[]);
   if(!data)return error?<p role="alert" className="error">{error}</p>:<TaskProgress label="Building evidence-backed report…"/>;
   const latest=data.timeline[0],confidence=data.coverage;
@@ -49,7 +49,7 @@ export default function StudentEvidenceReport({studentId,query,editable,topics,o
     })}{!data.items.some(i=>i.category===category)&&<p className="muted">Not enough evidence for an observation. This does not imply a weakness.</p>}</section>)}</div>
     <div className="card"><h3>Teacher / parent note</h3>{editable?<textarea className="no-print" aria-label="Teacher summary" maxLength={4000} value={summary} placeholder="Recognise progress and agree on the next three steps." onChange={e=>{setSummary(e.target.value);setDirty(true);}}/>:null}<p className={editable?'report-print-note':'report-parent-note'}>{summary||'Teacher review has not yet been recorded.'}</p>
       {editable&&<div className="row-actions no-print"><button disabled={busy||Object.values(edits).some(v=>!v.text.trim())} onClick={async()=>{
-        setBusy(true);setError('');try{await api.put(`/api/students/${studentId}/performance/report-review?${query}`,{fingerprint:data.fingerprint,items:edits,teacher_summary:summary});accept(await api.get<Report>(url));}
+        setBusy(true);setError('');try{await api.put(`/api/students/${studentId}/performance/report-review?${query}`,{fingerprint:data.fingerprint,items:edits,teacher_summary:summary});accept(await api.get<Report>(url));await onChanged?.();}
         catch(e){setError(e instanceof Error?e.message:'Could not save review');}finally{setBusy(false);}
       }}>Save teacher review & baseline</button><button className="secondary" disabled={busy} onClick={async()=>{try{accept(await api.get<Report>(url));setError('');}catch(e){setError(e instanceof Error?e.message:'Could not reload');}}}>Reload / discard edits</button></div>}
     </div>

@@ -35,17 +35,39 @@ export default function StudentView() {
   const { id } = useParams();
   const [student, setStudent] = useState<Student | null>(null);
   const [exams, setExams] = useState<ExamHistory[]>([]);
+  const [resultsLoading,setResultsLoading]=useState(false);
   const [err, setErr] = useState("");
   const [view,setView]=useState<'performance'|'tests'>('performance');
 
   useEffect(() => {
+    let active = true;
+    setStudent(null);setExams([]);setErr('');
+    api.get<Student>(`/api/students/${id}`)
+      .then((data) => {
+        if (!active) return;
+        setStudent(data);
+      })
+      .catch((error) => {
+        if (!active) return;
+        setErr(error instanceof Error ? error.message : "Could not load student");
+      });
+    return () => { active = false; };
+  }, [id]);
+
+  useEffect(() => {
+    if (view !== 'tests') return;
+    let active = true;
+    setResultsLoading(true);
     api.get<{ student: Student; exams: ExamHistory[] }>(`/api/students/${id}/results`)
       .then((data) => {
-        setStudent(data.student);
+        if (!active) return;
         setExams(data.exams || []);
       })
-      .catch((error) => setErr(error instanceof Error ? error.message : "Could not load student"));
-  }, [id]);
+      .catch((error) => {
+        if (active) setErr(error instanceof Error ? error.message : "Could not load results");
+      }).finally(()=>{if(active)setResultsLoading(false);});
+    return () => { active = false; };
+  }, [id, view]);
 
   if (err) return <p className="error">{err}</p>;
   if (!student) return <p>Loading…</p>;
@@ -62,7 +84,8 @@ export default function StudentView() {
       <div className="tabs no-print"><button type="button" className={view==='performance'?'active':''} onClick={()=>setView('performance')}>Combined performance</button><button type="button" className={view==='tests'?'active':''} onClick={()=>setView('tests')}>Individual test results</button></div>
       {view==='performance'&&<StudentPerformance key={student.id} studentId={student.id}/>}
       {view==='tests'&&<>
-      {exams.length === 0 && <p className="muted">No evaluated exams yet for this student.</p>}
+      {resultsLoading&&<p role="status">Loading individual test results…</p>}
+      {!resultsLoading&&exams.length === 0 && <p className="muted">No evaluated exams yet for this student.</p>}
       {exams.map((exam) => {
         const advanced = exam.marking_scheme === "iit_jee_adv";
         return (

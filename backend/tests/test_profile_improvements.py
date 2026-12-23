@@ -50,7 +50,10 @@ def test_valid_accuracy_teaching_states_goals_and_linked_evidence(setup_library)
         assert client.put(f'/api/students/{sid}/performance/goal',json={'target_percentage':101}).status_code==422
         assert client.put(f'/api/students/{sid}/performance/goal',json={'subject_targets':{'999999':80}}).status_code==400
         assert client.get(f'/api/students/{sid}/performance?cohort=unknown').status_code==422
-    finally:client.delete(f'/api/students/{sid}')
+    finally:
+        assert client.delete(f'/api/students/{sid}').status_code==409
+        for eid in exams: assert client.delete(f'/api/exams/{eid}').status_code==200
+        assert client.delete(f'/api/students/{sid}').status_code==200
     with SessionLocal() as db:
         assert db.query(StudentGoal).filter_by(student_id=sid).count()==0
         assert db.query(ConceptLearningState).filter_by(student_id=sid).count()==0
@@ -71,7 +74,10 @@ def test_reflections_paginate_filter_export_and_never_change_scores(setup_librar
         result=client.get(f'/api/students/{sid}/performance.xlsx?cohort=class');assert result.status_code==200,result.text
         wb=load_workbook(BytesIO(result.content));assert {'Summary','Exam history','Question review','Revision plan','Learning status'}.issubset(wb.sheetnames)
         cell=wb['Question review']['G2'];assert cell.value==body['note'] and cell.data_type=='s';wb.close()
-    finally:client.delete(f'/api/students/{sid}')
+    finally:
+        assert client.delete(f'/api/students/{sid}').status_code==409
+        for eid in exams: assert client.delete(f'/api/exams/{eid}').status_code==200
+        assert client.delete(f'/api/students/{sid}').status_code==200
     with SessionLocal() as db:assert db.query(QuestionReflection).filter_by(student_id=sid).count()==0
 
 def test_comparable_trends_need_six_and_split_marking_rules(setup_library):

@@ -1,0 +1,144 @@
+[
+  {
+    "label": "OMR Studio",
+    "items": [
+      {
+        "to": "/exams",
+        "label": "Exams"
+      },
+      {
+        "to": "/exams/evaluation",
+        "label": "Evaluation"
+      },
+      {
+        "to": "/syllabus-mapping",
+        "label": "Exam syllabus mapping"
+      },
+      {
+        "to": "/layouts",
+        "label": "OMR layouts"
+      },
+      {
+        "to": "/exams/history",
+        "label": "Old exams and marks"
+      },
+      {
+        "to": "/analytics",
+        "label": "Analytics overview"
+      }
+    ]
+  },
+  {
+    "label": "Syllabus Studio",
+    "items": [
+      {
+        "to": "/studio/syllabus",
+        "label": "Syllabus progress"
+      },
+      {
+        "to": "/studio/teacherdashboard",
+        "label": "Teacher dashboard"
+      },
+      {
+        "to": "/studio/entry",
+        "label": "Daily progress"
+      },
+      {
+        "to": "/studio/collector",
+        "label": "Question mapping"
+      },
+      {
+        "to": "/studio/activity",
+        "label": "Activity and submissions"
+      },
+      {
+        "to": "/studio/settings",
+        "label": "Import, reports and backup"
+      }
+    ]
+  },
+  {
+    "label": "Question Bank",
+    "items": [
+      {
+        "to": "/question-bank",
+        "label": "Question bank"
+      }
+    ]
+  },
+  {
+    "label": "Master",
+    "items": [
+      {
+        "to": "/students",
+        "label": "Students"
+      },
+      {
+        "to": "/teachers",
+        "label": "Teachers"
+      },
+      {
+        "to": "/syllabus",
+        "label": "Syllabus library"
+      },
+      {
+        "to": "/exams/templates",
+        "label": "Exam templates"
+      },
+      {
+        "to": "/master/academic",
+        "label": "Academic"
+      },
+      {
+        "to": "/master/allocations",
+        "label": "Subject and teacher allocations"
+      },
+      {
+        "to": "/master/timings",
+        "label": "Campus timings and periods"
+      }
+    ]
+  },
+  {
+    "label": "Accounts",
+    "items": [
+      {
+        "to": "/accounts/students",
+        "label": "Student accounts"
+      },
+      {
+        "to": "/accounts/teachers",
+        "label": "Teacher accounts"
+      },
+      {
+        "to": "/users",
+        "label": "Staff and administrators"
+      }
+    ]
+  },
+  {
+    "label": "Settings",
+    "items": [
+      {
+        "to": "/settings",
+        "label": "General settings"
+      },
+      {
+        "to": "/settings/user-roles",
+        "label": "User roles"
+      },
+      {
+        "to": "/settings/sync",
+        "label": "Data sync"
+      },
+      {
+        "to": "/settings/update-history",
+        "label": "Version history"
+      },
+      {
+        "to": "/settings/factory-reset",
+        "label": "Factory reset"
+      }
+    ]
+  }
+]

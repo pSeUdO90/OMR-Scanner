@@ -1,0 +1,19 @@
+{
+  "before": {
+    "sql_statements": 444,
+    "elapsed_seconds": 1.2323,
+    "peak_python_bytes": 9971602
+  },
+  "after": {
+    "sql_statements": 5,
+    "elapsed_seconds": 0.0595,
+    "peak_python_bytes": 530762
+  },
+  "dataset": {
+    "exams": 40,
+    "sheets": 4000,
+    "tagged_questions": 400
+  },
+  "responses_identical": true,
+  "scope": "Synthetic local SQLite benchmark; timings include tracemalloc overhead and are not production latency guarantees"
+}

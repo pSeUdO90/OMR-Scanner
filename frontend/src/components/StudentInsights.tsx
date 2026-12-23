@@ -7,6 +7,7 @@ import {curriculumLabel,type Curriculum} from '../syllabus';
 import {percentage,type StudyAction} from '../performance';
 import {reflectionReasons,type ProfileData,type ProfileHistory,type LearningTopic,type ReviewQuestion,type Reflection,type RecoveryOutcome} from '../profile';
 import ConceptPicker from './ConceptPicker';
+import type {Report as EvidenceReport} from './StudentEvidenceReport';
 import Trend from './PerformanceTrendChart';
 const StudentEvidenceReport=lazy(()=>import('./StudentEvidenceReport'));
 const HistoricalTests=lazy(()=>import('./HistoricalTests'));
@@ -21,7 +22,7 @@ const sum=(values:number[])=>values.reduce((total,value)=>total+value,0);
 
 export default function StudentInsights({studentId}:{studentId:number}){
   const {user}=useAuth(),editable=(user?.permissions?.students||[]).includes('edit');
-  const [tab,setTab]=useState<Tab>('Report & SWOT'),[data,setData]=useState<ProfileData|null>(null),[error,setError]=useState(''),[busy,setBusy]=useState(false);
+  const [tab,setTab]=useState<Tab>('Report & SWOT'),[data,setData]=useState<(ProfileData&{report?:EvidenceReport})|null>(null),[error,setError]=useState(''),[busy,setBusy]=useState(false);
   const [curricula,setCurricula]=useState<Curriculum[]>([]),[subjects,setSubjects]=useState<Subject[]>([]),[cid,setCid]=useState(0),[examType,setExamType]=useState(''),[from,setFrom]=useState(''),[to,setTo]=useState(''),[cohort,setCohort]=useState('same_exam');
   const [level,setLevel]=useState('chapter'),[search,setSearch]=useState(''),[trendIndex,setTrendIndex]=useState(0),[target,setTarget]=useState(''),[subjectTargets,setSubjectTargets]=useState<Record<string,number>>({});
   const [questionSubject,setQuestionSubject]=useState(0);
@@ -29,8 +30,8 @@ export default function StudentInsights({studentId}:{studentId:number}){
   const [review,setReview]=useState<{question:ReviewQuestion;value:Reflection}|null>(null),[task,setTask]=useState(blankTask),[taskId,setTaskId]=useState<number|null>(null),[scenarioCount,setScenarioCount]=useState(0),[scenarioKind,setScenarioKind]=useState<RecoveryOutcome>('wrong');
   const request=useRef(0);
   const query=useMemo(()=>{const p=new URLSearchParams();if(cid)p.set('curriculum_id',String(cid));if(examType)p.set('exam_type',examType);if(from)p.set('from_date',from);if(to)p.set('to_date',to);p.set('cohort',cohort);return p.toString();},[cid,examType,from,to,cohort]);
-  const load=useCallback(async()=>{const n=++request.current;const result=await api.get<ProfileData>(`/api/students/${studentId}/performance?${query}`);if(n===request.current)setData(result);},[studentId,query]);
-  useEffect(()=>{let cancelled=false;api.get<Curriculum[]>('/api/syllabus/curricula').then(c=>{if(!cancelled)setCurricula(c);}).catch(e=>setError(e.message));return()=>{cancelled=true;};},[]);
+  const load=useCallback(async()=>{const n=++request.current;const result=await api.get<ProfileData&{report?:EvidenceReport}>(`/api/students/${studentId}/performance?${query}&include_report=true`);if(n===request.current)setData(result);},[studentId,query]);
+  useEffect(()=>{let cancelled=false;api.get<Curriculum[]>('/api/syllabus/curricula').then(c=>{if(!cancelled)setCurricula(c);}).catch(e=>{if(!cancelled)setError(e.message);});return()=>{cancelled=true;};},[]);
   useEffect(()=>{setError('');setPage(1);setReview(null);load().catch(e=>setError(e.message));return()=>{request.current++;};},[load]);
   useEffect(()=>{if(data){setTarget(data.analytics.goals.target_percentage==null?'':String(data.analytics.goals.target_percentage));setSubjectTargets(data.analytics.goals.subject_targets);setSubjects(data.analytics.subject_catalog);}},[data]);
   useEffect(()=>{document.documentElement.classList.add('performance-report-active');return()=>document.documentElement.classList.remove('performance-report-active');},[]);
@@ -59,7 +60,7 @@ export default function StudentInsights({studentId}:{studentId:number}){
     <nav className="tabs no-print profile-tabs" aria-label="Performance sections">{tabs.map(t=><button type="button" key={t} className={tab===t?'active':''} onClick={()=>setTab(t)}>{t}</button>)}</nav>
     {error&&<p className="error" role="alert">{error}</p>}
     <div className="profile-screen">
-    {tab==='Report & SWOT'&&<Suspense fallback={<p>Loading report…</p>}><StudentEvidenceReport studentId={studentId} query={query} editable={editable} topics={data.topics} onConcept={inspect} onPlan={plan} trend={data.analytics.trends[0]}/></Suspense>}
+    {tab==='Report & SWOT'&&<Suspense fallback={<p>Loading report…</p>}><StudentEvidenceReport onChanged={load} initialReport={data.report} studentId={studentId} query={query} editable={editable} topics={data.topics} onConcept={inspect} onPlan={plan} trend={data.analytics.trends[0]}/></Suspense>}
     {tab==='Previous tests'&&<Suspense fallback={<p>Loading previous tests…</p>}><HistoricalTests studentId={studentId} editable={editable} deletable={(user?.permissions?.students||[]).includes('delete')} onChanged={load}/></Suspense>}
     {tab==='Overview'&&<>
       <div className="performance-stats"><div className="card"><small>Latest official score</small><strong>{latest?`${latest.score}/${latest.max_score}`:'—'}</strong><small>{latest?.exam_name||'No finalised results'}</small></div><div className="card"><small>Valid-answer accuracy</small><strong>{percentage(a.valid_accuracy)}</strong><small>{advanced?'Correct ÷ (correct + wrong + partial)':'Correct ÷ (correct + wrong)'}</small></div><div className="card"><small>Finalised tests</small><strong>{data.tests}</strong><small>{data.pending_sheets.length} pending or under review</small></div><div className="card"><small>Question mapping coverage</small><strong>{percentage(a.mapping_percentage)}</strong><small>{a.unmapped_questions} untagged learning questions</small></div></div>

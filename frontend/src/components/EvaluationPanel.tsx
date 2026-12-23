@@ -1116,7 +1116,7 @@ export default function EvaluationPanel({
             <div style={numericQuestions.length ? { gridColumn: "1 / -1" } : undefined}><ScanImage
               key={`overlay-${viewSheet.id}-${previewVersion}`}
               title={viewSheet.status === "error" ? "Last available overlay" : "Detected overlay"}
-              url={viewSheet.has_overlay ? `${previewPath}?original=false&v=${previewVersion}` : undefined}
+              url={viewSheet.has_overlay ? `${previewPath}?original=false&compact=true&v=${previewVersion}` : undefined}
             /></div>
           </div>
         </ScanDialog>

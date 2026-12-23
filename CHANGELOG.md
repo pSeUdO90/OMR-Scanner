@@ -1,3 +1,11 @@
+# Workspace consolidation (unreleased)
+
+- Consolidated v2026.024 and Academic Suite source in E:/OMR Software/omr-scanner.
+- Preserved original PDF layout lab, standalone tools, and existing local runtime/data files.
+- Added academic bridge, student account lifecycle/recovery, workspace previews, and sync progress/planning improvements.
+- Kept release metadata at v2026.024; v2026.025 Question Bank changes remain excluded.
+- Updated student-account regression checks to match required-login behavior.
+
 # OMR revision history
 
 | Version | Feature updates |

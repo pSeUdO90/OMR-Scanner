@@ -1,0 +1,4885 @@
+{
+  "scope": "SQLAlchemy metadata and read-only configured local SQLite; no record values exported",
+  "model_tables": [
+    {
+      "table": "academic_classes",
+      "columns": [
+        {
+          "name": "id",
+          "type": "INTEGER",
+          "nullable": false,
+          "primary_key": true,
+          "references": []
+        },
+        {
+          "name": "name",
+          "type": "VARCHAR(40)",
+          "nullable": false,
+          "primary_key": false,
+          "references": []
+        },
+        {
+          "name": "name_key",
+          "type": "VARCHAR(100)",
+          "nullable": false,
+          "primary_key": false,
+          "references": []
+        }
+      ],
+      "indexes": [],
+      "unique_constraints": [
+        [
+          "id"
+        ],
+        [
+          "name_key"
+        ]
+      ],
+      "unindexed_foreign_keys": []
+    },
+    {
+      "table": "academic_documents",
+      "columns": [
+        {
+          "name": "name",
+          "type": "VARCHAR(120)",
+          "nullable": false,
+          "primary_key": true,
+          "references": []
+        },
+        {
+          "name": "revision",
+          "type": "INTEGER",
+          "nullable": false,
+          "primary_key": false,
+          "references": []
+        },
+        {
+          "name": "body",
+          "type": "TEXT",
+          "nullable": false,
+          "primary_key": false,
+          "references": []
+        }
+      ],
+      "indexes": [],
+      "unique_constraints": [
+        [
+          "name"
+        ]
+      ],
+      "unindexed_foreign_keys": []
+    },
+    {
+      "table": "academic_receipts",
+      "columns": [
+        {
+          "name": "id",
+          "type": "VARCHAR(36)",
+          "nullable": false,
+          "primary_key": true,
+          "references": []
+        },
+        {
+          "name": "user_id",
+          "type": "INTEGER",
+          "nullable": false,
+          "primary_key": false,
+          "references": [
+            "app_users.id"
+          ]
+        },
+        {
+          "name": "digest",
+          "type": "VARCHAR(64)",
+          "nullable": false,
+          "primary_key": false,
+          "references": []
+        },
+        {
+          "name": "body",
+          "type": "TEXT",
+          "nullable": false,
+          "primary_key": false,
+          "references": []
+        }
+      ],
+      "indexes": [],
+      "unique_constraints": [
+        [
+          "id"
+        ]
+      ],
+      "unindexed_foreign_keys": [
+        "user_id"
+      ]
+    },
+    {
+      "table": "academic_sections",
+      "columns": [
+        {
+          "name": "id",
+          "type": "INTEGER",
+          "nullable": false,
+          "primary_key": true,
+          "references": []
+        },
+        {
+          "name": "class_id",
+          "type": "INTEGER",
+          "nullable": true,
+          "primary_key": false,
+          "references": [
+            "academic_classes.id"
+          ]
+        },
+        {
+          "name": "class_key",
+          "type": "INTEGER",
+          "nullable": false,
+          "primary_key": false,
+          "references": []
+        },
+        {
+          "name": "name",
+          "type": "VARCHAR(20)",
+          "nullable": false,
+          "primary_key": false,
+          "references": []
+        },
+        {
+          "name": "name_key",
+          "type": "VARCHAR(80)",
+          "nullable": false,
+          "primary_key": false,
+          "references": []
+        }
+      ],
+      "indexes": [],
+      "unique_constraints": [
+        [
+          "class_key",
+          "name_key"
+        ],
+        [
+          "id"
+        ]
+      ],
+      "unindexed_foreign_keys": [
+        "class_id"
+      ]
+    },
+    {
+      "table": "academic_student_accounts",
+      "columns": [
+        {
+          "name": "user_id",
+          "type": "INTEGER",
+          "nullable": false,
+          "primary_key": true,
+          "references": [
+            "app_users.id"
+          ]
+        },
+        {
+          "name": "student_id",
+          "type": "INTEGER",
+          "nullable": false,
+          "primary_key": false,
+          "references": [
+            "students.id"
+          ]
+        }
+      ],
+      "indexes": [
+        [
+          "student_id"
+        ]
+      ],
+      "unique_constraints": [
+        [
+          "user_id"
+        ]
+      ],
+      "unindexed_foreign_keys": []
+    },
+    {
+      "table": "analytics_diagnoses",
+      "columns": [
+        {
+          "name": "id",
+          "type": "INTEGER",
+          "nullable": false,
+          "primary_key": true,
+          "references": []
+        },
+        {
+          "name": "student_id",
+          "type": "INTEGER",
+          "nullable": false,
+          "primary_key": false,
+          "references": [
+            "students.id"
+          ]
+        },
+        {
+          "name": "exam_id",
+          "type": "INTEGER",
+          "nullable": false,
+          "primary_key": false,
+          "references": [
+            "exams.id"
+          ]
+        },
+        {
+          "name": "question_no",
+          "type": "INTEGER",
+          "nullable": false,
+          "primary_key": false,
+          "references": []
+        },
+        {
+          "name": "reasons_json",
+          "type": "TEXT",
+          "nullable": false,
+          "primary_key": false,
+          "references": []
+        },
+        {
+          "name": "notes",
+          "type": "TEXT",
+          "nullable": false,
+          "primary_key": false,
+          "references": []
+        },
+        {
+          "name": "source",
+          "type": "VARCHAR(32)",
+          "nullable": false,
+          "primary_key": false,
+          "references": []
+        },
+        {
+          "name": "author_user_id",
+          "type": "INTEGER",
+          "nullable": true,
+          "primary_key": false,
+          "references": [
+            "app_users.id"
+          ]
+        },
+        {
+          "name": "created_at",
+          "type": "DATETIME",
+          "nullable": false,
+          "primary_key": false,
+          "references": []
+        }
+      ],
+      "indexes": [
+        [
+          "exam_id"
+        ],
+        [
+          "student_id"
+        ]
+      ],
+      "unique_constraints": [
+        [
+          "id"
+        ]
+      ],
+      "unindexed_foreign_keys": [
+        "author_user_id"
+      ]
+    },
+    {
+      "table": "analytics_exam_overrides",
+      "columns": [
+        {
+          "name": "id",
+          "type": "INTEGER",
+          "nullable": false,
+          "primary_key": true,
+          "references": []
+        },
+        {
+          "name": "exam_id",
+          "type": "INTEGER",
+          "nullable": false,
+          "primary_key": false,
+          "references": [
+            "exams.id"
+          ]
+        },
+        {
+          "name": "settings_json",
+          "type": "TEXT",
+          "nullable": false,
+          "primary_key": false,
+          "references": []
+        },
+        {
+          "name": "base_version",
+          "type": "INTEGER",
+          "nullable": false,
+          "primary_key": false,
+          "references": []
+        },
+        {
+          "name": "revision",
+          "type": "INTEGER",
+          "nullable": false,
+          "primary_key": false,
+          "references": []
+        },
+        {
+          "name": "author_user_id",
+          "type": "INTEGER",
+          "nullable": true,
+          "primary_key": false,
+          "references": [
+            "app_users.id"
+          ]
+        },
+        {
+          "name": "updated_at",
+          "type": "DATETIME",
+          "nullable": false,
+          "primary_key": false,
+          "references": []
+        }
+      ],
+      "indexes": [
+        [
+          "exam_id"
+        ]
+      ],
+      "unique_constraints": [
+        [
+          "id"
+        ]
+      ],
+      "unindexed_foreign_keys": [
+        "author_user_id"
+      ]
+    },
+    {
+      "table": "analytics_guidance_entries",
+      "columns": [
+        {
+          "name": "id",
+          "type": "INTEGER",
+          "nullable": false,
+          "primary_key": true,
+          "references": []
+        },
+        {
+          "name": "subject_name",
+          "type": "VARCHAR(80)",
+          "nullable": false,
+          "primary_key": false,
+          "references": []
+        },
+        {
+          "name": "chapter",
+          "type": "VARCHAR(180)",
+          "nullable": false,
+          "primary_key": false,
+          "references": []
+        },
+        {
+          "name": "topic",
+          "type": "VARCHAR(180)",
+          "nullable": false,
+          "primary_key": false,
+          "references": []
+        },
+        {
+          "name": "topic_key",
+          "type": "VARCHAR(180)",
+          "nullable": false,
+          "primary_key": false,
+          "references": []
+        },
+        {
+          "name": "category",
+          "type": "VARCHAR(32)",
+          "nullable": false,
+          "primary_key": false,
+          "references": []
+        },
+        {
+          "name": "intervention",
+          "type": "VARCHAR(40)",
+          "nullable": false,
+          "primary_key": false,
+          "references": []
+        },
+        {
+          "name": "guidance",
+          "type": "TEXT",
+          "nullable": false,
+          "primary_key": false,
+          "references": []
+        },
+        {
+          "name": "source",
+          "type": "VARCHAR(32)",
+          "nullable": false,
+          "primary_key": false,
+          "references": []
+        },
+        {
+          "name": "status",
+          "type": "VARCHAR(20)",
+          "nullable": false,
+          "primary_key": false,
+          "references": []
+        },
+        {
+          "name": "provider",
+          "type": "VARCHAR(40)",
+          "nullable": false,
+          "primary_key": false,
+          "references": []
+        },
+        {
+          "name": "model",
+          "type": "VARCHAR(80)",
+          "nullable": false,
+          "primary_key": false,
+          "references": []
+        },
+        {
+          "name": "duplicate_of",
+          "type": "INTEGER",
+          "nullable": true,
+          "primary_key": false,
+          "references": []
+        },
+        {
+          "name": "author_user_id",
+          "type": "INTEGER",
+          "nullable": true,
+          "primary_key": false,
+          "references": [
+            "app_users.id"
+          ]
+        },
+        {
+          "name": "approved_by",
+          "type": "INTEGER",
+          "nullable": true,
+          "primary_key": false,
+          "references": [
+            "app_users.id"
+          ]
+        },
+        {
+          "name": "created_at",
+          "type": "DATETIME",
+          "nullable": false,
+          "primary_key": false,
+          "references": []
+        },
+        {
+          "name": "approved_at",
+          "type": "DATETIME",
+          "nullable": true,
+          "primary_key": false,
+          "references": []
+        }
+      ],
+      "indexes": [
+        [
+          "status"
+        ],
+        [
+          "topic_key"
+        ]
+      ],
+      "unique_constraints": [
+        [
+          "id"
+        ]
+      ],
+      "unindexed_foreign_keys": [
+        "author_user_id",
+        "approved_by"
+      ]
+    },
+    {
+      "table": "analytics_interventions",
+      "columns": [
+        {
+          "name": "id",
+          "type": "INTEGER",
+          "nullable": false,
+          "primary_key": true,
+          "references": []
+        },
+        {
+          "name": "student_id",
+          "type": "INTEGER",
+          "nullable": false,
+          "primary_key": false,
+          "references": [
+            "students.id"
+          ]
+        },
+        {
+          "name": "exam_id",
+          "type": "INTEGER",
+          "nullable": true,
+          "primary_key": false,
+          "references": [
+            "exams.id"
+          ]
+        },
+        {
+          "name": "label",
+          "type": "VARCHAR(240)",
+          "nullable": false,
+          "primary_key": false,
+          "references": []
+        },
+        {
+          "name": "status",
+          "type": "VARCHAR(40)",
+          "nullable": false,
+          "primary_key": false,
+          "references": []
+        },
+        {
+          "name": "owner_user_id",
+          "type": "INTEGER",
+          "nullable": true,
+          "primary_key": false,
+          "references": [
+            "app_users.id"
+          ]
+        },
+        {
+          "name": "due_date",
+          "type": "DATE",
+          "nullable": true,
+          "primary_key": false,
+          "references": []
+        },
+        {
+          "name": "evidence",
+          "type": "TEXT",
+          "nullable": false,
+          "primary_key": false,
+          "references": []
+        },
+        {
+          "name": "reassessment_exam_id",
+          "type": "INTEGER",
+          "nullable": true,
+          "primary_key": false,
+          "references": [
+            "exams.id"
+          ]
+        },
+        {
+          "name": "shared_with_student",
+          "type": "BOOLEAN",
+          "nullable": false,
+          "primary_key": false,
+          "references": []
+        },
+        {
+          "name": "author_user_id",
+          "type": "INTEGER",
+          "nullable": true,
+          "primary_key": false,
+          "references": [
+            "app_users.id"
+          ]
+        },
+        {
+          "name": "created_at",
+          "type": "DATETIME",
+          "nullable": false,
+          "primary_key": false,
+          "references": []
+        },
+        {
+          "name": "updated_at",
+          "type": "DATETIME",
+          "nullable": false,
+          "primary_key": false,
+          "references": []
+        }
+      ],
+      "indexes": [
+        [
+          "student_id"
+        ],
+        [
+          "exam_id"
+        ]
+      ],
+      "unique_constraints": [
+        [
+          "id"
+        ]
+      ],
+      "unindexed_foreign_keys": [
+        "owner_user_id",
+        "reassessment_exam_id",
+        "author_user_id"
+      ]
+    },
+    {
+      "table": "analytics_notes",
+      "columns": [
+        {
+          "name": "id",
+          "type": "INTEGER",
+          "nullable": false,
+          "primary_key": true,
+          "references": []
+        },
+        {
+          "name": "student_id",
+          "type": "INTEGER",
+          "nullable": false,
+          "primary_key": false,
+          "references": [
+            "students.id"
+          ]
+        },
+        {
+          "name": "exam_id",
+          "type": "INTEGER",
+          "nullable": true,
+          "primary_key": false,
+          "references": [
+            "exams.id"
+          ]
+        },
+        {
+          "name": "body",
+          "type": "TEXT",
+          "nullable": false,
+          "primary_key": false,
+          "references": []
+        },
+        {
+          "name": "author_user_id",
+          "type": "INTEGER",
+          "nullable": true,
+          "primary_key": false,
+          "references": [
+            "app_users.id"
+          ]
+        },
+        {
+          "name": "created_at",
+          "type": "DATETIME",
+          "nullable": false,
+          "primary_key": false,
+          "references": []
+        }
+      ],
+      "indexes": [
+        [
+          "student_id"
+        ]
+      ],
+      "unique_constraints": [
+        [
+          "id"
+        ]
+      ],
+      "unindexed_foreign_keys": [
+        "exam_id",
+        "author_user_id"
+      ]
+    },
+    {
+      "table": "analytics_report_jobs",
+      "columns": [
+        {
+          "name": "id",
+          "type": "INTEGER",
+          "nullable": false,
+          "primary_key": true,
+          "references": []
+        },
+        {
+          "name": "cache_key",
+          "type": "VARCHAR(240)",
+          "nullable": false,
+          "primary_key": false,
+          "references": []
+        },
+        {
+          "name": "exam_id",
+          "type": "INTEGER",
+          "nullable": false,
+          "primary_key": false,
+          "references": [
+            "exams.id"
+          ]
+        },
+        {
+          "name": "sheet_id",
+          "type": "INTEGER",
+          "nullable": false,
+          "primary_key": false,
+          "references": [
+            "exam_sheets.id"
+          ]
+        },
+        {
+          "name": "audience",
+          "type": "VARCHAR(16)",
+          "nullable": false,
+          "primary_key": false,
+          "references": []
+        },
+        {
+          "name": "settings_version",
+          "type": "INTEGER",
+          "nullable": false,
+          "primary_key": false,
+          "references": []
+        },
+        {
+          "name": "status",
+          "type": "VARCHAR(20)",
+          "nullable": false,
+          "primary_key": false,
+          "references": []
+        },
+        {
+          "name": "page_count",
+          "type": "INTEGER",
+          "nullable": false,
+          "primary_key": false,
+          "references": []
+        },
+        {
+          "name": "warnings_json",
+          "type": "TEXT",
+          "nullable": false,
+          "primary_key": false,
+          "references": []
+        },
+        {
+          "name": "pdf_path",
+          "type": "VARCHAR(500)",
+          "nullable": false,
+          "primary_key": false,
+          "references": []
+        },
+        {
+          "name": "author_user_id",
+          "type": "INTEGER",
+          "nullable": true,
+          "primary_key": false,
+          "references": [
+            "app_users.id"
+          ]
+        },
+        {
+          "name": "created_at",
+          "type": "DATETIME",
+          "nullable": false,
+          "primary_key": false,
+          "references": []
+        },
+        {
+          "name": "expires_at",
+          "type": "DATETIME",
+          "nullable": false,
+          "primary_key": false,
+          "references": []
+        }
+      ],
+      "indexes": [
+        [
+          "cache_key"
+        ],
+        [
+          "exam_id"
+        ],
+        [
+          "sheet_id"
+        ]
+      ],
+      "unique_constraints": [
+        [
+          "id"
+        ]
+      ],
+      "unindexed_foreign_keys": [
+        "author_user_id"
+      ]
+    },
+    {
+      "table": "analytics_settings_versions",
+      "columns": [
+        {
+          "name": "id",
+          "type": "INTEGER",
+          "nullable": false,
+          "primary_key": true,
+          "references": []
+        },
+        {
+          "name": "version",
+          "type": "INTEGER",
+          "nullable": false,
+          "primary_key": false,
+          "references": []
+        },
+        {
+          "name": "settings_json",
+          "type": "TEXT",
+          "nullable": false,
+          "primary_key": false,
+          "references": []
+        },
+        {
+          "name": "previous_json",
+          "type": "TEXT",
+          "nullable": false,
+          "primary_key": false,
+          "references": []
+        },
+        {
+          "name": "notes",
+          "type": "VARCHAR(500)",
+          "nullable": false,
+          "primary_key": false,
+          "references": []
+        },
+        {
+          "name": "author_user_id",
+          "type": "INTEGER",
+          "nullable": true,
+          "primary_key": false,
+          "references": [
+            "app_users.id"
+          ]
+        },
+        {
+          "name": "created_at",
+          "type": "DATETIME",
+          "nullable": false,
+          "primary_key": false,
+          "references": []
+        }
+      ],
+      "indexes": [
+        [
+          "version"
+        ]
+      ],
+      "unique_constraints": [
+        [
+          "id"
+        ]
+      ],
+      "unindexed_foreign_keys": [
+        "author_user_id"
+      ]
+    },
+    {
+      "table": "analytics_targets",
+      "columns": [
+        {
+          "name": "id",
+          "type": "INTEGER",
+          "nullable": false,
+          "primary_key": true,
+          "references": []
+        },
+        {
+          "name": "student_id",
+          "type": "INTEGER",
+          "nullable": false,
+          "primary_key": false,
+          "references": [
+            "students.id"
+          ]
+        },
+        {
+          "name": "exam_id",
+          "type": "INTEGER",
+          "nullable": true,
+          "primary_key": false,
+          "references": [
+            "exams.id"
+          ]
+        },
+        {
+          "name": "label",
+          "type": "VARCHAR(240)",
+          "nullable": false,
+          "primary_key": false,
+          "references": []
+        },
+        {
+          "name": "target_score",
+          "type": "FLOAT",
+          "nullable": true,
+          "primary_key": false,
+          "references": []
+        },
+        {
+          "name": "approved",
+          "type": "BOOLEAN",
+          "nullable": false,
+          "primary_key": false,
+          "references": []
+        },
+        {
+          "name": "approved_by",
+          "type": "INTEGER",
+          "nullable": true,
+          "primary_key": false,
+          "references": [
+            "app_users.id"
+          ]
+        },
+        {
+          "name": "author_user_id",
+          "type": "INTEGER",
+          "nullable": true,
+          "primary_key": false,
+          "references": [
+            "app_users.id"
+          ]
+        },
+        {
+          "name": "created_at",
+          "type": "DATETIME",
+          "nullable": false,
+          "primary_key": false,
+          "references": []
+        }
+      ],
+      "indexes": [
+        [
+          "student_id"
+        ]
+      ],
+      "unique_constraints": [
+        [
+          "id"
+        ]
+      ],
+      "unindexed_foreign_keys": [
+        "exam_id",
+        "approved_by",
+        "author_user_id"
+      ]
+    },
+    {
+      "table": "app_settings",
+      "columns": [
+        {
+          "name": "id",
+          "type": "INTEGER",
+          "nullable": false,
+          "primary_key": true,
+          "references": []
+        },
+        {
+          "name": "processed_images_dir",
+          "type": "VARCHAR(500)",
+          "nullable": false,
+          "primary_key": false,
+          "references": []
+        },
+        {
+          "name": "role_permissions_json",
+          "type": "TEXT",
+          "nullable": false,
+          "primary_key": false,
+          "references": []
+        },
+        {
+          "name": "logo_path",
+          "type": "VARCHAR(500)",
+          "nullable": false,
+          "primary_key": false,
+          "references": []
+        }
+      ],
+      "indexes": [],
+      "unique_constraints": [
+        [
+          "id"
+        ]
+      ],
+      "unindexed_foreign_keys": []
+    },
+    {
+      "table": "app_users",
+      "columns": [
+        {
+          "name": "id",
+          "type": "INTEGER",
+          "nullable": false,
+          "primary_key": true,
+          "references": []
+        },
+        {
+          "name": "username",
+          "type": "VARCHAR(80)",
+          "nullable": false,
+          "primary_key": false,
+          "references": []
+        },
+        {
+          "name": "password_hash",
+          "type": "VARCHAR(255)",
+          "nullable": false,
+          "primary_key": false,
+          "references": []
+        },
+        {
+          "name": "display_name",
+          "type": "VARCHAR(160)",
+          "nullable": false,
+          "primary_key": false,
+          "references": []
+        },
+        {
+          "name": "role",
+          "type": "VARCHAR(20)",
+          "nullable": false,
+          "primary_key": false,
+          "references": []
+        },
+        {
+          "name": "teacher_subject_id",
+          "type": "INTEGER",
+          "nullable": true,
+          "primary_key": false,
+          "references": [
+            "subjects.id"
+          ]
+        },
+        {
+          "name": "is_active",
+          "type": "BOOLEAN",
+          "nullable": false,
+          "primary_key": false,
+          "references": []
+        },
+        {
+          "name": "must_change_password",
+          "type": "BOOLEAN",
+          "nullable": false,
+          "primary_key": false,
+          "references": []
+        },
+        {
+          "name": "created_at",
+          "type": "DATETIME",
+          "nullable": false,
+          "primary_key": false,
+          "references": []
+        }
+      ],
+      "indexes": [
+        [
+          "username"
+        ]
+      ],
+      "unique_constraints": [
+        [
+          "id"
+        ]
+      ],
+      "unindexed_foreign_keys": [
+        "teacher_subject_id"
+      ]
+    },
+    {
+      "table": "exam_audit_events",
+      "columns": [
+        {
+          "name": "id",
+          "type": "INTEGER",
+          "nullable": false,
+          "primary_key": true,
+          "references": []
+        },
+        {
+          "name": "exam_id",
+          "type": "INTEGER",
+          "nullable": false,
+          "primary_key": false,
+          "references": [
+            "exams.id"
+          ]
+        },
+        {
+          "name": "actor_id",
+          "type": "INTEGER",
+          "nullable": false,
+          "primary_key": false,
+          "references": []
+        },
+        {
+          "name": "actor_name",
+          "type": "VARCHAR(160)",
+          "nullable": false,
+          "primary_key": false,
+          "references": []
+        },
+        {
+          "name": "created_at",
+          "type": "VARCHAR(40)",
+          "nullable": false,
+          "primary_key": false,
+          "references": []
+        },
+        {
+          "name": "action",
+          "type": "VARCHAR(30)",
+          "nullable": false,
+          "primary_key": false,
+          "references": []
+        },
+        {
+          "name": "details",
+          "type": "VARCHAR(300)",
+          "nullable": false,
+          "primary_key": false,
+          "references": []
+        }
+      ],
+      "indexes": [
+        [
+          "exam_id"
+        ]
+      ],
+      "unique_constraints": [
+        [
+          "id"
+        ]
+      ],
+      "unindexed_foreign_keys": []
+    },
+    {
+      "table": "exam_question_mappings",
+      "columns": [
+        {
+          "name": "id",
+          "type": "INTEGER",
+          "nullable": false,
+          "primary_key": true,
+          "references": []
+        },
+        {
+          "name": "exam_id",
+          "type": "INTEGER",
+          "nullable": false,
+          "primary_key": false,
+          "references": [
+            "exams.id"
+          ]
+        },
+        {
+          "name": "question_no",
+          "type": "INTEGER",
+          "nullable": false,
+          "primary_key": false,
+          "references": []
+        },
+        {
+          "name": "primary_concept_id",
+          "type": "INTEGER",
+          "nullable": true,
+          "primary_key": false,
+          "references": [
+            "syllabus_nodes.id"
+          ]
+        },
+        {
+          "name": "difficulty",
+          "type": "VARCHAR(16)",
+          "nullable": false,
+          "primary_key": false,
+          "references": []
+        },
+        {
+          "name": "skill",
+          "type": "VARCHAR(20)",
+          "nullable": false,
+          "primary_key": false,
+          "references": []
+        },
+        {
+          "name": "note",
+          "type": "TEXT",
+          "nullable": false,
+          "primary_key": false,
+          "references": []
+        }
+      ],
+      "indexes": [
+        [
+          "exam_id"
+        ]
+      ],
+      "unique_constraints": [
+        [
+          "id"
+        ],
+        [
+          "exam_id",
+          "question_no"
+        ]
+      ],
+      "unindexed_foreign_keys": [
+        "primary_concept_id"
+      ]
+    },
+    {
+      "table": "exam_roster_members",
+      "columns": [
+        {
+          "name": "exam_id",
+          "type": "INTEGER",
+          "nullable": false,
+          "primary_key": true,
+          "references": [
+            "exam_rosters.exam_id"
+          ]
+        },
+        {
+          "name": "student_id",
+          "type": "INTEGER",
+          "nullable": false,
+          "primary_key": true,
+          "references": [
+            "students.id"
+          ]
+        },
+        {
+          "name": "roll_no",
+          "type": "VARCHAR(32)",
+          "nullable": false,
+          "primary_key": false,
+          "references": []
+        },
+        {
+          "name": "name",
+          "type": "VARCHAR(200)",
+          "nullable": false,
+          "primary_key": false,
+          "references": []
+        },
+        {
+          "name": "class_name",
+          "type": "VARCHAR(40)",
+          "nullable": false,
+          "primary_key": false,
+          "references": []
+        },
+        {
+          "name": "section",
+          "type": "VARCHAR(20)",
+          "nullable": false,
+          "primary_key": false,
+          "references": []
+        },
+        {
+          "name": "absent",
+          "type": "BOOLEAN",
+          "nullable": false,
+          "primary_key": false,
+          "references": []
+        },
+        {
+          "name": "absence_marked_by",
+          "type": "INTEGER",
+          "nullable": true,
+          "primary_key": false,
+          "references": [
+            "app_users.id"
+          ]
+        }
+      ],
+      "indexes": [
+        [
+          "student_id"
+        ]
+      ],
+      "unique_constraints": [
+        [
+          "exam_id",
+          "student_id"
+        ]
+      ],
+      "unindexed_foreign_keys": [
+        "absence_marked_by"
+      ]
+    },
+    {
+      "table": "exam_rosters",
+      "columns": [
+        {
+          "name": "exam_id",
+          "type": "INTEGER",
+          "nullable": false,
+          "primary_key": true,
+          "references": [
+            "exams.id"
+          ]
+        },
+        {
+          "name": "scope_json",
+          "type": "TEXT",
+          "nullable": false,
+          "primary_key": false,
+          "references": []
+        },
+        {
+          "name": "captured_at",
+          "type": "VARCHAR(40)",
+          "nullable": false,
+          "primary_key": false,
+          "references": []
+        }
+      ],
+      "indexes": [],
+      "unique_constraints": [
+        [
+          "exam_id"
+        ]
+      ],
+      "unindexed_foreign_keys": []
+    },
+    {
+      "table": "exam_sheets",
+      "columns": [
+        {
+          "name": "id",
+          "type": "INTEGER",
+          "nullable": false,
+          "primary_key": true,
+          "references": []
+        },
+        {
+          "name": "exam_id",
+          "type": "INTEGER",
+          "nullable": false,
+          "primary_key": false,
+          "references": [
+            "exams.id"
+          ]
+        },
+        {
+          "name": "student_id",
+          "type": "INTEGER",
+          "nullable": true,
+          "primary_key": false,
+          "references": [
+            "students.id"
+          ]
+        },
+        {
+          "name": "filename",
+          "type": "VARCHAR(255)",
+          "nullable": false,
+          "primary_key": false,
+          "references": []
+        },
+        {
+          "name": "stored_path",
+          "type": "VARCHAR(500)",
+          "nullable": false,
+          "primary_key": false,
+          "references": []
+        },
+        {
+          "name": "status",
+          "type": "VARCHAR(30)",
+          "nullable": false,
+          "primary_key": false,
+          "references": []
+        },
+        {
+          "name": "detected_roll",
+          "type": "VARCHAR(32)",
+          "nullable": false,
+          "primary_key": false,
+          "references": []
+        },
+        {
+          "name": "answers_json",
+          "type": "TEXT",
+          "nullable": false,
+          "primary_key": false,
+          "references": []
+        },
+        {
+          "name": "error_message",
+          "type": "TEXT",
+          "nullable": false,
+          "primary_key": false,
+          "references": []
+        },
+        {
+          "name": "raw_score",
+          "type": "FLOAT",
+          "nullable": false,
+          "primary_key": false,
+          "references": []
+        },
+        {
+          "name": "max_score",
+          "type": "FLOAT",
+          "nullable": false,
+          "primary_key": false,
+          "references": []
+        },
+        {
+          "name": "right_count",
+          "type": "INTEGER",
+          "nullable": false,
+          "primary_key": false,
+          "references": []
+        },
+        {
+          "name": "wrong_count",
+          "type": "INTEGER",
+          "nullable": false,
+          "primary_key": false,
+          "references": []
+        },
+        {
+          "name": "left_count",
+          "type": "INTEGER",
+          "nullable": false,
+          "primary_key": false,
+          "references": []
+        },
+        {
+          "name": "invalid_count",
+          "type": "INTEGER",
+          "nullable": false,
+          "primary_key": false,
+          "references": []
+        },
+        {
+          "name": "partial_count",
+          "type": "INTEGER",
+          "nullable": false,
+          "primary_key": false,
+          "references": []
+        },
+        {
+          "name": "numeric_responses",
+          "type": "JSON",
+          "nullable": false,
+          "primary_key": false,
+          "references": []
+        },
+        {
+          "name": "overlay_path",
+          "type": "VARCHAR(500)",
+          "nullable": false,
+          "primary_key": false,
+          "references": []
+        },
+        {
+          "name": "assigned_manually",
+          "type": "BOOLEAN",
+          "nullable": false,
+          "primary_key": false,
+          "references": []
+        },
+        {
+          "name": "alignment_json",
+          "type": "TEXT",
+          "nullable": false,
+          "primary_key": false,
+          "references": []
+        }
+      ],
+      "indexes": [
+        [
+          "student_id"
+        ],
+        [
+          "exam_id"
+        ]
+      ],
+      "unique_constraints": [
+        [
+          "id"
+        ]
+      ],
+      "unindexed_foreign_keys": []
+    },
+    {
+      "table": "exam_subject_maps",
+      "columns": [
+        {
+          "name": "id",
+          "type": "INTEGER",
+          "nullable": false,
+          "primary_key": true,
+          "references": []
+        },
+        {
+          "name": "exam_id",
+          "type": "INTEGER",
+          "nullable": false,
+          "primary_key": false,
+          "references": [
+            "exams.id"
+          ]
+        },
+        {
+          "name": "subject_id",
+          "type": "INTEGER",
+          "nullable": false,
+          "primary_key": false,
+          "references": [
+            "subjects.id"
+          ]
+        },
+        {
+          "name": "start_q",
+          "type": "INTEGER",
+          "nullable": false,
+          "primary_key": false,
+          "references": []
+        },
+        {
+          "name": "end_q",
+          "type": "INTEGER",
+          "nullable": false,
+          "primary_key": false,
+          "references": []
+        }
+      ],
+      "indexes": [
+        [
+          "subject_id"
+        ],
+        [
+          "exam_id"
+        ]
+      ],
+      "unique_constraints": [
+        [
+          "id"
+        ],
+        [
+          "exam_id",
+          "subject_id"
+        ]
+      ],
+      "unindexed_foreign_keys": []
+    },
+    {
+      "table": "exam_syllabi",
+      "columns": [
+        {
+          "name": "exam_id",
+          "type": "INTEGER",
+          "nullable": false,
+          "primary_key": true,
+          "references": [
+            "exams.id"
+          ]
+        },
+        {
+          "name": "curriculum_id",
+          "type": "INTEGER",
+          "nullable": false,
+          "primary_key": false,
+          "references": [
+            "syllabus_curricula.id"
+          ]
+        },
+        {
+          "name": "revision",
+          "type": "INTEGER",
+          "nullable": false,
+          "primary_key": false,
+          "references": []
+        }
+      ],
+      "indexes": [
+        [
+          "curriculum_id"
+        ]
+      ],
+      "unique_constraints": [
+        [
+          "exam_id"
+        ]
+      ],
+      "unindexed_foreign_keys": []
+    },
+    {
+      "table": "exam_templates",
+      "columns": [
+        {
+          "name": "id",
+          "type": "INTEGER",
+          "nullable": false,
+          "primary_key": true,
+          "references": []
+        },
+        {
+          "name": "name",
+          "type": "VARCHAR(160)",
+          "nullable": false,
+          "primary_key": false,
+          "references": []
+        },
+        {
+          "name": "description",
+          "type": "TEXT",
+          "nullable": false,
+          "primary_key": false,
+          "references": []
+        },
+        {
+          "name": "config_json",
+          "type": "TEXT",
+          "nullable": false,
+          "primary_key": false,
+          "references": []
+        }
+      ],
+      "indexes": [],
+      "unique_constraints": [
+        [
+          "id"
+        ],
+        [
+          "name"
+        ]
+      ],
+      "unindexed_foreign_keys": []
+    },
+    {
+      "table": "exams",
+      "columns": [
+        {
+          "name": "teacher_ids",
+          "type": "JSON",
+          "nullable": false,
+          "primary_key": false,
+          "references": []
+        },
+        {
+          "name": "id",
+          "type": "INTEGER",
+          "nullable": false,
+          "primary_key": true,
+          "references": []
+        },
+        {
+          "name": "name",
+          "type": "VARCHAR(200)",
+          "nullable": false,
+          "primary_key": false,
+          "references": []
+        },
+        {
+          "name": "exam_date",
+          "type": "DATE",
+          "nullable": false,
+          "primary_key": false,
+          "references": []
+        },
+        {
+          "name": "exam_type",
+          "type": "VARCHAR(80)",
+          "nullable": false,
+          "primary_key": false,
+          "references": []
+        },
+        {
+          "name": "duration_minutes",
+          "type": "INTEGER",
+          "nullable": false,
+          "primary_key": false,
+          "references": []
+        },
+        {
+          "name": "correct_marks",
+          "type": "FLOAT",
+          "nullable": false,
+          "primary_key": false,
+          "references": []
+        },
+        {
+          "name": "wrong_marks",
+          "type": "FLOAT",
+          "nullable": false,
+          "primary_key": false,
+          "references": []
+        },
+        {
+          "name": "unattempted_marks",
+          "type": "FLOAT",
+          "nullable": false,
+          "primary_key": false,
+          "references": []
+        },
+        {
+          "name": "marking_scheme",
+          "type": "VARCHAR(20)",
+          "nullable": false,
+          "primary_key": false,
+          "references": []
+        },
+        {
+          "name": "marking_sections",
+          "type": "JSON",
+          "nullable": false,
+          "primary_key": false,
+          "references": []
+        },
+        {
+          "name": "layout_id",
+          "type": "INTEGER",
+          "nullable": false,
+          "primary_key": false,
+          "references": [
+            "omr_layouts.id"
+          ]
+        },
+        {
+          "name": "answer_key_json",
+          "type": "TEXT",
+          "nullable": false,
+          "primary_key": false,
+          "references": []
+        },
+        {
+          "name": "sample_path",
+          "type": "VARCHAR(500)",
+          "nullable": false,
+          "primary_key": false,
+          "references": []
+        },
+        {
+          "name": "test_id",
+          "type": "VARCHAR(40)",
+          "nullable": false,
+          "primary_key": false,
+          "references": []
+        },
+        {
+          "name": "test_no",
+          "type": "VARCHAR(40)",
+          "nullable": false,
+          "primary_key": false,
+          "references": []
+        },
+        {
+          "name": "class_name",
+          "type": "VARCHAR(40)",
+          "nullable": false,
+          "primary_key": false,
+          "references": []
+        },
+        {
+          "name": "class_names",
+          "type": "JSON",
+          "nullable": true,
+          "primary_key": false,
+          "references": []
+        },
+        {
+          "name": "section",
+          "type": "VARCHAR(200)",
+          "nullable": false,
+          "primary_key": false,
+          "references": []
+        },
+        {
+          "name": "batch",
+          "type": "VARCHAR(40)",
+          "nullable": false,
+          "primary_key": false,
+          "references": []
+        },
+        {
+          "name": "field_map_json",
+          "type": "TEXT",
+          "nullable": false,
+          "primary_key": false,
+          "references": []
+        },
+        {
+          "name": "grace_marks",
+          "type": "FLOAT",
+          "nullable": false,
+          "primary_key": false,
+          "references": []
+        },
+        {
+          "name": "grace_questions_json",
+          "type": "TEXT",
+          "nullable": false,
+          "primary_key": false,
+          "references": []
+        },
+        {
+          "name": "status",
+          "type": "VARCHAR(20)",
+          "nullable": false,
+          "primary_key": false,
+          "references": []
+        },
+        {
+          "name": "created_at",
+          "type": "DATETIME",
+          "nullable": false,
+          "primary_key": false,
+          "references": []
+        }
+      ],
+      "indexes": [
+        [
+          "layout_id"
+        ]
+      ],
+      "unique_constraints": [
+        [
+          "id"
+        ]
+      ],
+      "unindexed_foreign_keys": []
+    },
+    {
+      "table": "omr_layouts",
+      "columns": [
+        {
+          "name": "id",
+          "type": "INTEGER",
+          "nullable": false,
+          "primary_key": true,
+          "references": []
+        },
+        {
+          "name": "slug",
+          "type": "VARCHAR(80)",
+          "nullable": false,
+          "primary_key": false,
+          "references": []
+        },
+        {
+          "name": "name",
+          "type": "VARCHAR(160)",
+          "nullable": false,
+          "primary_key": false,
+          "references": []
+        },
+        {
+          "name": "description",
+          "type": "TEXT",
+          "nullable": false,
+          "primary_key": false,
+          "references": []
+        },
+        {
+          "name": "total_questions",
+          "type": "INTEGER",
+          "nullable": false,
+          "primary_key": false,
+          "references": []
+        },
+        {
+          "name": "options",
+          "type": "VARCHAR(20)",
+          "nullable": false,
+          "primary_key": false,
+          "references": []
+        },
+        {
+          "name": "config_json",
+          "type": "TEXT",
+          "nullable": false,
+          "primary_key": false,
+          "references": []
+        },
+        {
+          "name": "is_builtin",
+          "type": "BOOLEAN",
+          "nullable": false,
+          "primary_key": false,
+          "references": []
+        },
+        {
+          "name": "sample_path",
+          "type": "VARCHAR(500)",
+          "nullable": false,
+          "primary_key": false,
+          "references": []
+        },
+        {
+          "name": "field_map_json",
+          "type": "TEXT",
+          "nullable": false,
+          "primary_key": false,
+          "references": []
+        },
+        {
+          "name": "is_finalized",
+          "type": "BOOLEAN",
+          "nullable": false,
+          "primary_key": false,
+          "references": []
+        }
+      ],
+      "indexes": [],
+      "unique_constraints": [
+        [
+          "id"
+        ],
+        [
+          "slug"
+        ]
+      ],
+      "unindexed_foreign_keys": []
+    },
+    {
+      "table": "online_tag_reviews",
+      "columns": [
+        {
+          "name": "exam_id",
+          "type": "INTEGER",
+          "nullable": false,
+          "primary_key": true,
+          "references": [
+            "exams.id"
+          ]
+        },
+        {
+          "name": "curriculum_id",
+          "type": "INTEGER",
+          "nullable": false,
+          "primary_key": true,
+          "references": []
+        },
+        {
+          "name": "question_no",
+          "type": "INTEGER",
+          "nullable": false,
+          "primary_key": true,
+          "references": []
+        },
+        {
+          "name": "fingerprint",
+          "type": "VARCHAR(64)",
+          "nullable": false,
+          "primary_key": false,
+          "references": []
+        },
+        {
+          "name": "payload",
+          "type": "JSON",
+          "nullable": false,
+          "primary_key": false,
+          "references": []
+        },
+        {
+          "name": "state",
+          "type": "VARCHAR(12)",
+          "nullable": false,
+          "primary_key": false,
+          "references": []
+        },
+        {
+          "name": "reason",
+          "type": "VARCHAR(180)",
+          "nullable": false,
+          "primary_key": false,
+          "references": []
+        }
+      ],
+      "indexes": [],
+      "unique_constraints": [
+        [
+          "exam_id",
+          "curriculum_id",
+          "question_no"
+        ]
+      ],
+      "unindexed_foreign_keys": []
+    },
+    {
+      "table": "online_tag_snapshots",
+      "columns": [
+        {
+          "name": "exam_id",
+          "type": "INTEGER",
+          "nullable": false,
+          "primary_key": true,
+          "references": [
+            "exams.id"
+          ]
+        },
+        {
+          "name": "curriculum_id",
+          "type": "INTEGER",
+          "nullable": false,
+          "primary_key": true,
+          "references": []
+        },
+        {
+          "name": "version",
+          "type": "VARCHAR(64)",
+          "nullable": false,
+          "primary_key": false,
+          "references": []
+        }
+      ],
+      "indexes": [],
+      "unique_constraints": [
+        [
+          "exam_id",
+          "curriculum_id"
+        ]
+      ],
+      "unindexed_foreign_keys": []
+    },
+    {
+      "table": "question_bank_questions",
+      "columns": [
+        {
+          "name": "id",
+          "type": "INTEGER",
+          "nullable": false,
+          "primary_key": true,
+          "references": []
+        },
+        {
+          "name": "node_id",
+          "type": "INTEGER",
+          "nullable": false,
+          "primary_key": false,
+          "references": [
+            "syllabus_nodes.id"
+          ]
+        },
+        {
+          "name": "prompt",
+          "type": "TEXT",
+          "nullable": false,
+          "primary_key": false,
+          "references": []
+        },
+        {
+          "name": "options",
+          "type": "JSON",
+          "nullable": false,
+          "primary_key": false,
+          "references": []
+        },
+        {
+          "name": "correct_option",
+          "type": "INTEGER",
+          "nullable": false,
+          "primary_key": false,
+          "references": []
+        },
+        {
+          "name": "explanation",
+          "type": "TEXT",
+          "nullable": true,
+          "primary_key": false,
+          "references": []
+        },
+        {
+          "name": "difficulty",
+          "type": "VARCHAR(10)",
+          "nullable": true,
+          "primary_key": false,
+          "references": []
+        },
+        {
+          "name": "search_text",
+          "type": "TEXT",
+          "nullable": false,
+          "primary_key": false,
+          "references": []
+        },
+        {
+          "name": "archived",
+          "type": "BOOLEAN",
+          "nullable": false,
+          "primary_key": false,
+          "references": []
+        },
+        {
+          "name": "created_at",
+          "type": "DATETIME",
+          "nullable": false,
+          "primary_key": false,
+          "references": []
+        },
+        {
+          "name": "updated_at",
+          "type": "DATETIME",
+          "nullable": false,
+          "primary_key": false,
+          "references": []
+        }
+      ],
+      "indexes": [
+        [
+          "node_id"
+        ],
+        [
+          "archived"
+        ]
+      ],
+      "unique_constraints": [
+        [
+          "id"
+        ]
+      ],
+      "unindexed_foreign_keys": []
+    },
+    {
+      "table": "question_concepts",
+      "columns": [
+        {
+          "name": "id",
+          "type": "INTEGER",
+          "nullable": false,
+          "primary_key": true,
+          "references": []
+        },
+        {
+          "name": "mapping_id",
+          "type": "INTEGER",
+          "nullable": false,
+          "primary_key": false,
+          "references": [
+            "exam_question_mappings.id"
+          ]
+        },
+        {
+          "name": "node_id",
+          "type": "INTEGER",
+          "nullable": false,
+          "primary_key": false,
+          "references": [
+            "syllabus_nodes.id"
+          ]
+        }
+      ],
+      "indexes": [
+        [
+          "node_id"
+        ],
+        [
+          "mapping_id"
+        ]
+      ],
+      "unique_constraints": [
+        [
+          "mapping_id",
+          "node_id"
+        ],
+        [
+          "id"
+        ]
+      ],
+      "unindexed_foreign_keys": []
+    },
+    {
+      "table": "question_mapping_audit",
+      "columns": [
+        {
+          "name": "id",
+          "type": "INTEGER",
+          "nullable": false,
+          "primary_key": true,
+          "references": []
+        },
+        {
+          "name": "exam_id",
+          "type": "INTEGER",
+          "nullable": false,
+          "primary_key": false,
+          "references": [
+            "exams.id"
+          ]
+        },
+        {
+          "name": "revision",
+          "type": "INTEGER",
+          "nullable": false,
+          "primary_key": false,
+          "references": []
+        },
+        {
+          "name": "user_id",
+          "type": "INTEGER",
+          "nullable": false,
+          "primary_key": false,
+          "references": [
+            "app_users.id"
+          ]
+        },
+        {
+          "name": "source",
+          "type": "VARCHAR(24)",
+          "nullable": false,
+          "primary_key": false,
+          "references": []
+        },
+        {
+          "name": "created_at",
+          "type": "DATETIME",
+          "nullable": false,
+          "primary_key": false,
+          "references": []
+        },
+        {
+          "name": "before_json",
+          "type": "TEXT",
+          "nullable": false,
+          "primary_key": false,
+          "references": []
+        },
+        {
+          "name": "after_json",
+          "type": "TEXT",
+          "nullable": false,
+          "primary_key": false,
+          "references": []
+        }
+      ],
+      "indexes": [
+        [
+          "exam_id"
+        ]
+      ],
+      "unique_constraints": [
+        [
+          "id"
+        ]
+      ],
+      "unindexed_foreign_keys": [
+        "user_id"
+      ]
+    },
+    {
+      "table": "question_tag_requests",
+      "columns": [
+        {
+          "name": "id",
+          "type": "INTEGER",
+          "nullable": false,
+          "primary_key": true,
+          "references": []
+        },
+        {
+          "name": "question_id",
+          "type": "INTEGER",
+          "nullable": false,
+          "primary_key": false,
+          "references": [
+            "question_bank_questions.id"
+          ]
+        },
+        {
+          "name": "original_node_id",
+          "type": "INTEGER",
+          "nullable": false,
+          "primary_key": false,
+          "references": []
+        },
+        {
+          "name": "curriculum_id",
+          "type": "INTEGER",
+          "nullable": false,
+          "primary_key": false,
+          "references": []
+        },
+        {
+          "name": "subject_id",
+          "type": "INTEGER",
+          "nullable": false,
+          "primary_key": false,
+          "references": []
+        },
+        {
+          "name": "parent_id",
+          "type": "INTEGER",
+          "nullable": true,
+          "primary_key": false,
+          "references": []
+        },
+        {
+          "name": "level",
+          "type": "VARCHAR(12)",
+          "nullable": false,
+          "primary_key": false,
+          "references": []
+        },
+        {
+          "name": "name",
+          "type": "VARCHAR(160)",
+          "nullable": false,
+          "primary_key": false,
+          "references": []
+        },
+        {
+          "name": "path",
+          "type": "TEXT",
+          "nullable": false,
+          "primary_key": false,
+          "references": []
+        },
+        {
+          "name": "syllabus_label",
+          "type": "TEXT",
+          "nullable": false,
+          "primary_key": false,
+          "references": []
+        },
+        {
+          "name": "submitted_by_id",
+          "type": "INTEGER",
+          "nullable": true,
+          "primary_key": false,
+          "references": [
+            "app_users.id"
+          ]
+        },
+        {
+          "name": "submitted_by",
+          "type": "VARCHAR(160)",
+          "nullable": false,
+          "primary_key": false,
+          "references": []
+        },
+        {
+          "name": "status",
+          "type": "VARCHAR(12)",
+          "nullable": false,
+          "primary_key": false,
+          "references": []
+        },
+        {
+          "name": "review_note",
+          "type": "TEXT",
+          "nullable": false,
+          "primary_key": false,
+          "references": []
+        },
+        {
+          "name": "reviewed_by",
+          "type": "VARCHAR(160)",
+          "nullable": true,
+          "primary_key": false,
+          "references": []
+        },
+        {
+          "name": "approved_node_id",
+          "type": "INTEGER",
+          "nullable": true,
+          "primary_key": false,
+          "references": []
+        },
+        {
+          "name": "created_at",
+          "type": "DATETIME",
+          "nullable": false,
+          "primary_key": false,
+          "references": []
+        },
+        {
+          "name": "reviewed_at",
+          "type": "DATETIME",
+          "nullable": true,
+          "primary_key": false,
+          "references": []
+        }
+      ],
+      "indexes": [
+        [
+          "submitted_by_id"
+        ],
+        [
+          "status"
+        ],
+        [
+          "question_id"
+        ]
+      ],
+      "unique_constraints": [
+        [
+          "id"
+        ]
+      ],
+      "unindexed_foreign_keys": []
+    },
+    {
+      "table": "sheet_cohort_snapshots",
+      "columns": [
+        {
+          "name": "sheet_id",
+          "type": "INTEGER",
+          "nullable": false,
+          "primary_key": true,
+          "references": [
+            "exam_sheets.id"
+          ]
+        },
+        {
+          "name": "student_id",
+          "type": "INTEGER",
+          "nullable": false,
+          "primary_key": false,
+          "references": [
+            "students.id"
+          ]
+        },
+        {
+          "name": "class_name",
+          "type": "VARCHAR(40)",
+          "nullable": false,
+          "primary_key": false,
+          "references": []
+        },
+        {
+          "name": "section",
+          "type": "VARCHAR(20)",
+          "nullable": false,
+          "primary_key": false,
+          "references": []
+        },
+        {
+          "name": "session",
+          "type": "VARCHAR(40)",
+          "nullable": false,
+          "primary_key": false,
+          "references": []
+        },
+        {
+          "name": "recorded_at",
+          "type": "DATETIME",
+          "nullable": false,
+          "primary_key": false,
+          "references": []
+        }
+      ],
+      "indexes": [
+        [
+          "student_id"
+        ]
+      ],
+      "unique_constraints": [
+        [
+          "sheet_id"
+        ]
+      ],
+      "unindexed_foreign_keys": []
+    },
+    {
+      "table": "sheet_question_results",
+      "columns": [
+        {
+          "name": "id",
+          "type": "INTEGER",
+          "nullable": false,
+          "primary_key": true,
+          "references": []
+        },
+        {
+          "name": "sheet_id",
+          "type": "INTEGER",
+          "nullable": false,
+          "primary_key": false,
+          "references": [
+            "exam_sheets.id"
+          ]
+        },
+        {
+          "name": "question_no",
+          "type": "INTEGER",
+          "nullable": false,
+          "primary_key": false,
+          "references": []
+        },
+        {
+          "name": "subject_id",
+          "type": "INTEGER",
+          "nullable": true,
+          "primary_key": false,
+          "references": [
+            "subjects.id"
+          ]
+        },
+        {
+          "name": "marked",
+          "type": "VARCHAR(8)",
+          "nullable": false,
+          "primary_key": false,
+          "references": []
+        },
+        {
+          "name": "correct",
+          "type": "VARCHAR(8)",
+          "nullable": false,
+          "primary_key": false,
+          "references": []
+        },
+        {
+          "name": "rwl",
+          "type": "VARCHAR(1)",
+          "nullable": false,
+          "primary_key": false,
+          "references": []
+        }
+      ],
+      "indexes": [
+        [
+          "sheet_id"
+        ]
+      ],
+      "unique_constraints": [
+        [
+          "id"
+        ]
+      ],
+      "unindexed_foreign_keys": [
+        "subject_id"
+      ]
+    },
+    {
+      "table": "student_concept_states",
+      "columns": [
+        {
+          "name": "id",
+          "type": "INTEGER",
+          "nullable": false,
+          "primary_key": true,
+          "references": []
+        },
+        {
+          "name": "student_id",
+          "type": "INTEGER",
+          "nullable": false,
+          "primary_key": false,
+          "references": [
+            "students.id"
+          ]
+        },
+        {
+          "name": "node_id",
+          "type": "INTEGER",
+          "nullable": false,
+          "primary_key": false,
+          "references": [
+            "syllabus_nodes.id"
+          ]
+        },
+        {
+          "name": "teaching_status",
+          "type": "VARCHAR(20)",
+          "nullable": false,
+          "primary_key": false,
+          "references": []
+        },
+        {
+          "name": "importance",
+          "type": "INTEGER",
+          "nullable": false,
+          "primary_key": false,
+          "references": []
+        },
+        {
+          "name": "updated_at",
+          "type": "DATETIME",
+          "nullable": false,
+          "primary_key": false,
+          "references": []
+        }
+      ],
+      "indexes": [
+        [
+          "student_id"
+        ],
+        [
+          "node_id"
+        ]
+      ],
+      "unique_constraints": [
+        [
+          "student_id",
+          "node_id"
+        ],
+        [
+          "id"
+        ]
+      ],
+      "unindexed_foreign_keys": []
+    },
+    {
+      "table": "student_historical_tests",
+      "columns": [
+        {
+          "name": "id",
+          "type": "INTEGER",
+          "nullable": false,
+          "primary_key": true,
+          "references": []
+        },
+        {
+          "name": "student_id",
+          "type": "INTEGER",
+          "nullable": false,
+          "primary_key": false,
+          "references": [
+            "students.id"
+          ]
+        },
+        {
+          "name": "external_id",
+          "type": "VARCHAR(100)",
+          "nullable": false,
+          "primary_key": false,
+          "references": []
+        },
+        {
+          "name": "data_json",
+          "type": "TEXT",
+          "nullable": false,
+          "primary_key": false,
+          "references": []
+        },
+        {
+          "name": "updated_at",
+          "type": "DATETIME",
+          "nullable": false,
+          "primary_key": false,
+          "references": []
+        }
+      ],
+      "indexes": [
+        [
+          "student_id"
+        ]
+      ],
+      "unique_constraints": [
+        [
+          "id"
+        ],
+        [
+          "student_id",
+          "external_id"
+        ]
+      ],
+      "unindexed_foreign_keys": []
+    },
+    {
+      "table": "student_performance_attempts",
+      "columns": [
+        {
+          "name": "id",
+          "type": "INTEGER",
+          "nullable": false,
+          "primary_key": true,
+          "references": []
+        },
+        {
+          "name": "student_id",
+          "type": "INTEGER",
+          "nullable": false,
+          "primary_key": false,
+          "references": [
+            "students.id"
+          ]
+        },
+        {
+          "name": "exam_id",
+          "type": "INTEGER",
+          "nullable": false,
+          "primary_key": false,
+          "references": [
+            "exams.id"
+          ]
+        },
+        {
+          "name": "sheet_id",
+          "type": "INTEGER",
+          "nullable": false,
+          "primary_key": false,
+          "references": [
+            "exam_sheets.id"
+          ]
+        }
+      ],
+      "indexes": [
+        [
+          "exam_id"
+        ],
+        [
+          "student_id"
+        ]
+      ],
+      "unique_constraints": [
+        [
+          "id"
+        ],
+        [
+          "student_id",
+          "exam_id"
+        ]
+      ],
+      "unindexed_foreign_keys": [
+        "sheet_id"
+      ]
+    },
+    {
+      "table": "student_profile_goals",
+      "columns": [
+        {
+          "name": "student_id",
+          "type": "INTEGER",
+          "nullable": false,
+          "primary_key": true,
+          "references": [
+            "students.id"
+          ]
+        },
+        {
+          "name": "target_percentage",
+          "type": "FLOAT",
+          "nullable": true,
+          "primary_key": false,
+          "references": []
+        },
+        {
+          "name": "subject_targets_json",
+          "type": "TEXT",
+          "nullable": false,
+          "primary_key": false,
+          "references": []
+        },
+        {
+          "name": "updated_at",
+          "type": "DATETIME",
+          "nullable": false,
+          "primary_key": false,
+          "references": []
+        }
+      ],
+      "indexes": [],
+      "unique_constraints": [
+        [
+          "student_id"
+        ]
+      ],
+      "unindexed_foreign_keys": []
+    },
+    {
+      "table": "student_question_reflections",
+      "columns": [
+        {
+          "name": "id",
+          "type": "INTEGER",
+          "nullable": false,
+          "primary_key": true,
+          "references": []
+        },
+        {
+          "name": "student_id",
+          "type": "INTEGER",
+          "nullable": false,
+          "primary_key": false,
+          "references": [
+            "students.id"
+          ]
+        },
+        {
+          "name": "exam_id",
+          "type": "INTEGER",
+          "nullable": false,
+          "primary_key": false,
+          "references": [
+            "exams.id"
+          ]
+        },
+        {
+          "name": "question_no",
+          "type": "INTEGER",
+          "nullable": false,
+          "primary_key": false,
+          "references": []
+        },
+        {
+          "name": "reason",
+          "type": "VARCHAR(30)",
+          "nullable": false,
+          "primary_key": false,
+          "references": []
+        },
+        {
+          "name": "confidence",
+          "type": "VARCHAR(20)",
+          "nullable": false,
+          "primary_key": false,
+          "references": []
+        },
+        {
+          "name": "note",
+          "type": "TEXT",
+          "nullable": false,
+          "primary_key": false,
+          "references": []
+        },
+        {
+          "name": "updated_at",
+          "type": "DATETIME",
+          "nullable": false,
+          "primary_key": false,
+          "references": []
+        }
+      ],
+      "indexes": [
+        [
+          "exam_id"
+        ],
+        [
+          "student_id"
+        ]
+      ],
+      "unique_constraints": [
+        [
+          "id"
+        ],
+        [
+          "student_id",
+          "exam_id",
+          "question_no"
+        ]
+      ],
+      "unindexed_foreign_keys": []
+    },
+    {
+      "table": "student_report_reviews",
+      "columns": [
+        {
+          "name": "id",
+          "type": "INTEGER",
+          "nullable": false,
+          "primary_key": true,
+          "references": []
+        },
+        {
+          "name": "student_id",
+          "type": "INTEGER",
+          "nullable": false,
+          "primary_key": false,
+          "references": [
+            "students.id"
+          ]
+        },
+        {
+          "name": "context_key",
+          "type": "VARCHAR(64)",
+          "nullable": false,
+          "primary_key": false,
+          "references": []
+        },
+        {
+          "name": "fingerprint",
+          "type": "VARCHAR(64)",
+          "nullable": false,
+          "primary_key": false,
+          "references": []
+        },
+        {
+          "name": "items_json",
+          "type": "TEXT",
+          "nullable": false,
+          "primary_key": false,
+          "references": []
+        },
+        {
+          "name": "teacher_summary",
+          "type": "TEXT",
+          "nullable": false,
+          "primary_key": false,
+          "references": []
+        },
+        {
+          "name": "baseline_json",
+          "type": "TEXT",
+          "nullable": false,
+          "primary_key": false,
+          "references": []
+        },
+        {
+          "name": "reviewed_by",
+          "type": "VARCHAR(160)",
+          "nullable": false,
+          "primary_key": false,
+          "references": []
+        },
+        {
+          "name": "reviewed_at",
+          "type": "DATETIME",
+          "nullable": false,
+          "primary_key": false,
+          "references": []
+        }
+      ],
+      "indexes": [
+        [
+          "student_id"
+        ]
+      ],
+      "unique_constraints": [
+        [
+          "student_id",
+          "context_key"
+        ],
+        [
+          "id"
+        ]
+      ],
+      "unindexed_foreign_keys": []
+    },
+    {
+      "table": "student_study_actions",
+      "columns": [
+        {
+          "name": "id",
+          "type": "INTEGER",
+          "nullable": false,
+          "primary_key": true,
+          "references": []
+        },
+        {
+          "name": "student_id",
+          "type": "INTEGER",
+          "nullable": false,
+          "primary_key": false,
+          "references": [
+            "students.id"
+          ]
+        },
+        {
+          "name": "node_id",
+          "type": "INTEGER",
+          "nullable": false,
+          "primary_key": false,
+          "references": [
+            "syllabus_nodes.id"
+          ]
+        },
+        {
+          "name": "title",
+          "type": "VARCHAR(200)",
+          "nullable": false,
+          "primary_key": false,
+          "references": []
+        },
+        {
+          "name": "note",
+          "type": "TEXT",
+          "nullable": false,
+          "primary_key": false,
+          "references": []
+        },
+        {
+          "name": "due_date",
+          "type": "DATE",
+          "nullable": true,
+          "primary_key": false,
+          "references": []
+        },
+        {
+          "name": "status",
+          "type": "VARCHAR(20)",
+          "nullable": false,
+          "primary_key": false,
+          "references": []
+        },
+        {
+          "name": "retest_exam_id",
+          "type": "INTEGER",
+          "nullable": true,
+          "primary_key": false,
+          "references": [
+            "exams.id"
+          ]
+        },
+        {
+          "name": "created_at",
+          "type": "DATETIME",
+          "nullable": false,
+          "primary_key": false,
+          "references": []
+        },
+        {
+          "name": "updated_at",
+          "type": "DATETIME",
+          "nullable": false,
+          "primary_key": false,
+          "references": []
+        },
+        {
+          "name": "created_by",
+          "type": "INTEGER",
+          "nullable": false,
+          "primary_key": false,
+          "references": [
+            "app_users.id"
+          ]
+        }
+      ],
+      "indexes": [
+        [
+          "student_id"
+        ],
+        [
+          "node_id"
+        ]
+      ],
+      "unique_constraints": [
+        [
+          "id"
+        ]
+      ],
+      "unindexed_foreign_keys": [
+        "retest_exam_id",
+        "created_by"
+      ]
+    },
+    {
+      "table": "students",
+      "columns": [
+        {
+          "name": "id",
+          "type": "INTEGER",
+          "nullable": false,
+          "primary_key": true,
+          "references": []
+        },
+        {
+          "name": "roll_no",
+          "type": "VARCHAR(32)",
+          "nullable": false,
+          "primary_key": false,
+          "references": []
+        },
+        {
+          "name": "name",
+          "type": "VARCHAR(200)",
+          "nullable": false,
+          "primary_key": false,
+          "references": []
+        },
+        {
+          "name": "email",
+          "type": "VARCHAR(254)",
+          "nullable": false,
+          "primary_key": false,
+          "references": []
+        },
+        {
+          "name": "gender",
+          "type": "VARCHAR(20)",
+          "nullable": false,
+          "primary_key": false,
+          "references": []
+        },
+        {
+          "name": "class_name",
+          "type": "VARCHAR(40)",
+          "nullable": false,
+          "primary_key": false,
+          "references": []
+        },
+        {
+          "name": "section",
+          "type": "VARCHAR(20)",
+          "nullable": false,
+          "primary_key": false,
+          "references": []
+        },
+        {
+          "name": "session",
+          "type": "VARCHAR(40)",
+          "nullable": false,
+          "primary_key": false,
+          "references": []
+        }
+      ],
+      "indexes": [
+        [
+          "roll_no"
+        ]
+      ],
+      "unique_constraints": [
+        [
+          "id"
+        ]
+      ],
+      "unindexed_foreign_keys": []
+    },
+    {
+      "table": "subjects",
+      "columns": [
+        {
+          "name": "id",
+          "type": "INTEGER",
+          "nullable": false,
+          "primary_key": true,
+          "references": []
+        },
+        {
+          "name": "name",
+          "type": "VARCHAR(80)",
+          "nullable": false,
+          "primary_key": false,
+          "references": []
+        },
+        {
+          "name": "code",
+          "type": "VARCHAR(20)",
+          "nullable": false,
+          "primary_key": false,
+          "references": []
+        }
+      ],
+      "indexes": [],
+      "unique_constraints": [
+        [
+          "name"
+        ],
+        [
+          "id"
+        ]
+      ],
+      "unindexed_foreign_keys": []
+    },
+    {
+      "table": "syllabus_curricula",
+      "columns": [
+        {
+          "name": "id",
+          "type": "INTEGER",
+          "nullable": false,
+          "primary_key": true,
+          "references": []
+        },
+        {
+          "name": "name",
+          "type": "VARCHAR(160)",
+          "nullable": false,
+          "primary_key": false,
+          "references": []
+        },
+        {
+          "name": "class_name",
+          "type": "VARCHAR(40)",
+          "nullable": false,
+          "primary_key": false,
+          "references": []
+        },
+        {
+          "name": "version",
+          "type": "VARCHAR(80)",
+          "nullable": false,
+          "primary_key": false,
+          "references": []
+        },
+        {
+          "name": "identity_key",
+          "type": "VARCHAR(400)",
+          "nullable": false,
+          "primary_key": false,
+          "references": []
+        },
+        {
+          "name": "description",
+          "type": "TEXT",
+          "nullable": false,
+          "primary_key": false,
+          "references": []
+        },
+        {
+          "name": "archived",
+          "type": "BOOLEAN",
+          "nullable": false,
+          "primary_key": false,
+          "references": []
+        }
+      ],
+      "indexes": [],
+      "unique_constraints": [
+        [
+          "identity_key"
+        ],
+        [
+          "id"
+        ]
+      ],
+      "unindexed_foreign_keys": []
+    },
+    {
+      "table": "syllabus_nodes",
+      "columns": [
+        {
+          "name": "id",
+          "type": "INTEGER",
+          "nullable": false,
+          "primary_key": true,
+          "references": []
+        },
+        {
+          "name": "curriculum_id",
+          "type": "INTEGER",
+          "nullable": false,
+          "primary_key": false,
+          "references": [
+            "syllabus_curricula.id"
+          ]
+        },
+        {
+          "name": "subject_id",
+          "type": "INTEGER",
+          "nullable": false,
+          "primary_key": false,
+          "references": [
+            "subjects.id"
+          ]
+        },
+        {
+          "name": "parent_id",
+          "type": "INTEGER",
+          "nullable": true,
+          "primary_key": false,
+          "references": [
+            "syllabus_nodes.id"
+          ]
+        },
+        {
+          "name": "parent_key",
+          "type": "INTEGER",
+          "nullable": false,
+          "primary_key": false,
+          "references": []
+        },
+        {
+          "name": "level",
+          "type": "VARCHAR(12)",
+          "nullable": false,
+          "primary_key": false,
+          "references": []
+        },
+        {
+          "name": "name",
+          "type": "VARCHAR(160)",
+          "nullable": false,
+          "primary_key": false,
+          "references": []
+        },
+        {
+          "name": "name_key",
+          "type": "VARCHAR(200)",
+          "nullable": false,
+          "primary_key": false,
+          "references": []
+        },
+        {
+          "name": "description",
+          "type": "TEXT",
+          "nullable": false,
+          "primary_key": false,
+          "references": []
+        },
+        {
+          "name": "class_name",
+          "type": "VARCHAR(40)",
+          "nullable": false,
+          "primary_key": false,
+          "references": []
+        },
+        {
+          "name": "branch",
+          "type": "VARCHAR(160)",
+          "nullable": false,
+          "primary_key": false,
+          "references": []
+        },
+        {
+          "name": "unit",
+          "type": "VARCHAR(80)",
+          "nullable": false,
+          "primary_key": false,
+          "references": []
+        },
+        {
+          "name": "archived",
+          "type": "BOOLEAN",
+          "nullable": false,
+          "primary_key": false,
+          "references": []
+        }
+      ],
+      "indexes": [
+        [
+          "curriculum_id"
+        ],
+        [
+          "parent_id"
+        ],
+        [
+          "subject_id"
+        ]
+      ],
+      "unique_constraints": [
+        [
+          "curriculum_id",
+          "subject_id",
+          "parent_key",
+          "name_key"
+        ],
+        [
+          "id"
+        ]
+      ],
+      "unindexed_foreign_keys": []
+    },
+    {
+      "table": "teacher_assignments",
+      "columns": [
+        {
+          "name": "id",
+          "type": "INTEGER",
+          "nullable": false,
+          "primary_key": true,
+          "references": []
+        },
+        {
+          "name": "teacher_id",
+          "type": "INTEGER",
+          "nullable": false,
+          "primary_key": false,
+          "references": [
+            "teachers.id"
+          ]
+        },
+        {
+          "name": "class_id",
+          "type": "INTEGER",
+          "nullable": false,
+          "primary_key": false,
+          "references": [
+            "academic_classes.id"
+          ]
+        },
+        {
+          "name": "section_id",
+          "type": "INTEGER",
+          "nullable": true,
+          "primary_key": false,
+          "references": [
+            "academic_sections.id"
+          ]
+        }
+      ],
+      "indexes": [
+        [
+          "class_id",
+          "section_id"
+        ],
+        [
+          "teacher_id",
+          "class_id"
+        ]
+      ],
+      "unique_constraints": [
+        [
+          "id"
+        ],
+        [
+          "teacher_id",
+          "class_id",
+          "section_id"
+        ]
+      ],
+      "unindexed_foreign_keys": [
+        "section_id"
+      ]
+    },
+    {
+      "table": "teachers",
+      "columns": [
+        {
+          "name": "id",
+          "type": "INTEGER",
+          "nullable": false,
+          "primary_key": true,
+          "references": []
+        },
+        {
+          "name": "name",
+          "type": "VARCHAR(160)",
+          "nullable": false,
+          "primary_key": false,
+          "references": []
+        },
+        {
+          "name": "staff_code",
+          "type": "VARCHAR(40)",
+          "nullable": true,
+          "primary_key": false,
+          "references": []
+        },
+        {
+          "name": "staff_code_key",
+          "type": "VARCHAR",
+          "nullable": true,
+          "primary_key": false,
+          "references": []
+        },
+        {
+          "name": "is_active",
+          "type": "BOOLEAN",
+          "nullable": false,
+          "primary_key": false,
+          "references": []
+        },
+        {
+          "name": "subject_id",
+          "type": "INTEGER",
+          "nullable": true,
+          "primary_key": false,
+          "references": [
+            "subjects.id"
+          ]
+        },
+        {
+          "name": "phone",
+          "type": "VARCHAR(40)",
+          "nullable": false,
+          "primary_key": false,
+          "references": []
+        },
+        {
+          "name": "email",
+          "type": "VARCHAR(254)",
+          "nullable": false,
+          "primary_key": false,
+          "references": []
+        },
+        {
+          "name": "user_id",
+          "type": "INTEGER",
+          "nullable": true,
+          "primary_key": false,
+          "references": [
+            "app_users.id"
+          ]
+        }
+      ],
+      "indexes": [],
+      "unique_constraints": [
+        [
+          "staff_code_key"
+        ],
+        [
+          "user_id"
+        ],
+        [
+          "id"
+        ]
+      ],
+      "unindexed_foreign_keys": [
+        "subject_id"
+      ]
+    },
+    {
+      "table": "user_sessions",
+      "columns": [
+        {
+          "name": "token",
+          "type": "VARCHAR(80)",
+          "nullable": false,
+          "primary_key": true,
+          "references": []
+        },
+        {
+          "name": "user_id",
+          "type": "INTEGER",
+          "nullable": false,
+          "primary_key": false,
+          "references": [
+            "app_users.id"
+          ]
+        },
+        {
+          "name": "created_at",
+          "type": "DATETIME",
+          "nullable": false,
+          "primary_key": false,
+          "references": []
+        }
+      ],
+      "indexes": [
+        [
+          "user_id"
+        ]
+      ],
+      "unique_constraints": [
+        [
+          "token"
+        ]
+      ],
+      "unindexed_foreign_keys": []
+    }
+  ],
+  "configured_database": {
+    "integrity_check": "ok",
+    "journal_mode": "delete",
+    "tables": [
+      {
+        "table": "academic_classes",
+        "columns": [
+          "id",
+          "name",
+          "name_key"
+        ],
+        "indexes": [
+          {
+            "name": "sqlite_autoindex_academic_classes_1",
+            "unique": true,
+            "columns": [
+              "name_key"
+            ]
+          }
+        ]
+      },
+      {
+        "table": "academic_documents",
+        "columns": [
+          "name",
+          "revision",
+          "body"
+        ],
+        "indexes": [
+          {
+            "name": "sqlite_autoindex_academic_documents_1",
+            "unique": true,
+            "columns": [
+              "name"
+            ]
+          }
+        ]
+      },
+      {
+        "table": "academic_receipts",
+        "columns": [
+          "id",
+          "user_id",
+          "digest",
+          "body"
+        ],
+        "indexes": [
+          {
+            "name": "sqlite_autoindex_academic_receipts_1",
+            "unique": true,
+            "columns": [
+              "id"
+            ]
+          }
+        ]
+      },
+      {
+        "table": "academic_sections",
+        "columns": [
+          "id",
+          "class_id",
+          "class_key",
+          "name",
+          "name_key"
+        ],
+        "indexes": [
+          {
+            "name": "sqlite_autoindex_academic_sections_1",
+            "unique": true,
+            "columns": [
+              "class_key",
+              "name_key"
+            ]
+          }
+        ]
+      },
+      {
+        "table": "academic_student_accounts",
+        "columns": [
+          "user_id",
+          "student_id"
+        ],
+        "indexes": [
+          {
+            "name": "ix_academic_student_accounts_student_id",
+            "unique": true,
+            "columns": [
+              "student_id"
+            ]
+          }
+        ]
+      },
+      {
+        "table": "analytics_diagnoses",
+        "columns": [
+          "id",
+          "student_id",
+          "exam_id",
+          "question_no",
+          "reasons_json",
+          "notes",
+          "source",
+          "author_user_id",
+          "created_at"
+        ],
+        "indexes": [
+          {
+            "name": "ix_analytics_diagnoses_exam_id",
+            "unique": false,
+            "columns": [
+              "exam_id"
+            ]
+          },
+          {
+            "name": "ix_analytics_diagnoses_student_id",
+            "unique": false,
+            "columns": [
+              "student_id"
+            ]
+          }
+        ]
+      },
+      {
+        "table": "analytics_exam_overrides",
+        "columns": [
+          "id",
+          "exam_id",
+          "settings_json",
+          "base_version",
+          "author_user_id",
+          "updated_at",
+          "revision"
+        ],
+        "indexes": [
+          {
+            "name": "ix_analytics_exam_overrides_exam_id",
+            "unique": true,
+            "columns": [
+              "exam_id"
+            ]
+          }
+        ]
+      },
+      {
+        "table": "analytics_guidance_entries",
+        "columns": [
+          "id",
+          "subject_name",
+          "chapter",
+          "topic",
+          "topic_key",
+          "category",
+          "intervention",
+          "guidance",
+          "source",
+          "status",
+          "provider",
+          "model",
+          "duplicate_of",
+          "author_user_id",
+          "approved_by",
+          "created_at",
+          "approved_at"
+        ],
+        "indexes": [
+          {
+            "name": "ix_analytics_guidance_entries_status",
+            "unique": false,
+            "columns": [
+              "status"
+            ]
+          },
+          {
+            "name": "ix_analytics_guidance_entries_topic_key",
+            "unique": false,
+            "columns": [
+              "topic_key"
+            ]
+          }
+        ]
+      },
+      {
+        "table": "analytics_interventions",
+        "columns": [
+          "id",
+          "student_id",
+          "exam_id",
+          "label",
+          "status",
+          "owner_user_id",
+          "due_date",
+          "evidence",
+          "reassessment_exam_id",
+          "shared_with_student",
+          "author_user_id",
+          "created_at",
+          "updated_at"
+        ],
+        "indexes": [
+          {
+            "name": "ix_analytics_interventions_student_id",
+            "unique": false,
+            "columns": [
+              "student_id"
+            ]
+          },
+          {
+            "name": "ix_analytics_interventions_exam_id",
+            "unique": false,
+            "columns": [
+              "exam_id"
+            ]
+          }
+        ]
+      },
+      {
+        "table": "analytics_notes",
+        "columns": [
+          "id",
+          "student_id",
+          "exam_id",
+          "body",
+          "author_user_id",
+          "created_at"
+        ],
+        "indexes": [
+          {
+            "name": "ix_analytics_notes_student_id",
+            "unique": false,
+            "columns": [
+              "student_id"
+            ]
+          }
+        ]
+      },
+      {
+        "table": "analytics_report_jobs",
+        "columns": [
+          "id",
+          "cache_key",
+          "exam_id",
+          "sheet_id",
+          "audience",
+          "settings_version",
+          "status",
+          "page_count",
+          "warnings_json",
+          "pdf_path",
+          "author_user_id",
+          "created_at",
+          "expires_at"
+        ],
+        "indexes": [
+          {
+            "name": "ix_analytics_report_jobs_sheet_id",
+            "unique": false,
+            "columns": [
+              "sheet_id"
+            ]
+          },
+          {
+            "name": "ix_analytics_report_jobs_exam_id",
+            "unique": false,
+            "columns": [
+              "exam_id"
+            ]
+          },
+          {
+            "name": "ix_analytics_report_jobs_cache_key",
+            "unique": false,
+            "columns": [
+              "cache_key"
+            ]
+          }
+        ]
+      },
+      {
+        "table": "analytics_settings_versions",
+        "columns": [
+          "id",
+          "version",
+          "settings_json",
+          "notes",
+          "author_user_id",
+          "created_at",
+          "previous_json"
+        ],
+        "indexes": [
+          {
+            "name": "ix_analytics_settings_versions_version",
+            "unique": true,
+            "columns": [
+              "version"
+            ]
+          }
+        ]
+      },
+      {
+        "table": "analytics_targets",
+        "columns": [
+          "id",
+          "student_id",
+          "exam_id",
+          "label",
+          "target_score",
+          "approved",
+          "approved_by",
+          "author_user_id",
+          "created_at"
+        ],
+        "indexes": [
+          {
+            "name": "ix_analytics_targets_student_id",
+            "unique": false,
+            "columns": [
+              "student_id"
+            ]
+          }
+        ]
+      },
+      {
+        "table": "app_settings",
+        "columns": [
+          "id",
+          "processed_images_dir",
+          "role_permissions_json",
+          "logo_path"
+        ],
+        "indexes": []
+      },
+      {
+        "table": "app_users",
+        "columns": [
+          "id",
+          "username",
+          "password_hash",
+          "display_name",
+          "role",
+          "is_active",
+          "created_at",
+          "must_change_password",
+          "teacher_subject_id"
+        ],
+        "indexes": [
+          {
+            "name": "ix_app_users_username",
+            "unique": true,
+            "columns": [
+              "username"
+            ]
+          }
+        ]
+      },
+      {
+        "table": "exam_audit_events",
+        "columns": [
+          "id",
+          "exam_id",
+          "actor_id",
+          "actor_name",
+          "created_at",
+          "action",
+          "details"
+        ],
+        "indexes": [
+          {
+            "name": "ix_exam_audit_events_exam_id",
+            "unique": false,
+            "columns": [
+              "exam_id"
+            ]
+          }
+        ]
+      },
+      {
+        "table": "exam_question_mappings",
+        "columns": [
+          "id",
+          "exam_id",
+          "question_no",
+          "primary_concept_id",
+          "difficulty",
+          "skill",
+          "note"
+        ],
+        "indexes": [
+          {
+            "name": "ix_exam_question_mappings_exam_id",
+            "unique": false,
+            "columns": [
+              "exam_id"
+            ]
+          },
+          {
+            "name": "sqlite_autoindex_exam_question_mappings_1",
+            "unique": true,
+            "columns": [
+              "exam_id",
+              "question_no"
+            ]
+          }
+        ]
+      },
+      {
+        "table": "exam_roster_members",
+        "columns": [
+          "exam_id",
+          "student_id",
+          "roll_no",
+          "name",
+          "class_name",
+          "section",
+          "absent",
+          "absence_marked_by"
+        ],
+        "indexes": [
+          {
+            "name": "ix_exam_roster_members_student_id",
+            "unique": false,
+            "columns": [
+              "student_id"
+            ]
+          },
+          {
+            "name": "sqlite_autoindex_exam_roster_members_1",
+            "unique": true,
+            "columns": [
+              "exam_id",
+              "student_id"
+            ]
+          }
+        ]
+      },
+      {
+        "table": "exam_rosters",
+        "columns": [
+          "exam_id",
+          "scope_json",
+          "captured_at"
+        ],
+        "indexes": []
+      },
+      {
+        "table": "exam_sheets",
+        "columns": [
+          "id",
+          "exam_id",
+          "student_id",
+          "filename",
+          "stored_path",
+          "status",
+          "detected_roll",
+          "answers_json",
+          "error_message",
+          "raw_score",
+          "max_score",
+          "right_count",
+          "wrong_count",
+          "left_count",
+          "invalid_count",
+          "overlay_path",
+          "assigned_manually",
+          "alignment_json",
+          "partial_count",
+          "numeric_responses"
+        ],
+        "indexes": [
+          {
+            "name": "ix_exam_sheets_student_id",
+            "unique": false,
+            "columns": [
+              "student_id"
+            ]
+          },
+          {
+            "name": "ix_exam_sheets_exam_id",
+            "unique": false,
+            "columns": [
+              "exam_id"
+            ]
+          }
+        ]
+      },
+      {
+        "table": "exam_subject_maps",
+        "columns": [
+          "id",
+          "exam_id",
+          "subject_id",
+          "start_q",
+          "end_q"
+        ],
+        "indexes": [
+          {
+            "name": "ix_exam_subject_maps_subject_id",
+            "unique": false,
+            "columns": [
+              "subject_id"
+            ]
+          },
+          {
+            "name": "ix_exam_subject_maps_exam_id",
+            "unique": false,
+            "columns": [
+              "exam_id"
+            ]
+          },
+          {
+            "name": "sqlite_autoindex_exam_subject_maps_1",
+            "unique": true,
+            "columns": [
+              "exam_id",
+              "subject_id"
+            ]
+          }
+        ]
+      },
+      {
+        "table": "exam_syllabi",
+        "columns": [
+          "exam_id",
+          "curriculum_id",
+          "revision"
+        ],
+        "indexes": [
+          {
+            "name": "ix_exam_syllabi_curriculum_id",
+            "unique": false,
+            "columns": [
+              "curriculum_id"
+            ]
+          }
+        ]
+      },
+      {
+        "table": "exam_templates",
+        "columns": [
+          "id",
+          "name",
+          "description",
+          "config_json"
+        ],
+        "indexes": [
+          {
+            "name": "sqlite_autoindex_exam_templates_1",
+            "unique": true,
+            "columns": [
+              "name"
+            ]
+          }
+        ]
+      },
+      {
+        "table": "exams",
+        "columns": [
+          "id",
+          "name",
+          "exam_date",
+          "exam_type",
+          "duration_minutes",
+          "correct_marks",
+          "wrong_marks",
+          "unattempted_marks",
+          "layout_id",
+          "answer_key_json",
+          "sample_path",
+          "test_id",
+          "test_no",
+          "class_name",
+          "section",
+          "batch",
+          "field_map_json",
+          "grace_marks",
+          "grace_questions_json",
+          "status",
+          "created_at",
+          "class_names",
+          "teacher_ids",
+          "marking_scheme",
+          "marking_sections"
+        ],
+        "indexes": [
+          {
+            "name": "ix_exams_layout_id",
+            "unique": false,
+            "columns": [
+              "layout_id"
+            ]
+          }
+        ]
+      },
+      {
+        "table": "omr_layouts",
+        "columns": [
+          "id",
+          "slug",
+          "name",
+          "description",
+          "total_questions",
+          "options",
+          "config_json",
+          "is_builtin",
+          "sample_path",
+          "field_map_json",
+          "is_finalized"
+        ],
+        "indexes": [
+          {
+            "name": "sqlite_autoindex_omr_layouts_1",
+            "unique": true,
+            "columns": [
+              "slug"
+            ]
+          }
+        ]
+      },
+      {
+        "table": "online_tag_reviews",
+        "columns": [
+          "exam_id",
+          "curriculum_id",
+          "question_no",
+          "fingerprint",
+          "payload",
+          "state",
+          "reason"
+        ],
+        "indexes": [
+          {
+            "name": "sqlite_autoindex_online_tag_reviews_1",
+            "unique": true,
+            "columns": [
+              "exam_id",
+              "curriculum_id",
+              "question_no"
+            ]
+          }
+        ]
+      },
+      {
+        "table": "online_tag_snapshots",
+        "columns": [
+          "exam_id",
+          "curriculum_id",
+          "version"
+        ],
+        "indexes": [
+          {
+            "name": "sqlite_autoindex_online_tag_snapshots_1",
+            "unique": true,
+            "columns": [
+              "exam_id",
+              "curriculum_id"
+            ]
+          }
+        ]
+      },
+      {
+        "table": "question_bank_questions",
+        "columns": [
+          "id",
+          "node_id",
+          "prompt",
+          "options",
+          "correct_option",
+          "explanation",
+          "difficulty",
+          "search_text",
+          "archived",
+          "created_at",
+          "updated_at"
+        ],
+        "indexes": [
+          {
+            "name": "ix_question_bank_questions_node_id",
+            "unique": false,
+            "columns": [
+              "node_id"
+            ]
+          },
+          {
+            "name": "ix_question_bank_questions_archived",
+            "unique": false,
+            "columns": [
+              "archived"
+            ]
+          }
+        ]
+      },
+      {
+        "table": "question_concepts",
+        "columns": [
+          "id",
+          "mapping_id",
+          "node_id"
+        ],
+        "indexes": [
+          {
+            "name": "ix_question_concepts_mapping_id",
+            "unique": false,
+            "columns": [
+              "mapping_id"
+            ]
+          },
+          {
+            "name": "ix_question_concepts_node_id",
+            "unique": false,
+            "columns": [
+              "node_id"
+            ]
+          },
+          {
+            "name": "sqlite_autoindex_question_concepts_1",
+            "unique": true,
+            "columns": [
+              "mapping_id",
+              "node_id"
+            ]
+          }
+        ]
+      },
+      {
+        "table": "question_mapping_audit",
+        "columns": [
+          "id",
+          "exam_id",
+          "revision",
+          "user_id",
+          "created_at",
+          "before_json",
+          "after_json",
+          "source"
+        ],
+        "indexes": [
+          {
+            "name": "ix_question_mapping_audit_exam_id",
+            "unique": false,
+            "columns": [
+              "exam_id"
+            ]
+          }
+        ]
+      },
+      {
+        "table": "question_tag_requests",
+        "columns": [
+          "id",
+          "question_id",
+          "original_node_id",
+          "curriculum_id",
+          "subject_id",
+          "parent_id",
+          "level",
+          "name",
+          "path",
+          "syllabus_label",
+          "submitted_by_id",
+          "submitted_by",
+          "status",
+          "review_note",
+          "reviewed_by",
+          "approved_node_id",
+          "created_at",
+          "reviewed_at"
+        ],
+        "indexes": [
+          {
+            "name": "ix_question_tag_requests_submitted_by_id",
+            "unique": false,
+            "columns": [
+              "submitted_by_id"
+            ]
+          },
+          {
+            "name": "ix_question_tag_requests_question_id",
+            "unique": false,
+            "columns": [
+              "question_id"
+            ]
+          },
+          {
+            "name": "ix_question_tag_requests_status",
+            "unique": false,
+            "columns": [
+              "status"
+            ]
+          }
+        ]
+      },
+      {
+        "table": "sheet_cohort_snapshots",
+        "columns": [
+          "sheet_id",
+          "student_id",
+          "class_name",
+          "section",
+          "session",
+          "recorded_at"
+        ],
+        "indexes": [
+          {
+            "name": "ix_sheet_cohort_snapshots_student_id",
+            "unique": false,
+            "columns": [
+              "student_id"
+            ]
+          }
+        ]
+      },
+      {
+        "table": "sheet_question_results",
+        "columns": [
+          "id",
+          "sheet_id",
+          "question_no",
+          "subject_id",
+          "marked",
+          "correct",
+          "rwl"
+        ],
+        "indexes": [
+          {
+            "name": "ix_sheet_question_results_sheet_id",
+            "unique": false,
+            "columns": [
+              "sheet_id"
+            ]
+          }
+        ]
+      },
+      {
+        "table": "student_concept_states",
+        "columns": [
+          "id",
+          "student_id",
+          "node_id",
+          "teaching_status",
+          "importance",
+          "updated_at"
+        ],
+        "indexes": [
+          {
+            "name": "ix_student_concept_states_student_id",
+            "unique": false,
+            "columns": [
+              "student_id"
+            ]
+          },
+          {
+            "name": "ix_student_concept_states_node_id",
+            "unique": false,
+            "columns": [
+              "node_id"
+            ]
+          },
+          {
+            "name": "sqlite_autoindex_student_concept_states_1",
+            "unique": true,
+            "columns": [
+              "student_id",
+              "node_id"
+            ]
+          }
+        ]
+      },
+      {
+        "table": "student_historical_tests",
+        "columns": [
+          "id",
+          "student_id",
+          "external_id",
+          "data_json",
+          "updated_at"
+        ],
+        "indexes": [
+          {
+            "name": "ix_student_historical_tests_student_id",
+            "unique": false,
+            "columns": [
+              "student_id"
+            ]
+          },
+          {
+            "name": "sqlite_autoindex_student_historical_tests_1",
+            "unique": true,
+            "columns": [
+              "student_id",
+              "external_id"
+            ]
+          }
+        ]
+      },
+      {
+        "table": "student_performance_attempts",
+        "columns": [
+          "id",
+          "student_id",
+          "exam_id",
+          "sheet_id"
+        ],
+        "indexes": [
+          {
+            "name": "ix_student_performance_attempts_exam_id",
+            "unique": false,
+            "columns": [
+              "exam_id"
+            ]
+          },
+          {
+            "name": "ix_student_performance_attempts_student_id",
+            "unique": false,
+            "columns": [
+              "student_id"
+            ]
+          },
+          {
+            "name": "sqlite_autoindex_student_performance_attempts_1",
+            "unique": true,
+            "columns": [
+              "student_id",
+              "exam_id"
+            ]
+          }
+        ]
+      },
+      {
+        "table": "student_profile_goals",
+        "columns": [
+          "student_id",
+          "target_percentage",
+          "subject_targets_json",
+          "updated_at"
+        ],
+        "indexes": []
+      },
+      {
+        "table": "student_question_reflections",
+        "columns": [
+          "id",
+          "student_id",
+          "exam_id",
+          "question_no",
+          "reason",
+          "confidence",
+          "note",
+          "updated_at"
+        ],
+        "indexes": [
+          {
+            "name": "ix_student_question_reflections_exam_id",
+            "unique": false,
+            "columns": [
+              "exam_id"
+            ]
+          },
+          {
+            "name": "ix_student_question_reflections_student_id",
+            "unique": false,
+            "columns": [
+              "student_id"
+            ]
+          },
+          {
+            "name": "sqlite_autoindex_student_question_reflections_1",
+            "unique": true,
+            "columns": [
+              "student_id",
+              "exam_id",
+              "question_no"
+            ]
+          }
+        ]
+      },
+      {
+        "table": "student_report_reviews",
+        "columns": [
+          "id",
+          "student_id",
+          "context_key",
+          "fingerprint",
+          "items_json",
+          "teacher_summary",
+          "baseline_json",
+          "reviewed_by",
+          "reviewed_at"
+        ],
+        "indexes": [
+          {
+            "name": "ix_student_report_reviews_student_id",
+            "unique": false,
+            "columns": [
+              "student_id"
+            ]
+          },
+          {
+            "name": "sqlite_autoindex_student_report_reviews_1",
+            "unique": true,
+            "columns": [
+              "student_id",
+              "context_key"
+            ]
+          }
+        ]
+      },
+      {
+        "table": "student_study_actions",
+        "columns": [
+          "id",
+          "student_id",
+          "node_id",
+          "title",
+          "note",
+          "due_date",
+          "status",
+          "retest_exam_id",
+          "created_at",
+          "updated_at",
+          "created_by"
+        ],
+        "indexes": [
+          {
+            "name": "ix_student_study_actions_node_id",
+            "unique": false,
+            "columns": [
+              "node_id"
+            ]
+          },
+          {
+            "name": "ix_student_study_actions_student_id",
+            "unique": false,
+            "columns": [
+              "student_id"
+            ]
+          }
+        ]
+      },
+      {
+        "table": "students",
+        "columns": [
+          "id",
+          "roll_no",
+          "name",
+          "gender",
+          "class_name",
+          "section",
+          "session",
+          "email"
+        ],
+        "indexes": [
+          {
+            "name": "ix_students_roll_no",
+            "unique": true,
+            "columns": [
+              "roll_no"
+            ]
+          }
+        ]
+      },
+      {
+        "table": "subjects",
+        "columns": [
+          "id",
+          "name",
+          "code"
+        ],
+        "indexes": [
+          {
+            "name": "sqlite_autoindex_subjects_1",
+            "unique": true,
+            "columns": [
+              "name"
+            ]
+          }
+        ]
+      },
+      {
+        "table": "syllabus_curricula",
+        "columns": [
+          "id",
+          "name",
+          "class_name",
+          "version",
+          "identity_key",
+          "description",
+          "archived"
+        ],
+        "indexes": [
+          {
+            "name": "sqlite_autoindex_syllabus_curricula_1",
+            "unique": true,
+            "columns": [
+              "identity_key"
+            ]
+          }
+        ]
+      },
+      {
+        "table": "syllabus_nodes",
+        "columns": [
+          "id",
+          "curriculum_id",
+          "subject_id",
+          "parent_id",
+          "parent_key",
+          "level",
+          "name",
+          "name_key",
+          "description",
+          "archived",
+          "class_name",
+          "branch",
+          "unit"
+        ],
+        "indexes": [
+          {
+            "name": "ix_syllabus_nodes_curriculum_id",
+            "unique": false,
+            "columns": [
+              "curriculum_id"
+            ]
+          },
+          {
+            "name": "ix_syllabus_nodes_parent_id",
+            "unique": false,
+            "columns": [
+              "parent_id"
+            ]
+          },
+          {
+            "name": "ix_syllabus_nodes_subject_id",
+            "unique": false,
+            "columns": [
+              "subject_id"
+            ]
+          },
+          {
+            "name": "sqlite_autoindex_syllabus_nodes_1",
+            "unique": true,
+            "columns": [
+              "curriculum_id",
+              "subject_id",
+              "parent_key",
+              "name_key"
+            ]
+          }
+        ]
+      },
+      {
+        "table": "teacher_assignments",
+        "columns": [
+          "id",
+          "teacher_id",
+          "class_id",
+          "section_id"
+        ],
+        "indexes": [
+          {
+            "name": "uq_teacher_whole_class",
+            "unique": true,
+            "columns": [
+              "teacher_id",
+              "class_id"
+            ]
+          },
+          {
+            "name": "ix_teacher_assignment_scope",
+            "unique": false,
+            "columns": [
+              "class_id",
+              "section_id"
+            ]
+          },
+          {
+            "name": "sqlite_autoindex_teacher_assignments_1",
+            "unique": true,
+            "columns": [
+              "teacher_id",
+              "class_id",
+              "section_id"
+            ]
+          }
+        ]
+      },
+      {
+        "table": "teachers",
+        "columns": [
+          "id",
+          "name",
+          "staff_code",
+          "staff_code_key",
+          "is_active",
+          "subject_id",
+          "user_id",
+          "phone",
+          "email"
+        ],
+        "indexes": [
+          {
+            "name": "uq_teacher_login",
+            "unique": true,
+            "columns": [
+              "user_id"
+            ]
+          },
+          {
+            "name": "sqlite_autoindex_teachers_1",
+            "unique": true,
+            "columns": [
+              "staff_code_key"
+            ]
+          }
+        ]
+      },
+      {
+        "table": "user_sessions",
+        "columns": [
+          "token",
+          "user_id",
+          "created_at"
+        ],
+        "indexes": [
+          {
+            "name": "ix_user_sessions_user_id",
+            "unique": false,
+            "columns": [
+              "user_id"
+            ]
+          },
+          {
+            "name": "sqlite_autoindex_user_sessions_1",
+            "unique": true,
+            "columns": [
+              "token"
+            ]
+          }
+        ]
+      }
+    ],
+    "foreign_key_violations_by_table": {},
+    "missing_model_tables": []
+  },
+  "source_inventory": {
+    "files": 255,
+    "lines": 44639,
+    "largest_modules": [
+      {
+        "path": "backend/app/analytics/pdf_report.py",
+        "lines": 1537
+      },
+      {
+        "path": "backend/app/routers/exams.py",
+        "lines": 1363
+      },
+      {
+        "path": "frontend/src/pages/OmrStudio.tsx",
+        "lines": 1178
+      },
+      {
+        "path": "frontend/src/components/EvaluationPanel.tsx",
+        "lines": 1126
+      },
+      {
+        "path": "backend/app/analytics/template_v1.py",
+        "lines": 904
+      },
+      {
+        "path": "scripts/desktop_launcher.py",
+        "lines": 880
+      },
+      {
+        "path": "backend/app/routers/analytics.py",
+        "lines": 870
+      },
+      {
+        "path": "backend/app/omr/studio_render.py",
+        "lines": 846
+      },
+      {
+        "path": "frontend/src/pages/StudentScorecard.tsx",
+        "lines": 790
+      },
+      {
+        "path": "backend/app/routers/layouts.py",
+        "lines": 759
+      },
+      {
+        "path": "frontend/src/pages/AnalyticsReportPrint.tsx",
+        "lines": 756
+      },
+      {
+        "path": "backend/app/analytics/template_canvas.py",
+        "lines": 738
+      },
+      {
+        "path": "scripts/sample_scorecard_2page.py",
+        "lines": 664
+      },
+      {
+        "path": "frontend/src/omrStudio/OmrCanvas.tsx",
+        "lines": 660
+      },
+      {
+        "path": "backend/app/academic_sync.py",
+        "lines": 641
+      },
+      {
+        "path": "backend/app/routers/student_scorecards.py",
+        "lines": 625
+      },
+      {
+        "path": "scripts/publish_omr_update.py",
+        "lines": 578
+      },
+      {
+        "path": "backend/app/omr/processor.py",
+        "lines": 535
+      },
+      {
+        "path": "backend/app/omr/layouts.py",
+        "lines": 532
+      },
+      {
+        "path": "frontend/src/pages/Results.tsx",
+        "lines": 510
+      }
+    ]
+  }
+}

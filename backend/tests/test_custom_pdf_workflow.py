@@ -32,6 +32,16 @@ def clean_up_disposable_records():
     models=[Exam,OmrLayout,Student]
     with SessionLocal() as db:
         initial={model:{row[0] for row in db.query(model.id).all()} for model in models}
+        # Earlier legacy fixtures can leave exam references to deleted layouts.
+        # SQLite may reuse those IDs. Keep this module's new layouts above every
+        # existing reference rather than weakening the application's geometry lock.
+        from sqlalchemy import func
+        ceiling=max(db.query(func.max(Exam.layout_id)).scalar() or 0,db.query(func.max(OmrLayout.id)).scalar() or 0)
+        template=db.query(OmrLayout).first()
+        db.add(OmrLayout(id=ceiling+1,slug='qa-reserve-'+uuid4().hex,name='QA ID reservation '+uuid4().hex,
+            description='',total_questions=template.total_questions if template else 1,options=template.options if template else 'ABCD',
+            config_json=template.config_json if template else '{}',is_builtin=False,is_finalized=False))
+        db.commit()
     yield
     client=TestClient(app)
     for model,route in zip(models,['exams','layouts','students']):
@@ -82,8 +92,12 @@ def setup(client,p,name):
     response=client.post('/api/layouts/pdf',json={'project':initial})
     assert response.status_code==200,response.text
     layout_id=response.json()['id']
+    with SessionLocal() as db:
+        from app.models import Exam
+        layout=db.get(OmrLayout,layout_id)
+        reference_state={'id':layout_id,'builtin':layout.is_builtin,'exams':[(x.id,x.name,x.layout_id) for x in db.query(Exam).filter(Exam.layout_id==layout_id)]}
     update=client.put(f'/api/layouts/{layout_id}/pdf',json={'project':p})
-    assert update.status_code==200,update.text
+    assert update.status_code==200,(update.text,reference_state)
     reopened=client.get(f'/api/layouts/{layout_id}/pdf-project').json()['project']
     assert reopened['blocks']==p['blocks']
     exam=client.post_exam(json={'name':name,'exam_date':date.today().isoformat(),'exam_type':'Mock','layout_id':layout_id,'class_name':name,'section':'A','batch':'QA'})

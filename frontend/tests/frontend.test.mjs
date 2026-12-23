@@ -8,7 +8,8 @@ import { buildDefaultBlocks, defaultConfig, bubbleRowsForBlocks } from "../src/o
 import { validateStudioLayout } from "../src/omrStudio/layoutValidation.ts";
 import { runQualityCheck, qualitySummary } from "../src/omrStudio/qualityCheck.ts";
 import { localDateISO } from "../src/dates.ts";
-import { api, getToken, setToken } from "../src/api.ts";
+import { api, getToken, setToken, setUnauthorizedHandler } from "../src/api.ts";
+import { brandingLogoUrl,refreshBranding,notifyLogoUpdated } from "../src/branding.ts";
 import { UploadBar } from "../src/components/TaskProgress";
 import { selectionForConcept, conceptOptions, addLinkedConcept, mappingEquals, withConcepts } from '../src/conceptSelection';
 import { createElement } from 'react';
@@ -21,6 +22,7 @@ import "./studioTypography.test.mjs";
 import "./studioDecorations.test.mjs";
 import "./studioPlacement.test.mjs";
 import "./examMarking.test.mjs";
+import "./readCache.test.mjs";
 
 test("Quality Check rejects mixing lettered and numbered question blocks", () => {
   const config = defaultConfig();
@@ -415,6 +417,47 @@ test("evaluation polls for completed sheets and stops when the scoring request r
 test("date inputs use the local calendar day around midnight", () => {
   assert.equal(localDateISO(new Date(2026, 10, 28, 0, 15)), "2026-11-28");
   assert.equal(localDateISO(new Date(2026, 0, 2, 23, 59)), "2026-01-02");
+});
+
+test("stale 401 responses cannot log out a newer account", async () => {
+  const oldStorage = globalThis.localStorage;
+  const oldDocument = globalThis.document;
+  const store = new Map([["omr_token", "old-token"]]);
+  globalThis.localStorage = { getItem: key => store.get(key) || null, setItem: (key, value) => store.set(key, value), removeItem: key => store.delete(key) };
+  globalThis.document = { cookie: "" };
+  let loggedOut = 0;
+  setUnauthorizedHandler(() => { loggedOut += 1; });
+  let release;
+  mock.method(globalThis, "fetch", () => new Promise(resolve => { release = resolve; }));
+  const pending = api.get("/api/students");
+  setToken("new-token");
+  release(new Response(JSON.stringify({ detail: "old token" }), { status: 401 }));
+  await assert.rejects(pending, /session changed/);
+  assert.equal(getToken(), "new-token");
+  assert.equal(loggedOut, 0);
+  setUnauthorizedHandler(null);
+  mock.restoreAll();
+  globalThis.localStorage = oldStorage;
+  globalThis.document = oldDocument;
+});
+
+test("branding cache URLs keep a stable base and add revision only when supplied", () => {
+  assert.equal(brandingLogoUrl(), "/api/branding/logo");
+  assert.equal(brandingLogoUrl("abc 123"), "/api/branding/logo?v=abc%20123");
+});
+
+test('branding metadata refresh deduplicates and server revision invalidates all readers',async()=>{
+  const oldStorage=globalThis.localStorage,oldWindow=globalThis.window;
+  const store=new Map();globalThis.localStorage={getItem:key=>store.get(key)||null,setItem:(key,value)=>store.set(key,value)};
+  globalThis.window={dispatchEvent(){}};let calls=0,release;
+  mock.method(globalThis,'fetch',()=>{calls++;return new Promise(resolve=>{release=resolve;});});
+  try{
+    const first=refreshBranding(),second=refreshBranding();assert.equal(calls,1);
+    release(Response.json({logo_url:'/api/branding/logo?v=revision1'}));await Promise.all([first,second]);
+    assert.equal(brandingLogoUrl(),'/api/branding/logo?v=revision1');
+    await refreshBranding();assert.equal(calls,1);
+    notifyLogoUpdated('/api/branding/logo?v=revision2');assert.equal(brandingLogoUrl(),'/api/branding/logo?v=revision2');
+  }finally{mock.restoreAll();globalThis.localStorage=oldStorage;globalThis.window=oldWindow;}
 });
 
 

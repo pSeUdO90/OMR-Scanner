@@ -32,6 +32,7 @@ class AnalyticsExamOverride(Base):
     exam_id: Mapped[int] = mapped_column(ForeignKey("exams.id"), unique=True, index=True)
     settings_json: Mapped[str] = mapped_column(Text, default="{}")
     base_version: Mapped[int] = mapped_column(Integer, default=1)
+    revision: Mapped[int] = mapped_column(Integer, default=1)
     author_user_id: Mapped[int | None] = mapped_column(ForeignKey("app_users.id"), nullable=True)
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.now, onupdate=datetime.now)
 
@@ -98,6 +99,30 @@ class AnalyticsTarget(Base):
     approved_by: Mapped[int | None] = mapped_column(ForeignKey("app_users.id"), nullable=True)
     author_user_id: Mapped[int | None] = mapped_column(ForeignKey("app_users.id"), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.now)
+
+
+class AnalyticsGuidanceEntry(Base):
+    """Versioned topic guidance. Only status='approved' may be rendered."""
+
+    __tablename__ = "analytics_guidance_entries"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    subject_name: Mapped[str] = mapped_column(String(80), default="")
+    chapter: Mapped[str] = mapped_column(String(180), default="")
+    topic: Mapped[str] = mapped_column(String(180), default="")
+    topic_key: Mapped[str] = mapped_column(String(180), index=True, default="")
+    category: Mapped[str] = mapped_column(String(32), default="")
+    intervention: Mapped[str] = mapped_column(String(40), default="")
+    guidance: Mapped[str] = mapped_column(Text, default="")
+    source: Mapped[str] = mapped_column(String(32), default="rule")
+    status: Mapped[str] = mapped_column(String(20), default="pending", index=True)
+    provider: Mapped[str] = mapped_column(String(40), default="")
+    model: Mapped[str] = mapped_column(String(80), default="")
+    duplicate_of: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    author_user_id: Mapped[int | None] = mapped_column(ForeignKey("app_users.id"), nullable=True)
+    approved_by: Mapped[int | None] = mapped_column(ForeignKey("app_users.id"), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.now)
+    approved_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
 
 
 class AnalyticsNote(Base):

@@ -16,6 +16,8 @@ from app.syllabus_models import Curriculum, SyllabusNode, ExamSyllabus, Question
 @pytest.fixture
 def setup_library():
     client=TestClient(app)
+    from app.models import Student
+    with SessionLocal() as db: initial_students={row.id for row in db.query(Student)}
     name='Syllabus QA '+uuid4().hex[:8]
     subjects=[]
     for suffix in ['Physics','Chemistry']:
@@ -41,6 +43,10 @@ def setup_library():
         exams.append(response.json()['id'])
     yield client,c.json(),subjects,nodes,exams
     for eid in exams:client.delete(f'/api/exams/{eid}')
+    with SessionLocal() as db: created_students=[row.id for row in db.query(Student) if row.id not in initial_students]
+    for sid in created_students:
+        response=client.delete(f'/api/students/{sid}')
+        assert response.status_code==200,response.text
     client.delete(f'/api/layouts/{layout_id}')
     with SessionLocal() as db:
         db.query(SyllabusNode).filter_by(curriculum_id=cid).delete();db.query(Curriculum).filter_by(id=cid).delete();db.commit()
@@ -193,6 +199,9 @@ def test_existing_permissions_apply_to_library_and_question_mapping(setup_librar
         assert save(limited,c['id'],exams[0],0,[{'question_no':1,'concept_ids':[nodes[2]['id']]}]).status_code==200
     finally:
         with SessionLocal() as db:
+            from app.models import UserSession
+            db.query(MappingAudit).filter_by(user_id=uid).delete()
+            db.query(UserSession).filter_by(user_id=uid).delete()
             db.delete(db.get(AppUser,uid));db.commit()
 
 

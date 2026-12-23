@@ -111,7 +111,7 @@ class AnalyticsSettings(BaseModel):
         if charts and charts.student:
             raise ValueError("Detailed peer charts cannot be enabled for students.")
         if self.rules.student_page_cap != 2:
-            raise ValueError("Student single-test reports are limited to exactly 2 pages.")
+            raise ValueError("Student single-test reports stay at exactly two pages.")
         if self.rules.admin_page_max > 8:
             raise ValueError("Administrative reports cannot exceed 8 pages.")
         return self

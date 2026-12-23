@@ -23,7 +23,9 @@ class BankQuestion(Base):
     node_id: Mapped[int] = mapped_column(ForeignKey("syllabus_nodes.id", ondelete="RESTRICT"), index=True)
     prompt: Mapped[str] = mapped_column(Text)
     options: Mapped[list[str]] = mapped_column(JSON)
-    correct_option: Mapped[int]  # zero-based index into options (A = 0)
+    correct_option: Mapped[int]  # Legacy first index. An explicit empty correct_options list means no key.
+    correct_options: Mapped[list[int] | None] = mapped_column(JSON(none_as_null=True), nullable=True)
+    details: Mapped[dict | None] = mapped_column(JSON(none_as_null=True), nullable=True)
     explanation: Mapped[str | None] = mapped_column(Text)
     difficulty: Mapped[str | None] = mapped_column(String(10))
     search_text: Mapped[str] = mapped_column(Text)
@@ -58,3 +60,24 @@ class QuestionTagRequest(Base):
     approved_node_id: Mapped[int | None]
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utc_now)
     reviewed_at: Mapped[datetime | None] = mapped_column(DateTime)
+
+
+class BankAiJob(Base):
+    """Durable Cursor requests, including the source needed to recover submission."""
+    __tablename__ = "question_bank_ai_jobs"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("app_users.id", ondelete="CASCADE"), index=True)
+    action: Mapped[str] = mapped_column(String(12))
+    option_count: Mapped[int]
+    source_hash: Mapped[str] = mapped_column(String(64))
+    request_body: Mapped[dict] = mapped_column(JSON)
+    run_id: Mapped[str | None] = mapped_column(String(100))
+    status: Mapped[str] = mapped_column(String(32), default="SUBMITTING")
+    result: Mapped[dict | None] = mapped_column(JSON(none_as_null=True))
+    error: Mapped[str | None] = mapped_column(Text)
+    question_id: Mapped[int | None] = mapped_column(ForeignKey("question_bank_questions.id", ondelete="SET NULL"))
+    expected_updated_at: Mapped[datetime | None] = mapped_column(DateTime)
+    applied: Mapped[bool] = mapped_column(Boolean, default=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utc_now)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=utc_now, onupdate=utc_now)

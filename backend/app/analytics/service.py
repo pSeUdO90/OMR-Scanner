@@ -11,7 +11,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ..analytics_models import AnalyticsIntervention, AnalyticsNote, AnalyticsTarget
-from ..marking import rules_for
+from ..marking import max_marks, rules_for
 from ..models import AppUser, Exam, ExamSheet, SheetQuestionResult
 from ..permissions import user_can
 from ..routers.student_scorecards import load_student_scorecard
@@ -23,6 +23,8 @@ from .rules import (
     marks_gap_for_outcome,
     percentile_including_focal,
     rank_competition,
+    marking_signature,
+    schemes_comparable,
 )
 from .schemas import (
     ActionItem,
@@ -30,6 +32,7 @@ from .schemas import (
     AnalyticsSnapshot,
     CohortStanding,
     HistoryPoint,
+    QuestionCell,
     ScoreScenario,
     ScoreSummary,
     StudentIdentity,
@@ -114,7 +117,7 @@ def build_snapshot(
         audience=audience,
     )
     priorities = priorities_from_flags(flags, audience=audience, settings=cfg)
-    scenarios = _scenarios(overall.score, exam.correct_marks, exam.wrong_marks, exam.unattempted_marks)
+    scenarios = _scenarios(overall.score, overall.max_score, card.questions, exam=exam, rules=rules)
     standing = _standing(db, exam=exam, sheet=sheet, card_score=overall.score, settings=cfg, audience=audience)
     history, history_note = _history(db, exam=exam, sheet=sheet)
     actions = _actions(db, student_id=sheet.student_id, audience=audience)
@@ -192,6 +195,14 @@ def build_snapshot(
         history_available=len(history) > 1,
         history=history if len(history) > 1 else [],
         chapters=chapters,
+        questions=[
+            QuestionCell(
+                question_no=question.question_no,
+                subject_name=question.subject_name or "Unassigned",
+                outcome=question.outcome,  # type: ignore[arg-type]
+            )
+            for question in card.questions
+        ],
         actions=actions,
         target_label=target_label,
         target_approved=target_approved,
@@ -205,7 +216,7 @@ def build_snapshot(
 
 def serialize_snapshot(snapshot: AnalyticsSnapshot, audience: Audience, settings: AnalyticsSettings | None = None) -> dict:
     if audience == "student":
-        # Detailed peer charts cannot be enabled for students; the serializer enforces that.
+        # Student preview/PDF omit raw peer charts; guidance text remains.
         return student_view(snapshot, detailed_peers=False)
     data = snapshot.model_dump(mode="json")
     cfg = settings
@@ -260,10 +271,25 @@ def _peer_map(db: Session, *, exam_id: int, sheet_id: int) -> dict[int, list[tup
     return grouped
 
 
-def _scenarios(score: float, correct_marks: float, wrong_marks: float, blank_marks: float = 0) -> list[ScoreScenario]:
-    """Hypothetical conversions on this test's scheme. Not a prediction of the next score."""
-    skip_gain = float(correct_marks) - float(blank_marks)
-    wrong_gain = float(correct_marks) - float(wrong_marks)
+def _scenarios(score: float, max_score: float, questions, *, exam, rules) -> list[ScoreScenario]:
+    """Bound score scenarios to actual outcomes and section marking rules."""
+    available_skips = []
+    available_wrongs = []
+    for question in questions:
+        if question.outcome not in {"blank", "wrong", "invalid"}:
+            continue
+        rule = rules.get(question.question_no) if rules else None
+        correct = float(rule.correct_marks if rule else exam.correct_marks)
+        gain = max(0.0, correct - float(question.marks))
+        (available_skips if question.outcome == "blank" else available_wrongs).append(gain)
+    available_skips.sort(reverse=True)
+    available_wrongs.sort(reverse=True)
+
+    def conversion(skip_count: int, wrong_count: int) -> tuple[int, int, float]:
+        selected_skips = available_skips[:skip_count]
+        selected_wrongs = available_wrongs[:wrong_count]
+        return len(selected_skips), len(selected_wrongs), round(sum(selected_skips) + sum(selected_wrongs), 2)
+
     scenarios = []
     for skips, wrongs, label in (
         (0, 0, "Baseline (no change)"),
@@ -271,14 +297,14 @@ def _scenarios(score: float, correct_marks: float, wrong_marks: float, blank_mar
         (0, 5, "Convert 5 Wrongs"),
         (5, 5, "Convert 5 Skips And 5 Wrongs"),
     ):
-        gain = skips * skip_gain + wrongs * wrong_gain
+        converted_skips, converted_wrongs, gain = conversion(skips, wrongs)
         scenarios.append(
             ScoreScenario(
                 label=label,
-                converted_skips=skips,
-                converted_wrongs=wrongs,
-                projected_score=round(score + gain, 2),
-                gain=round(gain, 2),
+                converted_skips=converted_skips,
+                converted_wrongs=converted_wrongs,
+                projected_score=round(min(float(max_score), float(score) + gain), 2),
+                gain=gain,
             )
         )
     return scenarios
@@ -300,31 +326,32 @@ def _history(db: Session, *, exam, sheet) -> tuple[list[HistoryPoint], str]:
     )
     points: list[HistoryPoint] = []
     incomparable = 0
+    target_signature = marking_signature(exam)
     for other_sheet, other in rows:
-        same_scheme = (
-            other.correct_marks == exam.correct_marks
-            and other.wrong_marks == exam.wrong_marks
-            and other.unattempted_marks == exam.unattempted_marks
-            and other_sheet.max_score == sheet.max_score
-        )
-        if not same_scheme:
+        try:
+            other_signature = marking_signature(other)
+            other_max = other_signature[5]
+        except (ValueError, TypeError, AttributeError):
             incomparable += 1
             continue
-        percentage = (other_sheet.raw_score / other_sheet.max_score * 100) if other_sheet.max_score else None
+        if not schemes_comparable(other_signature, target_signature):
+            incomparable += 1
+            continue
+        percentage = (other_sheet.raw_score / other_max * 100) if other_max else None
         points.append(
             HistoryPoint(
                 exam_id=other.id,
                 exam_name=other.name,
                 exam_date=other.exam_date,
                 score=float(other_sheet.raw_score or 0),
-                max_score=float(other_sheet.max_score or 0),
+                max_score=float(other_max or 0),
                 percentage=round(percentage, 2) if percentage is not None else None,
                 comparable=True,
             )
         )
     note = ""
     if incomparable:
-        note = f"{incomparable} earlier test(s) use a different marking scheme and are not plotted."
+        note = f"{incomparable} earlier test(s) have invalid marking rules and are not plotted."
     return points, note
 
 

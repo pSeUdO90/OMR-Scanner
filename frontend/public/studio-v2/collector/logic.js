@@ -1,0 +1,5 @@
+export function blank(question_no){return {question_no,concept_ids:[],primary_concept_id:null,difficulty:'unspecified',skill:'unspecified',note:''};}
+export function parseRange(text,max){const out=new Set();for(const part of text.split(',')){const m=part.trim().match(/^(\d+)(?:\s*-\s*(\d+))?$/);if(!m)throw Error('Use question numbers such as 1-5, 8, 12.');const a=Number(m[1]),b=Number(m[2]||m[1]);if(a<1||b<a||b>max)throw Error(`Question range must be within 1–${max}.`);for(let q=a;q<=b;q++)out.add(q);}return [...out];}
+export function subjectFor(exam,q){return exam.subject_maps.find(m=>q>=m.start_q&&q<=m.end_q)?.subject_id||null;}
+export function trail(nodes,id){const byId=new Map(nodes.map(n=>[n.id,n]));const out=[];const seen=new Set();while(id&&byId.has(id)&&!seen.has(id)){seen.add(id);const n=byId.get(id);out.unshift(n);id=n.parent_id;}return out;}
+export function withPrimary(entry,id){const ids=id?[id,...entry.concept_ids.filter(x=>x!==entry.primary_concept_id&&x!==id)]:entry.concept_ids.filter(x=>x!==entry.primary_concept_id);return {...entry,concept_ids:ids,primary_concept_id:id||ids[0]||null};}

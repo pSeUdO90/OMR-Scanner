@@ -15,8 +15,17 @@ from ..analytics.jobs import create_report_job, job_download, job_payload, requi
 from ..analytics.service import build_snapshot, require_analytics_access, serialize_snapshot
 from ..analytics.settings import DEFAULT_ANALYTICS_SETTINGS
 from ..analytics.store import clear_exam_override, load_settings, save_exam_override, save_settings
+from ..analytics.guidance import (
+    GuidanceItem,
+    export_missing,
+    parse_import,
+    queue_entry,
+    suggest_with_ollama,
+    topic_key,
+)
 from ..analytics_models import (
     AnalyticsDiagnosis,
+    AnalyticsGuidanceEntry,
     AnalyticsIntervention,
     AnalyticsNote,
     AnalyticsReportJob,
@@ -24,7 +33,7 @@ from ..analytics_models import (
 )
 from ..database import get_db
 from ..models import AppUser, Exam, ExamSheet, Student
-from ..analytics.rules import pooled_accuracy
+from ..analytics.rules import marking_signature, pooled_accuracy, schemes_comparable
 from ..permissions import user_can
 from ..security import get_current_user
 
@@ -120,6 +129,16 @@ def _edit_counselling(user: AppUser, db: Session) -> None:
     require_analytics_access(user, db)
     if user.role != "admin" and not user_can(user, "reports", "edit", db):
         raise HTTPException(403, "Editing counselling records requires reports edit permission.")
+
+
+def _require_student(db: Session, student_id: int) -> None:
+    if db.get(Student, student_id) is None:
+        raise HTTPException(404, "Student not found.")
+
+
+def _require_exam(db: Session, exam_id: int | None) -> None:
+    if exam_id is not None and db.get(Exam, exam_id) is None:
+        raise HTTPException(404, "Exam not found.")
 
 
 def _settings_error(exc: Exception) -> HTTPException:
@@ -414,16 +433,21 @@ def cumulative_series(
         .all()
     )
     series = []
-    comparable_pairs: list[tuple[int, int]] = []
+    comparable_pairs: list[tuple[int, int, int]] = []
     anchor = None
     for sheet, exam in rows:
-        scheme = (exam.correct_marks, exam.wrong_marks, exam.unattempted_marks, sheet.max_score)
+        try:
+            scheme = marking_signature(exam)
+        except (ValueError, TypeError, AttributeError):
+            scheme = None
         if anchor is None:
             anchor = scheme
-        comparable = scheme == anchor
+        comparable = scheme is not None and anchor is not None and schemes_comparable(scheme, anchor)
         accuracy = None
-        if sheet.right_count + sheet.wrong_count:
-            accuracy = 100.0 * sheet.right_count / (sheet.right_count + sheet.wrong_count)
+        valid = sheet.right_count + sheet.wrong_count + (sheet.partial_count or 0)
+        if valid:
+            accuracy = 100.0 * sheet.right_count / valid
+        max_score = scheme[5] if scheme is not None else sheet.max_score
         series.append(
             {
                 "exam_id": exam.id,
@@ -431,16 +455,17 @@ def cumulative_series(
                 "exam_name": exam.name,
                 "exam_date": exam.exam_date.isoformat() if exam.exam_date else None,
                 "score": sheet.raw_score,
-                "max_score": sheet.max_score,
+                "max_score": max_score,
                 "right": sheet.right_count,
                 "wrong": sheet.wrong_count,
+                "partial": sheet.partial_count or 0,
                 "skipped": sheet.left_count,
                 "accuracy": round(accuracy, 2) if accuracy is not None else None,
                 "comparable": comparable,
             }
         )
         if comparable:
-            comparable_pairs.append((sheet.right_count, sheet.wrong_count))
+            comparable_pairs.append((sheet.right_count, sheet.wrong_count, sheet.partial_count or 0))
     return {
         "student_id": student.id,
         "name": student.name,
@@ -474,8 +499,9 @@ def create_intervention(
     _edit_counselling(user, db)
     if body.status not in INTERVENTION_STATUSES:
         raise HTTPException(422, "Unknown intervention status.")
-    if db.get(Student, body.student_id) is None:
-        raise HTTPException(404, "Student not found.")
+    _require_student(db, body.student_id)
+    _require_exam(db, body.exam_id)
+    _require_exam(db, body.reassessment_exam_id)
     row = AnalyticsIntervention(
         student_id=body.student_id,
         exam_id=body.exam_id,
@@ -518,6 +544,7 @@ def patch_intervention(
     if body.shared_with_student is not None:
         row.shared_with_student = body.shared_with_student
     if body.reassessment_exam_id is not None:
+        _require_exam(db, body.reassessment_exam_id)
         row.reassessment_exam_id = body.reassessment_exam_id
     row.updated_at = datetime.now()
     db.commit()
@@ -552,6 +579,8 @@ def create_diagnosis(
     unknown = [reason for reason in body.reasons if reason not in DIAGNOSIS_REASONS]
     if unknown:
         raise HTTPException(422, "Unknown diagnosis reason.")
+    _require_student(db, body.student_id)
+    _require_exam(db, body.exam_id)
     row = AnalyticsDiagnosis(
         student_id=body.student_id,
         exam_id=body.exam_id,
@@ -593,6 +622,8 @@ def create_target(
     _edit_counselling(user, db)
     if body.approved and user.role != "admin":
         raise HTTPException(403, "Only an administrator can approve a target.")
+    _require_student(db, body.student_id)
+    _require_exam(db, body.exam_id)
     row = AnalyticsTarget(
         student_id=body.student_id,
         exam_id=body.exam_id,
@@ -617,6 +648,8 @@ def create_note(
 ):
     if user.role != "admin":
         raise HTTPException(403, "Confidential notes are limited to administrators.")
+    _require_student(db, body.student_id)
+    _require_exam(db, body.exam_id)
     row = AnalyticsNote(
         student_id=body.student_id,
         exam_id=body.exam_id,
@@ -656,6 +689,180 @@ def _diagnosis_out(row: AnalyticsDiagnosis) -> dict:
         "source": row.source,
         "created_at": row.created_at.isoformat(timespec="seconds") if row.created_at else None,
     }
+
+
+class GuidanceImportBody(BaseModel):
+    payload: dict = Field(default_factory=dict)
+
+
+class GuidanceDraftBody(BaseModel):
+    subject: str = ""
+    chapter: str = ""
+    topic: str = Field(min_length=1, max_length=180)
+    category: str = ""
+    use_ollama: bool = False
+
+
+def _guidance_out(row: AnalyticsGuidanceEntry) -> dict:
+    return {
+        "id": row.id,
+        "subject": row.subject_name,
+        "chapter": row.chapter,
+        "topic": row.topic,
+        "category": row.category,
+        "intervention": row.intervention,
+        "guidance": row.guidance,
+        "source": row.source,
+        "status": row.status,
+        "provider": row.provider,
+        "model": row.model,
+        "duplicate_of": row.duplicate_of,
+        "created_at": row.created_at.isoformat(timespec="seconds") if row.created_at else None,
+        "approved_at": row.approved_at.isoformat(timespec="seconds") if row.approved_at else None,
+    }
+
+
+@router.get("/guidance")
+def list_guidance(
+    status: str = Query(default=""),
+    db: Session = Depends(get_db),
+    user: AppUser = Depends(get_current_user),
+):
+    require_analytics_access(user, db)
+    query = db.query(AnalyticsGuidanceEntry).order_by(AnalyticsGuidanceEntry.id.desc())
+    if status:
+        query = query.filter(AnalyticsGuidanceEntry.status == status)
+    rows = query.limit(300).all()
+    return {"entries": [_guidance_out(row) for row in rows]}
+
+
+@router.post("/guidance/export")
+def export_guidance(
+    body: GuidanceDraftBody,
+    db: Session = Depends(get_db),
+    user: AppUser = Depends(get_current_user),
+):
+    """One topic, or an empty topic meaning 'describe the shape'. No student identifiers."""
+    require_analytics_access(user, db)
+    packet = export_missing([{
+        "subject": body.subject,
+        "chapter": body.chapter,
+        "topic": body.topic,
+        "category": body.category,
+        "questions": [],
+        "marks_gap": None,
+    }])
+    return packet
+
+
+@router.post("/guidance/import")
+def import_guidance(
+    body: GuidanceImportBody,
+    db: Session = Depends(get_db),
+    user: AppUser = Depends(get_current_user),
+):
+    if user.role != "admin":
+        raise HTTPException(403, "Importing guidance is limited to administrators.")
+    try:
+        packet = parse_import(body.payload)
+    except (ValidationError, ValueError) as exc:
+        raise HTTPException(422, f"Guidance import failed validation: {exc}") from exc
+    created = []
+    duplicates = []
+    for item in packet.entries:
+        key = topic_key(item.topic)
+        existing = (
+            db.query(AnalyticsGuidanceEntry)
+            .filter(
+                AnalyticsGuidanceEntry.topic_key == key,
+                AnalyticsGuidanceEntry.intervention == item.intervention,
+                AnalyticsGuidanceEntry.guidance == item.guidance,
+                AnalyticsGuidanceEntry.status.in_(("pending", "approved")),
+            )
+            .first()
+        )
+        row = queue_entry(
+            db,
+            item,
+            source=packet.source or "chatgpt",
+            user_id=user.id,
+            duplicate_of=existing.id if existing else None,
+        )
+        db.flush()
+        if existing:
+            duplicates.append(row.id)
+        created.append(_guidance_out(row))
+    db.commit()
+    return {"created": created, "duplicate_ids": duplicates, "published": False}
+
+
+@router.post("/guidance/{entry_id}/approve")
+def approve_guidance(
+    entry_id: RecordId,
+    db: Session = Depends(get_db),
+    user: AppUser = Depends(get_current_user),
+):
+    if user.role != "admin":
+        raise HTTPException(403, "Approving guidance is limited to administrators.")
+    row = db.get(AnalyticsGuidanceEntry, entry_id)
+    if row is None:
+        raise HTTPException(404, "Guidance entry not found.")
+    row.status = "approved"
+    row.approved_by = user.id
+    row.approved_at = datetime.now()
+    db.commit()
+    db.refresh(row)
+    return _guidance_out(row)
+
+
+@router.post("/guidance/{entry_id}/reject")
+def reject_guidance(
+    entry_id: RecordId,
+    db: Session = Depends(get_db),
+    user: AppUser = Depends(get_current_user),
+):
+    if user.role != "admin":
+        raise HTTPException(403, "Rejecting guidance is limited to administrators.")
+    row = db.get(AnalyticsGuidanceEntry, entry_id)
+    if row is None:
+        raise HTTPException(404, "Guidance entry not found.")
+    row.status = "rejected"
+    row.approved_by = user.id
+    row.approved_at = datetime.now()
+    db.commit()
+    return _guidance_out(row)
+
+
+@router.post("/guidance/suggest")
+def suggest_guidance(
+    body: GuidanceDraftBody,
+    db: Session = Depends(get_db),
+    user: AppUser = Depends(get_current_user),
+):
+    """Queue a pending suggestion. Ollama is optional and never writes an approved row."""
+    require_analytics_access(user, db)
+    suggestion = suggest_with_ollama(body.topic) if body.use_ollama else None
+    if suggestion is None:
+        from ..analytics.guidance import choose_label, rule_text
+
+        label = choose_label(body.category or "both", correct_share=None, partial_strength=False)
+        text = rule_text(label, body.topic)
+        source = "rule"
+    else:
+        label, text = suggestion
+        source = "ollama"
+    item = GuidanceItem(
+        subject=body.subject or "General",
+        topic=body.topic,
+        chapter=body.chapter,
+        category=body.category,
+        intervention=label,
+        guidance=text,
+    )
+    row = queue_entry(db, item, source=source, user_id=user.id)
+    db.commit()
+    db.refresh(row)
+    return _guidance_out(row)
 
 
 def _target_out(row: AnalyticsTarget) -> dict:

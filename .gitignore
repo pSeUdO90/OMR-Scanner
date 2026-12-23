@@ -37,3 +37,37 @@ online-tagging/private/rate-limits/
 online-tagging/tests/php-runtime/
 online-tagging/tests/qa-private/
 online-tagging/sheet-build/
+
+# Academic runtime and local development artifacts
+private-data/
+private-config.json
+academic-reset-backups/
+academic-server.log*
+.pytest-tmp/
+.launcher.lock
+backend/logs/
+MAC.md
+OMR Port.txt
+OMR Updates.json
+/OMR-Setup-*.exe
+/OMR-Software-Update-*.exe
+
+# Local-only data, audit runs and generated packages
+/.audit-tests-*/
+/.test-tmp-*/
+/server-*.log
+/Syllabus/
+/scripts/OMR-Update-Handoff.exe
+/docs/analytics-v2/samples/
+/docs/analytics-v2/*.zip
+/docs/analytics-v2/*.pdf
+# Detailed browser observations contain live record identifiers.
+/docs/website-speed-audit/**/*.json
+!/docs/website-speed-audit/implementation/backend-benchmark.json
+/docs/website-speed-audit/**/*.csv
+/docs/website-speed-audit/**/*.html
+/docs/website-speed-audit/**/*.png
+/docs/website-speed-audit/**/*.svg
+
+# Local deployment operations and account-provisioning notes
+/README-ACADEMIC.md

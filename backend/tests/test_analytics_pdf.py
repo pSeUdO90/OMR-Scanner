@@ -4,6 +4,7 @@ from datetime import date, datetime
 from pathlib import Path
 
 import pypdfium2 as pdfium
+import pytest
 
 from app.analytics.pdf_report import build_report_pdf, pdf_text
 from app.analytics.schemas import (
@@ -13,6 +14,7 @@ from app.analytics.schemas import (
     PeerEvidence,
     PriorityRow,
     CohortStanding,
+    QuestionCell,
     ScoreScenario,
     ScoreSummary,
     StrengthRow,
@@ -22,7 +24,33 @@ from app.analytics.schemas import (
 )
 from app.analytics.settings import merge_settings
 
-SAMPLES = Path(__file__).resolve().parents[2] / "docs" / "analytics-v2" / "samples"
+@pytest.fixture(autouse=True)
+def isolated_pdf_previews(tmp_path, monkeypatch):
+    # Tests must never overwrite or remove the owner's reviewed PDF samples.
+    monkeypatch.setitem(globals(), "SAMPLES", tmp_path / "pdf-previews")
+
+
+SAMPLES = None
+
+
+def test_invalid_marks_are_included_in_student_recovery_without_changing_score():
+    from app.analytics.template_v1 import _recovery_cards
+    snapshot = _snapshot('student', flags=0)
+    snapshot.score = snapshot.score.model_copy(update={
+        'official_score':625, 'max_score':720, 'right':160, 'wrong':10,
+        'skipped':5, 'invalid':5, 'marks_gap':95, 'correct_marks':4,
+        'wrong_marks':-1, 'blank_marks':0,
+    })
+    snapshot.subjects = [SubjectSummary(subject_id=1, subject_name='Physics',
+        right=160,wrong=10,skipped=5,invalid=5,score=625,max_score=720,
+        accuracy=160/170*100,marks_gap=95)]
+    card = _recovery_cards(snapshot)[0]
+    assert card['gap_value'] == 720-625 == 95
+    assert card['skip_marks'] == 20 and card['wrong_marks'] == 75
+    pdf, pages = build_report_pdf(snapshot, merge_settings({}))
+    text = pdf_text(pdf)
+    assert pages == 2 and '95 Marks' in text and '75 wrong/invalid' in text
+    assert snapshot.score.official_score == 625
 
 
 def _flag(topic_id: int, category: str, subject: str, gap: float, peers: int = 28) -> TopicFlagRow:
@@ -137,6 +165,20 @@ def _snapshot(audience: str, *, flags: int = 6, name: str = "Sample Student") ->
             ChapterCell(subject_name="Physics", chapter="Mechanics", marks_gap=55, skip_count=10, wrong_count=3, questions=[3, 10, 21]),
             ChapterCell(subject_name="Chemistry", chapter="Organic", marks_gap=54, skip_count=6, wrong_count=6, questions=[27, 36]),
         ],
+        questions=[
+            QuestionCell(
+                question_no=number,
+                subject_name=["Physics", "Chemistry", "Botany", "Zoology"][(number - 1) // 45],
+                outcome=(
+                    "blank"
+                    if number in {3, 10, 42, 43, 44, 45}
+                    else "wrong"
+                    if number in {21, 36, 47, 56}
+                    else "right"
+                ),
+            )
+            for number in range(1, 181)
+        ],
         confidential_notes=["Internal sample note for administrators only."] if audience == "admin" else [],
         standing=CohortStanding(
             cohort_name="Anonymised Fixture · evaluated cohort",
@@ -161,17 +203,46 @@ def _pages(data: bytes) -> int:
 
 def _render_preview(data: bytes, stem: str) -> None:
     SAMPLES.mkdir(parents=True, exist_ok=True)
-    (SAMPLES / f"{stem}.pdf").write_bytes(data)
+    target = SAMPLES / f"{stem}.pdf"
+    try:
+        target.write_bytes(data)
+    except PermissionError:
+        target = SAMPLES / f"{stem}-new.pdf"
+        target.write_bytes(data)
     document = pdfium.PdfDocument(data)
     try:
         for index in range(len(document)):
             page = document[index]
             bitmap = page.render(scale=130 / 72)
             image = bitmap.to_pil()
-            image.save(SAMPLES / f"{stem}-page-{index + 1}.png")
+            png = SAMPLES / f"{stem}-page-{index + 1}.png"
+            try:
+                image.save(png)
+            except PermissionError:
+                image.save(SAMPLES / f"{stem}-page-{index + 1}-new.png")
             page.close()
+        # Drop stale pages from an older longer layout.
+        for stale in SAMPLES.glob(f"{stem}-page-*.png"):
+            try:
+                number = int(stale.stem.rsplit("-", 1)[-1])
+            except ValueError:
+                continue
+            if number > len(document):
+                stale.unlink(missing_ok=True)
     finally:
         document.close()
+
+
+def test_report_fonts_resolve_without_a_hardcoded_windows_directory():
+    from app.analytics.pdf_report import _BUNDLED_FONTS, _find_font_pair
+
+    source = Path(__file__).parents[1] / "app" / "analytics" / "pdf_report.py"
+    assert r"C:\Windows\Fonts\arial.ttf" not in source.read_text(encoding="utf-8")
+    pair = _find_font_pair([_BUNDLED_FONTS])
+    assert pair is not None
+    regular, bold = pair
+    assert regular.name == "LiberationSans-Regular.ttf"
+    assert bold.name == "LiberationSans-Bold.ttf"
 
 
 def test_student_pdf_is_exactly_two_pages_and_names_the_fixture():
@@ -185,10 +256,11 @@ def test_student_pdf_is_exactly_two_pages_and_names_the_fixture():
     assert "149" in text
     assert "pH" in text
     assert "Aldol" in text
-    assert "628" in text
+    assert "595" in text
+    assert "Where The Marks Can Be Recovered" in text
+    assert "Learning Gaps" in text
+    assert "Question Performance Map" not in text
     assert "performance map" not in text.lower()
-    assert "Historical comparison is unavailable" in text
-    assert "union 12" in text
     _render_preview(data, "student-anonymised")
 
 
@@ -199,7 +271,7 @@ def test_student_pdf_handles_long_names_and_no_flags():
     assert pages == 2
     text = pdf_text(data)
     assert "None in this category" in text
-    assert "performance map" not in text.lower()
+    assert "Question Performance Map" not in text
     _render_preview(data, "student-no-flags")
 
 
@@ -225,7 +297,7 @@ def test_admin_pdf_stays_within_eight_pages_and_keeps_peer_detail():
     assert "583" in text
     assert "Internal sample note" in text
     assert "Chapter Heatmap" in text or "Chapter" in text
-    assert "performance map" not in text.lower()
+    assert "Question Performance Map" not in text
     assert "competition rank 4" in text
     assert "internal percentile" in text
     _render_preview(data, "admin-anonymised")

@@ -53,12 +53,16 @@ def library():
         from app.syllabus_models import SyllabusNode
 
         with SessionLocal() as db:
+            from app.models import UserSession
             ids = [curriculum["id"], other_curriculum["id"]]
             db.query(QuestionTagRequest).filter(QuestionTagRequest.curriculum_id.in_(ids)).delete(synchronize_session=False)
             nodes = db.query(SyllabusNode.id).filter(SyllabusNode.curriculum_id.in_(ids)).subquery()
             db.query(BankQuestion).filter(BankQuestion.node_id.in_(nodes.select())).delete(synchronize_session=False)
             db.query(SyllabusNode).filter(SyllabusNode.curriculum_id.in_(ids)).delete(synchronize_session=False)
             db.query(Curriculum).filter(Curriculum.id.in_(ids)).delete(synchronize_session=False)
+            db.query(AppUser).filter(AppUser.teacher_subject_id.in_([subject["id"], other_subject["id"]])).update(
+                {AppUser.teacher_subject_id: None}, synchronize_session=False
+            )
             db.query(Subject).filter(Subject.id.in_([subject["id"], other_subject["id"]])).delete(synchronize_session=False)
             db.commit()
 
@@ -113,7 +117,6 @@ def test_bank_lifecycle_keeps_one_durable_row_and_parent_path(library):
     assert list_bank(client, curriculum_id=curriculum["id"], status="all")["total"] == 1
     assert succeeded(client.get(url))["archived"]
     assert not succeeded(client.put(f"{url}/archive", json={"archived": False}))["archived"]
-    assert client.delete(url).status_code == 405
     assert client.get(f"{BANK}/9999999").status_code == 404
 
     reopened = create_engine(engine.url)
@@ -124,6 +127,8 @@ def test_bank_lifecycle_keeps_one_durable_row_and_parent_path(library):
             assert not row.archived
     finally:
         reopened.dispose()
+    assert client.delete(url).status_code == 204
+    assert client.get(url).status_code == 404
 
 
 def test_filters_roll_up_actual_lineage_and_search_literal_unicode(library):
@@ -317,6 +322,10 @@ def teacher_account(library):
 
     yield create_account
     for user_id in accounts:
+        with SessionLocal() as db:
+            from app.models import UserSession
+            db.query(UserSession).filter_by(user_id=user_id).delete(synchronize_session=False)
+            db.commit()
         succeeded(admin.delete(f"/api/users/{user_id}"))
 
 

@@ -97,6 +97,7 @@ def test_topic_rules_primary_tag_rollup_and_severity():
 def test_pooled_history_is_not_an_average_of_percentages():
     assert round(pooled_accuracy([(1, 1), (9, 1)]), 4) == round(100 * 10 / 12, 4)
     assert pooled_accuracy([]) is None
+    assert pooled_accuracy([(3, 1, 2)]) == 50.0
     assert schemes_comparable((4, -1, 0, 720), (4, -1, 0, 720))
     assert not schemes_comparable((4, -1, 0, 720), (4, -1, 0, 300))
     assert snapshot_cache_key(student_id=1, exam_id=2, result_revision="583", settings_version=1, cohort_size=30) != (

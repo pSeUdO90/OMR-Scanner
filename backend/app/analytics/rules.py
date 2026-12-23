@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from typing import Iterable, Literal
+from ..marking import max_marks, rules_for
 
 StrengthBand = Literal["secure", "partial", "limited", "none"]
 FlagCategory = Literal["both", "skip_only", "wrong_only"]
@@ -191,13 +192,14 @@ def peer_guidance(*, category: str, correct_share: float | None, suppressed: boo
     return "Skips and wrongs with mixed peer results — revisit preparation and review the solution."
 
 
-def pooled_accuracy(pairs: Iterable[tuple[int, int]]) -> float | None:
+def pooled_accuracy(pairs: Iterable[tuple[int, int] | tuple[int, int, int]]) -> float | None:
     """Historical accuracy from pooled counts, not the average of percentages."""
-    right = wrong = 0
-    for item_right, item_wrong in pairs:
-        right += item_right
-        wrong += item_wrong
-    return accuracy(right, wrong)
+    right = wrong = partial = 0
+    for item in pairs:
+        right += item[0]
+        wrong += item[1]
+        partial += item[2] if len(item) > 2 else 0
+    return accuracy(right, wrong, partial=partial)
 
 
 def unique_question_ids(groups: Iterable[Iterable[int]]) -> list[int]:
@@ -230,12 +232,20 @@ def primary_topic_questions(tagged: Iterable[tuple[int, int, bool]]) -> dict[int
     return grouped
 
 
-def schemes_comparable(
-    left: tuple[float, float, float, int],
-    right: tuple[float, float, float, int],
-) -> bool:
-    """Comparable when scoring and question count match. Otherwise history stays unavailable."""
+def schemes_comparable(left, right) -> bool:
+    """Comparable when all marking rules and question counts match."""
     return left == right
+
+
+def marking_signature(exam) -> tuple:
+    rules = rules_for(exam)
+    sections = tuple((q, r.kind, float(r.correct_marks), float(r.wrong_marks), float(r.blank_marks)) for q, r in sorted(rules.items()))
+    return (
+        getattr(exam, "marking_scheme", "standard") or "standard",
+        int(getattr(exam.layout, "total_questions", 0)),
+        float(exam.correct_marks), float(exam.wrong_marks), float(exam.unattempted_marks),
+        float(max_marks(exam, rules=rules)), sections,
+    )
 
 
 def snapshot_cache_key(

@@ -1,5 +1,7 @@
 import type { DataBlock } from "./blockKinds";
 import { showToast } from "./components/ToastProvider";
+import {createReadCache} from './readCache';
+const reads=createReadCache();
 
 export type { DataBlock };
 export { BLOCK_KINDS, FIELD_TARGETS } from "./blockKinds";
@@ -11,6 +13,7 @@ export function getToken() {
 }
 
 export function setToken(token: string) {
+  if(token!==getToken())reads.clear();
   if (token) {
     localStorage.setItem(TOKEN_KEY, token);
     document.cookie = `omr_token=${encodeURIComponent(token)}; path=/; SameSite=Lax${typeof location !== "undefined" && location.protocol === "https:" ? "; Secure" : ""}`;
@@ -21,6 +24,7 @@ export function setToken(token: string) {
 }
 
 export function clearToken() {
+  reads.clear();
   localStorage.removeItem(TOKEN_KEY);
   document.cookie = "omr_token=; path=/; max-age=0; SameSite=Lax";
 }
@@ -33,6 +37,13 @@ export function authFileUrl(path: string) {
 }
 
 let unauthorizedHandler: (() => void) | null = null;
+const responseTokens = new WeakMap<object, string>();
+function sessionFetch(path: RequestInfo | URL, init?: RequestInit): Promise<Response> {
+  const token = getToken();
+  const mutation=Boolean(init?.method && !['GET','HEAD'].includes(init.method));
+  if(mutation)reads.clear();
+  return fetch(path, init).then(response => { if(mutation)reads.clear();responseTokens.set(response, token); return response; });
+}
 
 /** Lets the auth context drop the signed-in user when the server rejects a token. */
 export function setUnauthorizedHandler(handler: (() => void) | null) {
@@ -47,7 +58,10 @@ const json = async <T,>(res: Pick<Response, "text" | "status" | "url" | "ok" | "
   } catch {
     data = text;
   }
-  if (res.status === 401 && !res.url.includes("/api/auth/login")) {
+  if (responseTokens.has(res) && responseTokens.get(res) !== getToken()) {
+    throw new Error('Your session changed. Open this screen again.');
+  }
+  if (res.status === 401 && !res.url.includes("/api/auth/login") && (!responseTokens.has(res) || responseTokens.get(res) === getToken())) {
     clearToken();
     unauthorizedHandler?.();
   }
@@ -100,20 +114,37 @@ export type SheetProgress = { completed: number; total: number };
 type EvaluationResult = { evaluated: number; errors: { sheet_id: number; error: string }[] };
 
 function upload<T>(path: string, body: FormData | object, onProgress: (progress: UploadProgress) => void, method: "POST" | "PUT" = "POST") {
+  // The hosted relay encapsulates multipart bodies and polls queued responses
+  // through window.fetch. XHR bypasses that transport and PHP consumes the form.
+  if (typeof location !== "undefined" && location.hostname === "academic.jeeneetprep.in") {
+    onProgress({ processing: true });
+    return sessionFetch(path, {
+      method,
+      headers: headersFor(body),
+      body: body instanceof FormData ? body : JSON.stringify(body),
+    }).then(json<T>).then((data) => {
+      toastSuccess(path, "Task completed", data);
+      return data;
+    });
+  }
   return new Promise<T>((resolve, reject) => {
+    const token = getToken();
     const request = new XMLHttpRequest();
     request.upload.onprogress = ({ lengthComputable, loaded, total }) => {
       onProgress({ processing: false, percent: lengthComputable && total > 0 ? Math.min(99, Math.floor(loaded / total * 100)) : undefined });
     };
     request.upload.onload = () => onProgress({ processing: true });
     request.onload = () => {
-      json<T>({
+      reads.clear();
+      const response = {
         text: async () => request.responseText,
         status: request.status,
         statusText: request.statusText,
         ok: request.status >= 200 && request.status < 300,
         url: request.responseURL || path,
-      }).then((data) => {
+      };
+      responseTokens.set(response, token);
+      json<T>(response).then((data) => {
         toastSuccess(path, "Task completed", data);
         return data;
       }).then(resolve, reject);
@@ -121,6 +152,7 @@ function upload<T>(path: string, body: FormData | object, onProgress: (progress:
     request.onerror = () => reject(new Error("Upload failed. Check your connection and try again."));
     request.onabort = () => reject(new Error("Upload cancelled."));
     request.open(method, path);
+    reads.clear();
     for (const [name, value] of Object.entries(headersFor(body))) request.setRequestHeader(name, value);
     onProgress({ processing: false });
     request.send(body instanceof FormData ? body : JSON.stringify(body));
@@ -144,7 +176,7 @@ async function evaluateSheets(examId: number, ids: number[], onProgress: (progre
   };
   const poll = async () => {
     try {
-      const response = await fetch(`${path}/progress/${id}`, { headers: headersFor(), signal: controller.signal, cache: "no-store" });
+      const response = await sessionFetch(`${path}/progress/${id}`, { headers: headersFor(), signal: controller.signal, cache: "no-store" });
       if (response.ok) {
         const progress: SheetProgress | null = await response.json();
         if (progress && !controller.signal.aborted) onProgress(progress);
@@ -171,9 +203,14 @@ async function evaluateSheets(examId: number, ids: number[], onProgress: (progre
 export const api = {
   upload,
   evaluateSheets,
-  get: <T = unknown,>(path: string) => fetch(path, { headers: headersFor() }).then(json<T>),
+  get: <T = unknown,>(path: string) => {
+    const reference=/^\/api\/(subjects|classes|layouts|curricula|syllabus\/curricula|exam-templates|students\/options|academic-master)(?:[?\/]|$)/.test(path);
+    const transient=/progress|\/job|activity/.test(path);
+    const load=()=>sessionFetch(path, {headers:headersFor()}).then(json<T>);
+    return transient?load():reads.read(getToken(),path,reference?30000:0,load);
+  },
   postPdf: async (path: string, body: object, signal?: AbortSignal): Promise<Blob> => {
-    const res = await fetch(path, {
+    const res = await sessionFetch(path, {
       method: "POST",
       headers: { ...headersFor(body), Accept: "application/pdf" },
       body: JSON.stringify(body),
@@ -185,7 +222,7 @@ export const api = {
     return pdf;
   },
   post: <T = unknown,>(path: string, body?: unknown) =>
-    fetch(path, {
+    sessionFetch(path, {
       method: "POST",
       headers: headersFor(body),
       body: body instanceof FormData ? body : JSON.stringify(body ?? {}),
@@ -194,7 +231,7 @@ export const api = {
       return data;
     }),
   put: <T = unknown,>(path: string, body: unknown) =>
-    fetch(path, {
+    sessionFetch(path, {
       method: "PUT",
       headers: headersFor(body),
       body: body instanceof FormData ? body : JSON.stringify(body),
@@ -203,13 +240,14 @@ export const api = {
       return data;
     }),
   del: <T = unknown,>(path: string) =>
-    fetch(path, { method: "DELETE", headers: headersFor() }).then(json<T>).then((data) => {
+    sessionFetch(path, { method: "DELETE", headers: headersFor() }).then(json<T>).then((data) => {
       toastSuccess(path, "Task completed", data);
       return data;
     }),
 };
 
 export type Student = {
+  email?: string;
   id: number;
   roll_no: string;
   name: string;

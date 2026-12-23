@@ -102,7 +102,11 @@ def test_logo_replacement_keeps_filename_and_changes_content_revision():
     assert path1==path2 and path2.endswith('school-logo.png')
     assert first.json()['logo_url']!=second.json()['logo_url']
     raw=RawClient(app);one=raw.get('/api/branding/logo');two=raw.get('/api/branding/logo')
-    assert one.content==two.content and one.headers['cache-control']=='no-store'
+    assert one.content==two.content and 'must-revalidate' in one.headers['cache-control']
+    validated=raw.get('/api/branding/logo',headers={'If-None-Match':one.headers['etag']})
+    assert validated.status_code==304 and not validated.content
+    versioned=raw.get(second.json()['logo_url'])
+    assert 'immutable' in versioned.headers['cache-control']
 
 
 def test_admin_reset_password_issues_a_one_time_password():

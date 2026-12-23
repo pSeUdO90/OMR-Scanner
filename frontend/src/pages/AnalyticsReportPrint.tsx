@@ -33,15 +33,20 @@ type Snapshot = {
     blank_marks?: number | null;
   };
   subjects: { subject_name: string; right: number; wrong: number; skipped: number; score: number; max_score: number; accuracy: number | null; marks_gap: number }[];
-  strengths: { chapter_topic: string; subject_name: string; accuracy: number | null; coverage?: number | null; band: string; questions: number[]; right?: number; eligible?: number }[];
+  strengths: { chapter_topic: string; subject_name: string; path?: string; accuracy: number | null; coverage?: number | null; band: string; questions: number[]; right?: number; eligible?: number }[];
   flags: {
     both: FlagRow[];
     skip_only: FlagRow[];
     wrong_only: FlagRow[];
   };
   priorities: { label: string; subject_name: string; category: string; marks_gap: number; questions: number[]; action: string }[];
-  scenarios: { label: string; projected_score: number; gain: number }[];
+  scenarios: { label: string; projected_score: number; gain: number; converted_skips?: number; converted_wrongs?: number }[];
   standing: { cohort_name: string; cohort_size: number; rank: number | null; percentile: number | null; batch_average: number | null; shown: boolean } | null;
+  chapters?: { subject_name: string; chapter: string; skip_count: number; wrong_count: number; marks_gap: number }[];
+  questions?: { question_no: number; subject_name: string; outcome: string }[];
+  actions?: { id: number; label: string; status: string; due_date?: string | null; shared?: boolean }[];
+  target_label?: string;
+  target_approved?: boolean;
 };
 
 type FlagRow = {
@@ -51,6 +56,7 @@ type FlagRow = {
   wrong_questions: number[];
   marks_gap: number;
   peers?: {
+    peers?: number;
     recommendation?: string;
     suppressed?: boolean;
     correct_share?: number | null;
@@ -70,8 +76,10 @@ function shortSubject(name: string) {
 }
 
 function topicName(label: string) {
-  const parts = label.split("·");
-  return (parts[parts.length - 1] || label).trim();
+  const parts = label.split(/›|>|·|\//).map((part) => part.trim()).filter(Boolean);
+  const leaf = parts[parts.length - 1] || label;
+  const tail = leaf.includes(":") ? leaf.split(":").pop()?.trim() || leaf : leaf;
+  return tail;
 }
 
 function CountBar({ parts, slim = false }: { parts: { value: number; color: string }[]; slim?: boolean }) {
@@ -102,7 +110,7 @@ function splitMarks(skips: number, wrongs: number, gap: number, score: Snapshot[
 function FlagTable({ title, rows, detailed }: { title: string; rows: FlagRow[]; detailed: boolean }) {
   return (
     <section>
-      <h3>{title}</h3>
+      {title ? <h3>{title}</h3> : null}
       <table className="analytics-table">
         <thead>
           <tr>
@@ -118,7 +126,7 @@ function FlagTable({ title, rows, detailed }: { title: string; rows: FlagRow[]; 
               const skips = row.skip_questions.length ? row.skip_questions.join(", ") : "-";
               const wrongs = row.wrong_questions.length ? row.wrong_questions.join(", ") : "-";
               const peers = row.peers;
-              const showPeers = detailed && peers && !peers.suppressed && peers.correct_share != null;
+              const showPeers = detailed && peers && !peers.suppressed && (peers.response_denominator || 0) > 0;
               return (
                 <tr key={`${title}-${row.chapter_topic}-${row.subject_name}`}>
                   <td>
@@ -145,7 +153,13 @@ function FlagTable({ title, rows, detailed }: { title: string; rows: FlagRow[]; 
                       peers?.recommendation || "Review this topic with the question references."
                     )}
                   </td>
-                  {detailed ? <td>{showPeers ? pct(peers?.correct_share) : "—"}</td> : null}
+                  {detailed ? (
+                    <td>
+                      {showPeers
+                        ? `${peers?.peer_right}/${peers?.response_denominator} (${Math.round(peers?.correct_share || 0)}%)`
+                        : "—"}
+                    </td>
+                  ) : null}
                   <td>{row.marks_gap}</td>
                 </tr>
               );
@@ -211,7 +225,9 @@ function PerformanceBlock({ data }: { data: Snapshot }) {
         </div>
       </div>
       <h3>
-        {score.right + score.wrong + score.skipped + score.invalid} Questions | {score.right} Correct, {score.wrong} Wrong, {score.skipped} Skipped
+        {score.right + score.wrong + score.skipped + score.invalid} Questions | {score.right} Correct, {score.wrong} Wrong,{" "}
+        {score.skipped} Skipped
+        {score.invalid ? `, ${score.invalid} Invalid` : ""}
       </h3>
       <p>
         <span className="flag-strength">Correct</span> / <span className="flag-wrong">Wrong</span> / <span className="flag-skip">Skipped</span>
@@ -268,47 +284,29 @@ function PerformanceBlock({ data }: { data: Snapshot }) {
           : ""}
         Recovery is a theoretical ceiling, not a forecast.
       </p>
-      <h2>Strengths To Maintain | 100% Attempted Accuracy</h2>
-      <table className="analytics-table">
-        <thead>
-          <tr>
-            <th>Direct Topic Label</th>
-            <th>Correct / Skipped</th>
-            <th>Coverage</th>
-          </tr>
-        </thead>
-        <tbody>
-          {data.strengths.length ? (
-            data.strengths.map((row) => {
-              const right = row.right ?? row.questions.length;
-              const eligible = row.eligible ?? right;
-              const skipped = Math.max(eligible - right, 0);
-              return (
-                <tr key={`${row.subject_name}-${row.chapter_topic}`}>
-                  <td>
-                    {shortSubject(row.subject_name)} | {topicName(row.chapter_topic)}
-                  </td>
-                  <td>
-                    <CountBar
-                      parts={[
-                        { value: right, color: "#16856B" },
-                        { value: skipped, color: "#D99A27" },
-                      ]}
-                    />
-                  </td>
-                  <td>{row.coverage == null ? "Unavailable" : `${right}/${eligible} = ${Math.round(row.coverage)}%`}</td>
-                </tr>
-              );
-            })
-          ) : (
-            <tr>
-              <td>No strength met the evidence rule</td>
-              <td>—</td>
-              <td>Unavailable</td>
-            </tr>
-          )}
-        </tbody>
-      </table>
+      <h2>Strengths To Keep</h2>
+      {(() => {
+        const kept = data.strengths
+          .filter((row) => (row.accuracy ?? 0) >= 99 && (row.coverage ?? 100) >= 99 && row.band !== "partial")
+          .sort((a, b) => (b.eligible || b.questions.length) - (a.eligible || a.questions.length));
+        const shown = kept.slice(0, 6);
+        if (!shown.length) return <p>None at 100% coverage on this test.</p>;
+        return (
+          <>
+            <ul className="strength-list">
+              {shown.map((row) => {
+                const questions = row.questions?.length ? `Q${row.questions.join(", Q")}` : "No question IDs";
+                return (
+                  <li key={`${row.subject_name}-${row.chapter_topic}`}>
+                    <strong>{topicName(row.chapter_topic)}</strong> · {row.subject_name} · {row.right ?? row.questions.length}/{row.eligible ?? row.questions.length} correct · {questions}
+                  </li>
+                );
+              })}
+            </ul>
+            {kept.length > shown.length && <p className="muted">+{kept.length - shown.length} more remain on the full scorecard.</p>}
+          </>
+        );
+      })()}
       <h2>Where The Marks Can Be Recovered</h2>
       <div className="analytics-cards">
         {data.subjects.map((row) => {
@@ -339,6 +337,110 @@ function PerformanceBlock({ data }: { data: Snapshot }) {
       <p>Theoretical marks gap by subject; not a predicted score gain.</p>
     </>
   );
+}
+
+function QuestionMap({ data }: { data: Snapshot }) {
+  const questions = data.questions || [];
+  const order = data.subjects.map((row) => row.subject_name);
+  const groups = new Map<string, typeof questions>();
+  for (const row of [...questions].sort((a, b) => a.question_no - b.question_no)) {
+    const key = row.subject_name || "Unassigned";
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key)!.push(row);
+  }
+  const subjects = [...order.filter((name) => groups.has(name)), ...[...groups.keys()].filter((name) => !order.includes(name))];
+  const color = (outcome: string) => {
+    if (outcome === "right") return "#16856B";
+    if (outcome === "wrong") return "#C84949";
+    if (outcome === "blank" || outcome === "partial") return "#D99A27";
+    return "#6D8491";
+  };
+  return (
+    <div className="question-map">
+      <div className="question-map-legend">
+        <span>
+          <i style={{ background: "#16856B" }} /> Correct
+        </span>
+        <span>
+          <i style={{ background: "#C84949" }} /> Wrong
+        </span>
+        <span>
+          <i style={{ background: "#D99A27" }} /> Skipped
+        </span>
+      </div>
+      {subjects.length ? (
+        subjects.map((subject) => {
+          const rows = groups.get(subject) || [];
+          const right = rows.filter((row) => row.outcome === "right").length;
+          const wrong = rows.filter((row) => row.outcome === "wrong").length;
+          const skipped = rows.filter((row) => row.outcome === "blank" || row.outcome === "partial").length;
+          return (
+            <div key={subject} className="question-map-subject">
+              <strong>
+                {subject} {right} Right / {wrong} Wrong / {skipped} Skip
+              </strong>
+              <div className="question-map-grid">
+                {rows.map((row) => (
+                  <span key={row.question_no} style={{ background: color(row.outcome) }} title={`Q${row.question_no}`}>
+                    {row.question_no}
+                  </span>
+                ))}
+              </div>
+            </div>
+          );
+        })
+      ) : (
+        <p>Question map unavailable — no question outcomes on this snapshot.</p>
+      )}
+    </div>
+  );
+}
+
+function peerPriorityRows(data: Snapshot, limit = 4): FlagRow[] {
+  const rows = [...data.flags.both, ...data.flags.skip_only, ...data.flags.wrong_only].filter(
+    (row) => row.peers && !row.peers.suppressed && row.peers.correct_share != null,
+  );
+  return rows.sort((a, b) => (a.peers!.correct_share! - b.peers!.correct_share!) || b.marks_gap - a.marks_gap).slice(0, limit);
+}
+
+function actionRows(data: Snapshot): { focus: string; action: string }[] {
+  const shared = (data.actions || []).filter((row) => row.shared !== false);
+  if (shared.length) {
+    return shared.slice(0, 4).map((row, index) => ({ focus: String(index + 1).padStart(2, "0"), action: row.label }));
+  }
+  const rows: { focus: string; action: string }[] = [];
+  if (data.strengths.length) {
+    const subjects = [...new Set(data.strengths.map((row) => row.subject_name))].slice(0, 2);
+    rows.push({
+      focus: "01 Maintain strengths",
+      action: `Continue spaced revision in ${subjects.join(" and ")}; validate partial strengths with new questions.`,
+    });
+  }
+  const bySkip = [...data.subjects].sort((a, b) => b.skipped - a.skipped || b.marks_gap - a.marks_gap);
+  if (bySkip[0]?.skipped) {
+    rows.push({
+      focus: `0${rows.length + 1} ${bySkip[0].subject_name} skips`,
+      action: `Review skipped ${bySkip[0].subject_name} items. Investigate time, confidence and preparation.`,
+    });
+  }
+  const byWrong = [...data.subjects].sort((a, b) => b.wrong - a.wrong || b.marks_gap - a.marks_gap);
+  if (byWrong[0]?.wrong) {
+    rows.push({
+      focus: `0${rows.length + 1} ${byWrong[0].subject_name} errors`,
+      action: `Review ${byWrong[0].wrong} wrong answers with the teacher, including high-gap chapters.`,
+    });
+  }
+  const low = peerPriorityRows(data, 3);
+  if (low.length) {
+    rows.push({
+      focus: `0${rows.length + 1} Shared difficulties`,
+      action: `Refer ${low.map((row) => topicName(row.chapter_topic)).join(", ")} for teacher review of wording, key and difficulty.`,
+    });
+  }
+  while (rows.length < 4) {
+    rows.push({ focus: `0${rows.length + 1} Follow-up`, action: "Record verified reasons and reassessment in the student profile." });
+  }
+  return rows.slice(0, 4);
 }
 
 export default function AnalyticsReportPrint() {
@@ -410,106 +512,215 @@ export default function AnalyticsReportPrint() {
   }
   if (!data) return <p role="status">Preparing analytics report…</p>;
 
-  const both = data.flags.both.reduce((sum, row) => sum + row.marks_gap, 0);
-  const skipOnly = data.flags.skip_only.reduce((sum, row) => sum + row.marks_gap, 0);
-  const wrongOnly = data.flags.wrong_only.reduce((sum, row) => sum + row.marks_gap, 0);
+  const bothMarks = data.flags.both.reduce((sum, row) => sum + row.marks_gap, 0);
+  const skipOnlyMarks = data.flags.skip_only.reduce((sum, row) => sum + row.marks_gap, 0);
+  const wrongOnlyMarks = data.flags.wrong_only.reduce((sum, row) => sum + row.marks_gap, 0);
   const detailed = audience === "admin";
-  const pages = (
-    <>
-      <section className="analytics-page" aria-label="Performance At A Glance">
-        <PerformanceBlock data={data} />
-        {data.standing?.shown && (
+  const chapters = data.chapters || [];
+  const skipTarget = Math.max(0, Math.floor((data.score.skipped * 2) / 3));
+  const wrongTarget = Math.max(0, Math.floor((data.score.wrong * 2) / 3));
+  const pages =
+    audience === "student" ? (
+      <>
+        <section className="analytics-page" aria-label="Performance At A Glance">
+          <PerformanceBlock data={data} />
+          {data.standing?.shown && (
+            <p>
+              {data.standing.rank != null ? `internal rank ${data.standing.rank} of ${data.standing.cohort_size}` : data.standing.cohort_name}
+              {data.standing.percentile != null ? ` · internal percentile ${data.standing.percentile}` : ""}. This is not a national percentile.
+            </p>
+          )}
+        </section>
+        <section className="analytics-page" aria-label="Learning Gaps">
+          <h2>Learning Gaps | Topic Evidence</h2>
           <p>
-            {detailed && data.standing.rank != null ? `competition rank ${data.standing.rank} · ` : ""}
-            {data.standing.rank != null ? `internal rank ${data.standing.rank} of ${data.standing.cohort_size}` : data.standing.cohort_name}
-            {data.standing.percentile != null ? ` · internal percentile ${data.standing.percentile}` : ""}. This is not a national percentile.
-            {detailed && data.standing.batch_average != null ? ` Batch average ${data.standing.batch_average}.` : ""}
+            {data.flags.both.length + data.flags.skip_only.length + data.flags.wrong_only.length} distinct direct topic labels. Presence of an
+            error is not a severity threshold.
           </p>
-        )}
-      </section>
-      <section className="analytics-page" aria-label="Learning Gaps">
-        <h2>Learning Gaps | Topic Evidence</h2>
-        <p>
-          {data.flags.both.length + data.flags.skip_only.length + data.flags.wrong_only.length} distinct direct topic labels. Presence of an
-          error is not a severity threshold.
-        </p>
-        <div className="category-summary">
-          <div>
-            <span>Skip Only</span>
-            <strong>
-              {data.flags.skip_only.length} topics | {skipOnly} marks
-            </strong>
+          <div className="category-summary">
+            <div>
+              <span>Skip Only</span>
+              <strong>
+                {data.flags.skip_only.length} topics | {skipOnlyMarks} marks
+              </strong>
+            </div>
+            <div>
+              <span>Both</span>
+              <strong>
+                {data.flags.both.length} topics | {bothMarks} marks
+              </strong>
+            </div>
+            <div>
+              <span>Wrong Only</span>
+              <strong>
+                {data.flags.wrong_only.length} topics | {wrongOnlyMarks} marks
+              </strong>
+            </div>
           </div>
-          <div>
-            <span>Both</span>
-            <strong>
-              {data.flags.both.length} topics | {both} marks
-            </strong>
+          <FlagTable title="Common Topics | Combined Intervention" rows={data.flags.both} detailed={false} />
+          <FlagTable title="Skip Only | Review Coverage And Confidence" rows={data.flags.skip_only} detailed={false} />
+          <FlagTable title="Wrong Only | Targeted Error Correction" rows={data.flags.wrong_only} detailed={false} />
+          <p>Ask about preparation, time, confidence and deliberate avoidance. These notes are not a diagnosis.</p>
+          <h3>Counselling Priorities By Gap Type</h3>
+          <div className="analytics-cards" style={{ gridTemplateColumns: "repeat(3, minmax(0, 1fr))" }}>
+            <div className="priority-card skip">
+              <small>Skip Only</small>
+              <strong>{skipOnlyMarks} Marks</strong>
+              <small>Check time and confidence.</small>
+            </div>
+            <div className="priority-card both">
+              <small>Both</small>
+              <strong>{bothMarks} Marks</strong>
+              <small>Review concepts and practice.</small>
+            </div>
+            <div className="priority-card wrong">
+              <small>Wrong Only</small>
+              <strong>{wrongOnlyMarks} Marks</strong>
+              <small>Review incorrect answers.</small>
+            </div>
           </div>
-          <div>
-            <span>Wrong Only</span>
-            <strong>
-              {data.flags.wrong_only.length} topics | {wrongOnly} marks
-            </strong>
-          </div>
-        </div>
-        <FlagTable title="Common Topics | Combined Intervention" rows={data.flags.both} detailed={detailed} />
-        <FlagTable title="Skip Only | Investigate Coverage And Confidence" rows={data.flags.skip_only} detailed={detailed} />
-        <FlagTable title="Wrong Only | Targeted Error Correction" rows={data.flags.wrong_only} detailed={detailed} />
-        <h3>Counselling Priorities By Gap Type</h3>
-        <div className="analytics-cards" style={{ gridTemplateColumns: "repeat(3, minmax(0, 1fr))" }}>
-          <div className="priority-card skip">
-            <small>Skip Only</small>
-            <strong>{skipOnly} Marks</strong>
-            <small>Check time and confidence.</small>
-          </div>
-          <div className="priority-card both">
-            <small>Both</small>
-            <strong>{both} Marks</strong>
-            <small>Review concepts and practice.</small>
-          </div>
-          <div className="priority-card wrong">
-            <small>Wrong Only</small>
-            <strong>{wrongOnly} Marks</strong>
-            <small>Review incorrect answers.</small>
-          </div>
-        </div>
-        <h2>Static Improvement Scenarios</h2>
-        <p>These conversions use this test&apos;s marking scheme. They do not predict the next score.</p>
-        <table className="analytics-table">
-          <thead>
-            <tr>
-              <th>Converted To Correct</th>
-              <th>Gain</th>
-              <th>Illustrative Score</th>
-            </tr>
-          </thead>
-          <tbody>
-            {data.scenarios.map((row) => (
-              <tr key={row.label}>
-                <td>{row.label}</td>
-                <td>{row.gain}</td>
-                <td>{row.projected_score}</td>
+          <h3>Four Immediate Actions</h3>
+          <table className="analytics-table">
+            <thead>
+              <tr>
+                <th>Focus</th>
+                <th>Recommended Action</th>
               </tr>
-            ))}
-          </tbody>
-        </table>
-        <h3>Follow-Up In The Student Profile</h3>
-        <p>Record verified error reasons in the student profile. No interactive controls are included in the PDF.</p>
-        {!!data.meta.limitations.length && (
-          <div className="analytics-limitations">
-            {data.meta.limitations.map((line) => (
-              <p key={line}>{line}</p>
-            ))}
-          </div>
-        )}
-        <p className="analytics-footer">
-          GV OMR Analytics 2.0 | {data.student.name} | {detailed ? "Academic Diagnostic Report" : "Confidential"} · Settings v
-          {data.meta.settings_version}
-        </p>
-      </section>
-    </>
-  );
+            </thead>
+            <tbody>
+              {actionRows(data).map((row) => (
+                <tr key={row.focus}>
+                  <td>{row.focus}</td>
+                  <td>{row.action}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          <h2>Suggested Next Comparable Test Targets</h2>
+          <table className="analytics-table">
+            <thead>
+              <tr>
+                <th>Measure</th>
+                <th>Current</th>
+                <th>Suggested Target</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>Skipped</td>
+                <td>{data.score.skipped}</td>
+                <td>{skipTarget} or fewer</td>
+              </tr>
+              <tr>
+                <td>Wrong</td>
+                <td>{data.score.wrong}</td>
+                <td>{wrongTarget} or fewer</td>
+              </tr>
+            </tbody>
+          </table>
+          <h2>Score Improvement Scenarios | From {data.score.official_score} / {data.score.max_score}</h2>
+          <p>Mathematical scenarios only. The downloaded PDF is Student Report Template V1.0, exactly two A4 pages.</p>
+          <table className="analytics-table">
+            <thead>
+              <tr>
+                <th>Converted To Correct</th>
+                <th>Gain</th>
+                <th>Illustrative Score</th>
+              </tr>
+            </thead>
+            <tbody>
+              {data.scenarios.map((row) => (
+                <tr key={row.label}>
+                  <td>{row.label}</td>
+                  <td>{row.gain}</td>
+                  <td>{row.projected_score}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          <h3>Follow-Up In The Student Profile</h3>
+          <p>Record verified error reasons in the student profile. No interactive controls are included in the PDF.</p>
+          {!!data.meta.omitted_topic_count && (
+            <p>
+              {data.meta.omitted_topic_count} lower-priority topic row(s) are not on this two-page report. The student profile keeps the full
+              list.
+            </p>
+          )}
+          <p className="analytics-footer">
+            {data.meta.exam_name} | Roll {data.student.roll_no} | Student Report Template V1.0
+          </p>
+        </section>
+      </>
+    ) : (
+      <>
+        <section className="analytics-page" aria-label="Performance At A Glance">
+          <PerformanceBlock data={data} />
+          {data.standing?.shown && (
+            <p>
+              {data.standing.rank != null ? `competition rank ${data.standing.rank} · ` : ""}
+              {data.standing.rank != null ? `internal rank ${data.standing.rank} of ${data.standing.cohort_size}` : data.standing.cohort_name}
+              {data.standing.percentile != null ? ` · internal percentile ${data.standing.percentile}` : ""}. This is not a national percentile.
+              {data.standing.batch_average != null ? ` Batch average ${data.standing.batch_average}.` : ""}
+            </p>
+          )}
+        </section>
+        <section className="analytics-page" aria-label="Learning Gaps">
+          <h2>Learning Gaps | Topic Evidence</h2>
+          <FlagTable title="Common Topics | Combined Intervention" rows={data.flags.both} detailed={detailed} />
+          <FlagTable title="Skip Only | Investigate Coverage And Confidence" rows={data.flags.skip_only} detailed={detailed} />
+          <FlagTable title="Wrong Only | Targeted Error Correction" rows={data.flags.wrong_only} detailed={detailed} />
+          <h2>Chapter-Level Marks Opportunity</h2>
+          <table className="analytics-table">
+            <thead>
+              <tr>
+                <th>Chapter</th>
+                <th>Skip</th>
+                <th>Wrong</th>
+                <th>Marks Gap</th>
+              </tr>
+            </thead>
+            <tbody>
+              {chapters.length ? (
+                chapters.map((cell) => (
+                  <tr key={`${cell.subject_name}-${cell.chapter}`}>
+                    <td>{cell.subject_name} · {cell.chapter}</td>
+                    <td>{cell.skip_count}</td>
+                    <td>{cell.wrong_count}</td>
+                    <td>{cell.marks_gap}</td>
+                  </tr>
+                ))
+              ) : (
+                <tr>
+                  <td colSpan={4}>Chapter rollup is unavailable because no tagged gap was found.</td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+          <h2>Static Improvement Scenarios</h2>
+          <table className="analytics-table">
+            <thead>
+              <tr>
+                <th>Converted To Correct</th>
+                <th>Gain</th>
+                <th>Illustrative Score</th>
+              </tr>
+            </thead>
+            <tbody>
+              {data.scenarios.map((row) => (
+                <tr key={row.label}>
+                  <td>{row.label}</td>
+                  <td>{row.gain}</td>
+                  <td>{row.projected_score}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          <p className="analytics-footer">
+            GV OMR Analytics 2.0 | {data.student.name} | Academic Diagnostic Report · Settings v{data.meta.settings_version}
+          </p>
+        </section>
+      </>
+    );
 
   return (
     <div className="analytics-report">

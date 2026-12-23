@@ -14,6 +14,7 @@ function mergeChoices(base: string[], extra: string[], current: string) {
 }
 
 const empty = {
+  email: "",
   roll_no: "",
   name: "",
   gender: "M",
@@ -22,6 +23,7 @@ const empty = {
   session: "",
 };
 const labels: Record<string, string> = {
+  email: "Recovery email",
   roll_no: "Roll no",
   name: "Student Name",
   gender: "Gender",
@@ -37,6 +39,16 @@ export default function Students() {
   const [rows, setRows] = useState<Student[]>([]);
   const [form, setForm] = useState(empty);
   const [query, setQuery] = useState("");
+  const [total,setTotal]=useState(0),[hasMore,setHasMore]=useState(false),[loading,setLoading]=useState(false);
+  const generation=useRef(0);
+  const loadPage=async(reset=true)=>{
+    const request=++generation.current;setLoading(true);
+    try{const page=await api.get<{items:Student[];total:number;has_more:boolean}>(`/api/workspace-preview/students?limit=40&offset=${reset?0:rows.length}&q=${encodeURIComponent(query)}`);
+      if(request!==generation.current)return;
+      setRows(current=>reset?page.items:[...current,...page.items.filter(row=>!current.some(item=>item.id===row.id))]);setTotal(page.total);setHasMore(page.has_more);
+    }catch(error){if(request===generation.current)setErr(error instanceof Error?error.message:'Could not load students');}
+    finally{if(request===generation.current)setLoading(false);}
+  };
   const [msg, setMsg] = useState("");
   const [err, setErr] = useState("");
   const fileRef = useRef<HTMLInputElement>(null);
@@ -55,9 +67,7 @@ export default function Students() {
   });
   const [conflict, setConflict] = useState<{ existing: { roll_no: string; name: string; current_name: string }[]; newCount: number } | null>(null);
   const load = () => {
-    api.get<Student[]>("/api/students").then(setRows).catch((error) => {
-      setErr(error instanceof Error ? error.message : "Could not load students");
-    });
+    void loadPage();
     api.get<StudentOptions>("/api/students/options").then((row) =>
       setChoices({
         classes: (row.classes as string[]) || [],
@@ -67,7 +77,11 @@ export default function Students() {
       }),
     ).catch(() => undefined);
   };
-  useEffect(() => { load(); }, []);
+  useEffect(() => {
+    api.get<StudentOptions>("/api/students/options").then(row=>setChoices({classes:row.classes||[],sections:row.sections||[],batches:row.batches||[],by_class:row.by_class||{}})).catch(()=>{});
+    return()=>{generation.current++;};
+  }, []);
+  useEffect(()=>{const timer=window.setTimeout(()=>{setSelected(new Set());void loadPage();},250);return()=>{window.clearTimeout(timer);generation.current++;};},[query]);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -167,7 +181,7 @@ export default function Students() {
       </div>
       <details className="card student-form-panel" ref={entryRef} open={studentFormOpen||editingId!==null} onToggle={event=>setStudentFormOpen(event.currentTarget.open)}><summary><h3>{editingId ? "Edit student" : "Add student"}</h3><span>{studentFormOpen?"Collapse form":"Expand form"}</span></summary><form className="student-entry-form" onSubmit={onSubmit}>
         <div className="row">
-          {(["roll_no", "name", "gender", "class_name", "section", "session"] as const).map((key) => (
+          {(["roll_no", "name", "email", "gender", "class_name", "section", "session"] as const).map((key) => (
             <label key={key}>
               {labels[key]}
               {key === "gender" ? (
@@ -198,7 +212,7 @@ export default function Students() {
                   ))}
                 </select>
               ) : (
-                <input value={form[key]} onChange={(e) => setForm({ ...form, [key]: e.target.value })} required={key === "roll_no" || key === "name"} />
+                <input type={key === "email" ? "email" : "text"} value={form[key]} onChange={(e) => setForm({ ...form, [key]: e.target.value })} required={key === "roll_no" || key === "name"} />
               )}
             </label>
           ))}
@@ -239,6 +253,7 @@ export default function Students() {
                     onClick={() => {
                       setEditingId(s.id);
                       setForm({
+                        email: s.email || "",
                         roll_no: s.roll_no,
                         name: s.name,
                         gender: s.gender || "M",
@@ -279,6 +294,7 @@ export default function Students() {
                     onClick={() => {
                       setEditingId(s.id);
                       setForm({
+                        email: s.email || "",
                         roll_no: s.roll_no,
                         name: s.name,
                         gender: s.gender || "M",
@@ -302,7 +318,10 @@ export default function Students() {
             ))}
           </tbody>
         </table></div>}
-        {filtered.length === 0 && <p className="muted">No students match that search.</p>}
+        {loading&&<p role="status">Loading students…</p>}
+        <p className="muted">Showing {filtered.length} of {total} matching students.</p>
+        {hasMore&&<button type="button" disabled={loading} onClick={()=>void loadPage(false)}>Load more students</button>}
+        {!loading&&filtered.length === 0 && <p className="muted">No students match that search.</p>}
       </div>
       {conflict && (
         <div className="modal-backdrop">

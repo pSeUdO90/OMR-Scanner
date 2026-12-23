@@ -1,6 +1,6 @@
 {
   "product": "OMR Software",
   "display_name": "GV OMR App - Designed by SID",
-  "version": "2026.020",
-  "features": "• Analytics 2.0: a two-page student learning report and an administrative diagnostic report of at most eight pages, both from the published result.\n• Page 1 shows the official score, accuracy, attempt rate, subject bars, strengths, and marks that can still be recovered.\n• Page 2 lists skip-only, wrong-only, and combined topics, plus static score scenarios. These do not predict the next score.\n• Students do not see peer counts or confidential notes. The question grid is not included. Published marks are unchanged."
+  "version": "26",
+  "features": "Results sync checks only login accounts referenced by incoming records. Unrelated accounts no longer block a Results-only transfer. If a referenced login differs or is missing, sync stops and identifies the record and account ID. Accounts sync still rejects conflicting identities."
 }

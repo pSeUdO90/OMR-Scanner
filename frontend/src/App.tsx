@@ -1,30 +1,35 @@
 import { FormEvent, ReactNode, Suspense, lazy, useState } from "react";
-import { Navigate, Route, Routes, useSearchParams } from "react-router-dom";
+import { Navigate, Route, Routes, useSearchParams, useLocation } from "react-router-dom";
 import { api } from "./api";
 import { AuthUser, useAuth } from "./auth";
-import { APP_NAME, useBrandingLogo } from "./branding";
-import WorkspaceShell, { NAV_ITEMS } from "./components/WorkspaceShell";
+import { useBrandingLogo } from "./branding";
+import WorkspaceShell, { NAV_ITEMS, ACADEMIC_MENU_GROUPS } from "./components/WorkspaceShell";
 import { showToast } from "./components/ToastProvider";
-import Dashboard from "./pages/Dashboard";
-import Students from "./pages/Students";
-import StudentView from "./pages/StudentView";
-import SyllabusLibrary from "./pages/SyllabusLibrary";
-import SyllabusMapping from "./pages/SyllabusMapping";
-import Subjects from "./pages/Subjects";
-import Layouts from "./pages/Layouts";
-import OmrStudio from "./pages/OmrStudio";
-import PdfLayoutImport from "./pages/PdfLayoutImport";
-import LayoutDetail from "./pages/LayoutDetail";
-import Exams from "./pages/Exams";
-import Classes from './pages/Classes';
-import ExamTemplates from './pages/ExamTemplates';
-import ExamDetail from "./pages/ExamDetail";
-import Evaluation from "./pages/Evaluation";
-import Results from "./pages/Results";
-import Settings from "./pages/Settings";
-import Users from "./pages/Users";
+const Students = lazy(() => import("./pages/Students"));
+const StudentView = lazy(() => import("./pages/StudentView"));
+const SyllabusLibrary = lazy(() => import("./pages/SyllabusLibrary"));
+const SyllabusMapping = lazy(() => import("./pages/SyllabusMapping"));
+const Subjects = lazy(() => import("./pages/Subjects"));
+const Layouts = lazy(() => import("./pages/Layouts"));
+const OmrStudio = lazy(() => import("./pages/OmrStudio"));
+const PdfLayoutImport = lazy(() => import("./pages/PdfLayoutImport"));
+const LayoutDetail = lazy(() => import("./pages/LayoutDetail"));
+const Exams = lazy(() => import("./pages/Exams"));
+const Classes = lazy(() => import('./pages/Classes'));
+const ExamTemplates = lazy(() => import('./pages/ExamTemplates'));
+const ExamDetail = lazy(() => import("./pages/ExamDetail"));
+const Evaluation = lazy(() => import("./pages/Evaluation"));
+const Results = lazy(() => import("./pages/Results"));
+const Settings = lazy(() => import("./pages/Settings"));
+const Users = lazy(() => import("./pages/Users"));
 import Login from "./pages/Login";
+const StudentPortal = lazy(() => import("./pages/StudentPortal"));
+const StudioWorkspace = lazy(() => import("./pages/StudioWorkspace"));
+import OmrStudioHome from "./pages/OmrStudioHome";
+const UserRoles = lazy(() => import("./pages/UserRoles"));
+const AcademicMaster = lazy(() => import("./pages/AcademicMaster"));
 
+const FactoryReset = lazy(() => import('./pages/FactoryReset'));
 const OldExams = lazy(() => import("./pages/OldExams"));
 const Teachers = lazy(() => import("./pages/Teachers"));
 const QuestionBank = lazy(() => import("./pages/QuestionBank"));
@@ -101,23 +106,27 @@ function ForcePasswordChange({ user }: { user: AuthUser }) {
 }
 
 export default function App() {
-  const { user, ready, logout } = useAuth();
+  const { user, ready, logout, refresh, connectionError } = useAuth();
+  const location = useLocation();
   const logoSrc = useBrandingLogo();
   const [profileOpen, setProfileOpen] = useState(false);
   const [currentPassword, setCurrentPassword] = useState("");
   const [newPassword, setNewPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   if (!ready) return <div className="login-screen"><p className="muted">Loading…</p></div>;
+  if (!user && connectionError) return <div className="login-screen"><section className="card"><p role="alert">{connectionError}</p><button onClick={()=>void refresh().catch(()=>{})}>Retry connection</button><button className="secondary" onClick={()=>void logout()}>Return to sign in</button></section></div>;
   if (!user) return <Login />;
   if (user.must_change_password) return <ForcePasswordChange user={user} />;
+  if(user.role === "student") return <Suspense fallback={<p role="status">Loading page…</p>}><StudentPortal/></Suspense>;
   const isTeacher = user.role === "teacher";
-  const home = isTeacher ? "/question-bank" :
+  const home = isTeacher ? "/omr-studio" :
     NAV_ITEMS.find((item) => can(user, item.tab))?.to || (can(user,'evaluation')?'/exams/evaluation':'/');
   return (
     <WorkspaceShell user={user} logoSrc={logoSrc} onProfile={() => setProfileOpen(true)} onLogout={() => void logout()}>
       <Suspense fallback={<p role="status">Loading page…</p>}>
-        <Routes>
-          <Route path="/" element={can(user, "dashboard") ? <Dashboard /> : <Navigate to={home} replace />} />
+        {user.hidden_menus?.includes(ACADEMIC_MENU_GROUPS.flatMap(group=>group.items).filter(item=>location.pathname===item.to||location.pathname.startsWith(item.to+'/')).sort((a,b)=>b.to.length-a.to.length)[0]?.to||'') ? <div className="card" role="status"><h2>Menu unavailable</h2><p>This submenu is hidden for your role. Select another workspace from the sidebar.</p></div> : <Routes>
+          <Route path="/" element={can(user, "dashboard") ? <OmrStudioHome user={user}/> : <Navigate to={home} replace />} />
+          <Route path="/omr-studio" element={<OmrStudioHome user={user}/>}/>
           <Route path="/students" element={<Guard tab="students" user={user}><Students /></Guard>} />
           <Route path="/teachers" element={<Guard tab="students" user={user}><Teachers /></Guard>} />
           <Route path="/classes" element={<Guard tab="students" user={user}><Classes /></Guard>} />
@@ -144,12 +153,19 @@ export default function App() {
           <Route path="/evaluation" element={<Guard tab="evaluation" user={user}><Evaluation /></Guard>} />
           <Route path="/reports" element={<Navigate to="/analytics/reports" replace />} />
           <Route path="/analytics/*" element={<Guard tab="reports" user={user}><Analytics /></Guard>} />
+          <Route path="/settings/factory-reset" element={user.role==='admin'?<FactoryReset/>:<Navigate to="/" replace/>}/>
+          <Route path="/settings/user-roles" element={user.role==='admin'?<UserRoles/>:<Navigate to="/" replace/>}/>
           <Route path="/settings" element={<Guard tab="settings" user={user}><Settings /></Guard>} />
           <Route path="/settings/update-history" element={<Guard tab="settings" user={user}><UpdateHistory /></Guard>} />
           <Route path="/settings/sync" element={user.role === "admin" ? <Guard tab="settings" user={user}><Sync /></Guard> : <Navigate to="/settings" replace />} />
+          <Route path="/studio/:view" element={<StudioWorkspace/>}/>
+          <Route path="/master/academic" element={<AcademicMaster/>}/>
+          <Route path="/master/:section" element={user.role==='admin'?<StudioWorkspace master/>:<Navigate to="/" replace/>}/>
+          <Route path="/accounts/students" element={<Guard tab="users" user={user}><Users accountRole="student"/></Guard>}/>
+          <Route path="/accounts/teachers" element={<Guard tab="users" user={user}><Users accountRole="teacher"/></Guard>}/>
           <Route path="/users" element={<Guard tab="users" user={user}><Users /></Guard>} />
           {isTeacher && <Route path="*" element={<Navigate to="/question-bank" replace />} />}
-        </Routes>
+        </Routes>}
       </Suspense>
       {profileOpen && (
         <div className="modal-backdrop" role="dialog" aria-modal="true">

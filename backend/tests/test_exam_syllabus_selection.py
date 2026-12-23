@@ -55,6 +55,9 @@ def test_exam_syllabus_required_stored_and_safe_to_change():
     assert template.status_code==200,template.text
     assert template.json()['config']['syllabus_id']==curricula[0]
     assert client.delete(f'/api/exam-templates/{template.json()["id"]}').status_code==200
+    with SessionLocal() as db:
+        db.query(ExamSyllabus).filter_by(exam_id=eid).delete()
+        db.commit()
     assert client.delete(f'/api/exams/{eid}').status_code==200
 
 

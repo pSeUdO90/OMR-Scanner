@@ -107,11 +107,14 @@ def scorecard_exam():
     }
 
     with SessionLocal() as db:
+        from app.exam_audit import ExamAuditEvent
+        db.query(ExamAuditEvent).filter(ExamAuditEvent.exam_id.in_([exam_id,other_exam_id])).delete()
         for mapping in db.query(QuestionMapping).filter(QuestionMapping.exam_id.in_([exam_id, other_exam_id])):
             db.delete(mapping)
         assignment = db.get(ExamSyllabus, exam_id)
         if assignment:
             db.delete(assignment)
+        db.flush()
         db.delete(db.get(Exam, exam_id))
         db.delete(db.get(Exam, other_exam_id))
         db.flush()
