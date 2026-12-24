@@ -10,10 +10,13 @@ services:
       OMR_HOSTING: "true"
       ACADEMIC_SUITE: "1"
       ACADEMIC_PRESERVE_DATA: "1"
+      ACADEMIC_DIRECT: "1"
       OMR_ACADEMIC_CONNECTION: direct
       OMR_ALLOWED_HOSTS: "${OMR_DOMAIN},localhost,127.0.0.1"
       OMR_ALLOWED_ORIGINS: "https://${OMR_DOMAIN}"
       OMR_INITIALIZE_NEW: "false"
+      ACADEMIC_PASSWORD_RECOVERY_ENABLED: "0"
+      ACADEMIC_FACTORY_RESET_ENABLED: "0"
       OMR_STORAGE_ROOT: /data
     networks: [private]
     volumes:
