@@ -1,3 +1,7 @@
+import { spawnSync } from "node:child_process";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import test from "node:test";
 import assert from "node:assert/strict";
 import vm from "node:vm";
@@ -62,4 +66,35 @@ test("queued reads reject on abort", async () => {
   await assert.rejects(queued, error => error?.name === "AbortError");
   releases.splice(0).forEach(resolve => resolve());
   await Promise.allSettled([first, second]);
+});
+
+test("direct production builds preserve native fetch while relay builds retain their wrapper", () => {
+  const fixture = fs.mkdtempSync(join(tmpdir(), "omr-connection-build-"));
+  try {
+    const publicDir = join(fixture, "public");
+    fs.mkdirSync(publicDir);
+    const wrapper = fs.readFileSync(new URL("../public/academic-connection.js", import.meta.url), "utf8");
+    fs.writeFileSync(join(publicDir, "academic-connection.js"), wrapper);
+    fs.writeFileSync(join(fixture, "index.html"), '<!doctype html><script src="/academic-connection.js"></script>');
+    const vite = fileURLToPath(new URL("../node_modules/vite/bin/vite.js", import.meta.url));
+    const config = fileURLToPath(new URL("../vite.config.ts", import.meta.url));
+    for (const mode of [undefined, "direct"]) {
+      const env = { ...process.env };
+      delete env.OMR_ACADEMIC_CONNECTION;
+      if (mode) env.OMR_ACADEMIC_CONNECTION = mode;
+      const result = spawnSync(process.execPath, [vite, "build", "--config", config], { cwd: fixture, env, encoding: "utf8" });
+      assert.equal(result.status, 0, result.stderr || result.error?.message);
+      const output = fs.readFileSync(join(fixture, "dist", "academic-connection.js"), "utf8");
+      if (!mode) assert.equal(output, wrapper);
+      else {
+        const fetch = () => {};
+        const window = { fetch };
+        vm.runInNewContext(output, { window });
+        assert.equal(window.fetch, fetch);
+        assert.equal(window.__academicConnection, undefined);
+      }
+    }
+  } finally {
+    fs.rmSync(fixture, { recursive: true, force: true });
+  }
 });

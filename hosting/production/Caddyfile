@@ -1,0 +1,16 @@
+{
+  email {$ACME_EMAIL}
+}
+{$OMR_DOMAIN} {
+  request_body { max_size 128MB }
+  header {
+    Strict-Transport-Security "max-age=31536000"
+    X-Content-Type-Options nosniff
+    Referrer-Policy no-referrer
+  }
+  @bridge_status path /connection/academic-rpc.php
+  handle @bridge_status {
+    reverse_proxy app:8000
+  }
+  reverse_proxy app:8000
+}

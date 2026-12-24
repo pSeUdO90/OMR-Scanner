@@ -31,3 +31,6 @@
 **/*.db-*
 **/.env*
 **/MAC.md
+
+!frontend/scripts/
+!frontend/scripts/**

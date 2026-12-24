@@ -42,10 +42,11 @@ def init_db() -> None:
         from .analytics.store import ensure_analytics_columns
         ensure_analytics_columns(engine)
     except OperationalError:
-        if hosted():raise
-    with SessionLocal() as db:
-        seed_reference_data(db)
-        seed_existing(db)
+        if hosted() or os.environ.get("ACADEMIC_PRESERVE_DATA") == "1":raise
+    if os.environ.get("ACADEMIC_PRESERVE_DATA") != "1":
+        with SessionLocal() as db:
+            seed_reference_data(db)
+            seed_existing(db)
 
 
 HOSTING_SETTINGS=settings()
@@ -146,6 +147,15 @@ app.include_router(question_bank.router)
 app.include_router(question_tagging.router)
 app.include_router(student_scorecards.router)
 app.include_router(analytics.router)
+
+@app.get("/connection/academic-rpc.php")
+def academic_connection_compatibility(bridge: str = ""):
+    if os.environ.get("ACADEMIC_DIRECT") != "1" or bridge != "status":
+        raise HTTPException(404, "Not found")
+    from sqlalchemy import text as sql_text
+    with engine.connect() as connection:
+        connection.execute(sql_text("SELECT 1"))
+    return JSONResponse({"online": True}, headers={"Cache-Control": "no-store"})
 
 PUBLIC_API = {"/api/auth/recovery/options","/api/auth/recovery/request","/api/auth/recovery/reset","/api/academic-setup/password","/api/health", "/api/ready", "/api/auth/login", "/api/branding/logo", "/api/branding/metadata", "/api/branding/version"}
 

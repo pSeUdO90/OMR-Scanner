@@ -1,0 +1,51 @@
+services:
+  app:
+    build:
+      context: ${OMR_SOURCE_DIR:-/srv/omr-source}
+      args:
+        OMR_ACADEMIC_CONNECTION: direct
+    image: omr-academic:${OMR_RELEASE_REF:-candidate}
+    restart: unless-stopped
+    environment:
+      OMR_HOSTING: "true"
+      ACADEMIC_SUITE: "1"
+      ACADEMIC_PRESERVE_DATA: "1"
+      OMR_ACADEMIC_CONNECTION: direct
+      OMR_ALLOWED_HOSTS: "${OMR_DOMAIN},localhost,127.0.0.1"
+      OMR_ALLOWED_ORIGINS: "https://${OMR_DOMAIN}"
+      OMR_INITIALIZE_NEW: "false"
+      OMR_STORAGE_ROOT: /data
+    networks: [private]
+    volumes:
+      - ${OMR_DATA_DIR}:/data
+      - ${OMR_LICENSE_FILE}:/app/MAC.md:ro
+    read_only: true
+    tmpfs:
+      - /tmp:size=512m,mode=1777
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    healthcheck:
+      test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/ready',timeout=5)"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 60s
+  web:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    networks: [private]
+    ports: ["80:80","443:443"]
+    environment:
+      OMR_DOMAIN: "${OMR_DOMAIN}"
+      ACME_EMAIL: "${ACME_EMAIL}"
+    volumes:
+      - ${OMR_CADDYFILE}:/etc/caddy/Caddyfile:ro
+      - ${OMR_CADDY_DATA}:/data
+      - ${OMR_CADDY_CONFIG}:/config
+    depends_on:
+      app:
+        condition: service_healthy
+networks:
+  private:
+    driver: bridge
+    internal: false

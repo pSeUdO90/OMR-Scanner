@@ -1,6 +1,6 @@
 {
   "product": "OMR Software",
   "display_name": "GV OMR App - Designed by SID",
-  "version": "26",
-  "features": "Results sync checks only login accounts referenced by incoming records. Unrelated accounts no longer block a Results-only transfer. If a referenced login differs or is missing, sync stops and identifies the record and account ID. Accounts sync still rejects conflicting identities."
+  "version": "2026.027",
+  "features": "v26 desktop correction: restores desktop Connect, Check Changes and sync preview controls; includes the missing 2026.026 and 2026.027 Update History notes; adds a build check for current-version notes. Software-only update preserves existing data, accounts, activation, selected data folder and LAN settings. Academic website remains destination-only."
 }

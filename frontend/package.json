@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "npm run typecheck && vite build",
+    "build": "node scripts/check-release-notes.mjs && npm run typecheck && vite build",
     "build:pdf-importer": "node scripts/build-pdf-importer.mjs",
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",

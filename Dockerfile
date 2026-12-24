@@ -1,8 +1,11 @@
 FROM node:22-bookworm-slim AS frontend
+ARG OMR_ACADEMIC_CONNECTION=relay
+ENV OMR_ACADEMIC_CONNECTION=$OMR_ACADEMIC_CONNECTION
 WORKDIR /build/frontend
 COPY frontend/package*.json ./
 RUN npm ci
 COPY frontend/ ./
+COPY release.json /build/release.json
 COPY CHANGELOG.md /build/CHANGELOG.md
 COPY docs/Release-*.md /build/docs/
 RUN npm run build
