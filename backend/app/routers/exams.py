@@ -1174,6 +1174,25 @@ def sheet_image(exam_id: int, sheet_id: int, db: Session = Depends(get_db), orig
         path = sheet.stored_path
     if not path or not Path(path).exists():
         raise HTTPException(404, "Sheet image not found")
+    if original is not True and sheet.overlay_path and path == sheet.overlay_path:
+        # Older syncs converted overlays to bilevel TIFF, destroying annotations.
+        # Regenerate only the visual derivative; never score or update the sheet.
+        from PIL import Image
+        with Image.open(path) as saved:
+            legacy_overlay = saved.mode in ('1', 'L')
+        if legacy_overlay:
+            from hashlib import sha256
+            exam = _load_exam(db, exam_id)
+            source = Path(sheet.stored_path)
+            stat = source.stat()
+            identity = sha256((str(source)+str(stat.st_size)+str(stat.st_mtime_ns)+exam.layout.config_json+'colour-overlay-v1').encode()).hexdigest()
+            preview = UPLOAD_DIR/'academic-web-previews'/(identity+'.png')
+            if not preview.is_file():
+                rules = rules_for(exam)
+                multiple = {q for q, rule in rules.items() if rule.kind == 'multiple'}
+                visual = evaluate_image(load_image(source), parse_layout(exam.layout.config_json), multiple_questions=multiple)
+                save_image(preview, visual['overlay'])
+            path = preview
     if compact:
         from ..image_previews import compact_image
         try:path=compact_image(Path(path),UPLOAD_DIR/'academic-web-previews')

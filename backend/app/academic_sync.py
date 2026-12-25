@@ -134,6 +134,7 @@ def portable(row, files, paths, roots, transform=None):
 def bw_media_transform(db):
  def convert(key,path,row):
   if key not in ('stored_path','overlay_path'):return path
+  if key=='overlay_path':return path
   kwargs={}
   if key=='stored_path':
    exam=db.execute('SELECT l.config_json,e.marking_scheme,e.marking_sections,l.total_questions FROM exams e JOIN omr_layouts l ON l.id=e.layout_id WHERE e.id=?',(row['exam_id'],)).fetchone()
