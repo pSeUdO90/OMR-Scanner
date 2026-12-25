@@ -14,6 +14,28 @@ PROFILES=('original',PROFILE)
 CURRENT=ContextVar('academic_media_policy',default='original')
 LOCK=threading.RLock()
 
+def browser_image(source,cache):
+ """Return a full-resolution PNG for TIFF content, regardless of filename."""
+ source=Path(source);cache=Path(cache)
+ stat=source.stat()
+ with source.open('rb') as stream:signature=stream.read(4)
+ if signature not in (b'II\x2a\x00',b'MM\x00\x2a',b'II\x2b\x00',b'MM\x00\x2b'):return source
+ identity=sha256((str(source.resolve())+':'+str(stat.st_size)+':'+str(stat.st_mtime_ns)+':browser-png-v1').encode()).hexdigest()
+ output=cache/(identity+'.png')
+ with LOCK:
+  if output.is_file():return output
+  with Image.open(source) as opened:
+   image=ImageOps.exif_transpose(opened).convert('RGB')
+   cache.mkdir(parents=True,exist_ok=True)
+   temporary=output.with_name(output.name+'.'+uuid4().hex+'.tmp')
+   try:
+    image.save(temporary,format='PNG')
+    after=source.stat()
+    if (after.st_size,after.st_mtime_ns)!=(stat.st_size,stat.st_mtime_ns):raise ValueError('Source changed during preview generation')
+    temporary.replace(output)
+   finally:temporary.unlink(missing_ok=True)
+ return output
+
 @contextmanager
 def policy(value):
  if value not in PROFILES:raise ValueError('Unsupported media policy')

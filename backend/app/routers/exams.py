@@ -1178,6 +1178,10 @@ def sheet_image(exam_id: int, sheet_id: int, db: Session = Depends(get_db), orig
         from ..image_previews import compact_image
         try:path=compact_image(Path(path),UPLOAD_DIR/'academic-web-previews')
         except (OSError,ValueError):pass
+    from ..image_previews import browser_image
+    try:path=browser_image(Path(path),UPLOAD_DIR/'academic-web-previews')
+    except (OSError,ValueError):
+        raise HTTPException(422, 'Source scan could not be converted to a browser image')
     return FileResponse(path)
 
 
