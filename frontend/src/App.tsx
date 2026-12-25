@@ -7,6 +7,9 @@ import WorkspaceShell, { NAV_ITEMS, ACADEMIC_MENU_GROUPS } from "./components/Wo
 import { showToast } from "./components/ToastProvider";
 const Students = lazy(() => import("./pages/Students"));
 const StudentView = lazy(() => import("./pages/StudentView"));
+const StudentProfiles = lazy(() => import('./pages/PeopleProfiles').then(module => ({ default: module.StudentProfiles })));
+const StudentProfilePage = lazy(() => import('./pages/PeopleProfiles').then(module => ({ default: module.StudentProfilePage })));
+const TeacherProfilePage = lazy(() => import('./pages/PeopleProfiles').then(module => ({ default: module.TeacherProfilePage })));
 const SyllabusLibrary = lazy(() => import("./pages/SyllabusLibrary"));
 const SyllabusMapping = lazy(() => import("./pages/SyllabusMapping"));
 const Subjects = lazy(() => import("./pages/Subjects"));
@@ -131,6 +134,10 @@ export default function App() {
           <Route path="/teachers" element={<Guard tab="students" user={user}><Teachers /></Guard>} />
           <Route path="/classes" element={<Guard tab="students" user={user}><Classes /></Guard>} />
           <Route path="/students/:id" element={<Guard tab="students" user={user}><StudentView /></Guard>} />
+          <Route path="/student-profiles" element={isTeacher || user.role === 'admin' ? <StudentProfiles /> : <Navigate to="/" replace />} />
+          <Route path="/student-profiles/:id" element={isTeacher || user.role === 'admin' ? <StudentProfilePage /> : <Navigate to="/" replace />} />
+          <Route path="/teacher-profile" element={isTeacher ? <TeacherProfilePage /> : <Navigate to="/" replace />} />
+          <Route path="/teachers/:id/profile" element={user.role === 'admin' ? <TeacherProfilePage /> : <Navigate to="/" replace />} />
           <Route path="/subjects" element={<Guard tab="subjects" user={user}><Subjects /></Guard>} />
           <Route path="/syllabus-mapping" element={<Guard tab="exams" user={user}><SyllabusMapping/></Guard>} />
           <Route path="/syllabus" element={<Guard tab="subjects" user={user}><SyllabusLibrary /></Guard>} />

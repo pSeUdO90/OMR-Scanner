@@ -262,3 +262,7 @@
   .bank-edit-footer > button { min-width: 80px; min-height: 36px; padding: 6px; gap: 4px; font-size: 12px; }
   .bank-question-position { font-size: 11px; padding: 8px; gap: 5px; }
 }
+.qb-filing-badges { display: flex; flex-wrap: wrap; gap: .45rem; margin: .85rem 0; }
+.qb-filing-badge { display: inline-flex; flex-direction: column; gap: .12rem; padding: .45rem .7rem; border-radius: .6rem; color: #fff; line-height: 1.35; font-size: .85rem; max-width: 100%; overflow-wrap: anywhere; }
+.qb-filing-badge small { color: #fff; opacity: .9; font-size: .65rem; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; }
+.qb-filing-syllabus { background: #245a91; }.qb-filing-batch { background: #665090; }.qb-filing-subject { background: #176450; }.qb-filing-chapter { background: #82521b; }.qb-filing-topic { background: #873c65; }.qb-filing-subtopic { background: #3e6277; }

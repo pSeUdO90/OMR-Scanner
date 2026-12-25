@@ -14,3 +14,10 @@ Validation: frontend production build and 96 tests passed; backend 720 passed, 2
 - Adds task progress, single-chapter bulk mapping, owner-key factory reset, and administrator-only Backup & Restore.
 - Keeps Sign out visible at mobile widths.
 - Provides root setup for automatic HTTPS renewal. See docs/Website-Administration-v27.md for restore compatibility and restart requirements.
+
+## Profiles and communications
+
+- Student/teacher profile details and photos; scoped student reports for teachers.
+- Administrator AI configuration and reviewed single/bulk Key & Solution.
+- Private notification credentials and previewed Email, WhatsApp and SMS sending.
+- Backup & Restore icon and coloured question taxonomy labels.

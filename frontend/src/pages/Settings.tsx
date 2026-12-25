@@ -6,6 +6,9 @@ import { brandingLogoUrl, notifyLogoUpdated, useBrandingLogo } from "../branding
 import PageTitle from "../components/PageTitle";
 import { UploadBar, useUpload } from "../components/TaskProgress";
 
+import AISettings from '../components/AISettings';
+import NotificationSettings from '../components/NotificationSettings';
+
 type TabDef = { key: string; label: string };
 type RoleMatrix = Record<string, Record<string, string[]>>;
 
@@ -197,6 +200,8 @@ export default function Settings() {
         )}
       </form>
       {admin&&<section className="card"><h3>User Roles</h3><p className="muted">Assign account roles, control submenu visibility and manage view, edit and delete permissions.</p><Link className="btn secondary" to="/settings/user-roles">Manage User Roles</Link></section>}
+      {admin && <AISettings />}
+      {admin && <NotificationSettings />}
       {msg && <p>{msg}</p>}
       {err && <p className="error">{err}</p>}
       {browseOpen && (

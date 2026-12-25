@@ -1,4 +1,6 @@
 export const OMR_MENU_ASSETS:Record<string,{file:string;glyph:string;color:string}>={
+  "/student-profiles": { "file": "master-students.png", "glyph": "students", "color": "#8bcfbe" },
+  "/teacher-profile": { "file": "master-teachers.png", "glyph": "users", "color": "#8bcfbe" },
   "/": {
     "file": "overview.png",
     "glyph": "dashboard",
@@ -90,6 +92,11 @@ export const OMR_MENU_ASSETS:Record<string,{file:string;glyph:string;color:strin
     "color": "#bacb8c"
   },
   "/settings/sync": {
+    "file": "sync.png",
+    "glyph": "sync",
+    "color": "#8ed1e1"
+  },
+  "/settings/backup-restore": {
     "file": "sync.png",
     "glyph": "sync",
     "color": "#8ed1e1"

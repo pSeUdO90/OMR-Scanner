@@ -1,7 +1,9 @@
-import { api } from "../api";
+import { api, getToken, newProgressId } from "../api";
 
 export type AiResult = { answers?: number[]; solution?: string; terms?: string[] };
-export type CursorJob = { job_id: string; status: string; result?: AiResult; error?: string; agent_url: string };
+export type CursorJob = { job_id: string; status: string; result?: AiResult; error?: string; agent_url?: string | null; applied?: boolean };
+export type AiAction = "answer" | "solution" | "key_solution";
+export type AiProvider = "chatgpt" | "claude" | "cursor" | "third_party";
 export type PendingAssistance = { requestId: string; body: Record<string, unknown>; draft?: Record<string, unknown> };
 const endpoint = "/api/question-bank/assist";
 const terminalStates = ["FINISHED", "ERROR", "CANCELLED", "EXPIRED"];
@@ -29,7 +31,7 @@ export async function waitForCursorJob(initial: CursorJob, onProgress: (label: s
     if (terminalStates.includes(job.status)) throw new Error(job.error || "Cursor did not return a result.");
     const phase = job.status === "RUNNING" ? "solving the question" :
       job.status === "WAITING_FOR_BACKGROUND_WORK" ? "waiting for background work" : "starting the agent";
-    onProgress("Cursor is " + phase + "…");
+    onProgress(job.agent_url ? "Cursor is " + phase + "…" : "Waiting for the AI response…");
     await new Promise<void>(resolve => {
       const done = () => { clearTimeout(timer); signal.removeEventListener("abort", done); resolve(); };
       const timer = window.setTimeout(done, 4000);
@@ -38,14 +40,14 @@ export async function waitForCursorJob(initial: CursorJob, onProgress: (label: s
     if (signal.aborted) break;
     job = await api.get<CursorJob>(endpoint + "/jobs/" + job.job_id);
   }
-  throw new Error("Progress checking stopped. Resume the request to check the same Cursor job.");
+  throw new Error("Progress checking stopped. Resume the request to check the same AI job.");
 }
 
 export async function requestAssistance(body: Record<string, unknown>, storageKey: string,
                                         onProgress: (label: string) => void, onJob: (job: CursorJob) => void,
                                         signal: AbortSignal, draft?: Record<string, unknown>): Promise<AiResult> {
   const previous = pendingAssistance(storageKey);
-  const requestId = previous && JSON.stringify(previous.body) === JSON.stringify(body) ? previous.requestId : crypto.randomUUID();
+  const requestId = previous && JSON.stringify(previous.body) === JSON.stringify(body) ? previous.requestId : newProgressId();
   const isCursor = (body.details as { ai_provider?: string } | undefined)?.ai_provider === "cursor";
   const images = (body.details as { images?: Record<string, string> } | undefined)?.images ?? {};
   if (isCursor && Object.keys(images).filter(slot => slot !== "explanation").length > 5) {
@@ -73,32 +75,43 @@ export async function cancelCursorJob(jobId: string) {
   return api.post<CursorJob>(endpoint + "/jobs/" + jobId + "/cancel", {});
 }
 
-type BulkResult = { id: number; status: string; job_id?: string; reason?: string };
+export type BulkResult = Partial<CursorJob> & {
+  id: number; status: string; reason?: string; prompt?: string; options?: string[];
+};
+
+export function applyAssistance(jobId: string) {
+  return api.post(endpoint + "/jobs/" + jobId + "/apply", {});
+}
 
 export async function requestBulkAssistance(body: Record<string, unknown>, storageKey: string,
-                                            onProgress: (label: string) => void, signal: AbortSignal) {
+                                            onProgress: (label: string, completed: number, total: number) => void, signal: AbortSignal) {
   const previous = pendingAssistance(storageKey);
-  const requestId = previous && JSON.stringify(previous.body) === JSON.stringify(body) ? previous.requestId : crypto.randomUUID();
+  const requestId = previous && JSON.stringify(previous.body) === JSON.stringify(body) ? previous.requestId : newProgressId();
   remember(storageKey, { requestId, body });
-  const response = await api.post<{ results: BulkResult[] }>(endpoint + "/bulk", { ...body, request_id: requestId });
+  // One provider request per question gives meaningful progress and avoids holding an HTTP request for the entire page.
+  const ids = body.ids as number[];
+  const results: BulkResult[] = [];
+  const token = getToken();
   let retryNeeded = false;
-  for (let i = 0; i < response.results.length; i++) {
-    const item = response.results[i];
-    if (!item.job_id) continue;
-    let job: CursorJob | undefined;
+  for (let i = 0; i < ids.length; i++) {
+    if (signal.aborted || token !== getToken()) throw new Error("Progress checking stopped. Reopen Question Bank to continue.");
+    const label = "Question " + (i + 1) + " of " + ids.length;
+    onProgress(label + " · Requesting AI suggestion…", i, ids.length);
+    let item: BulkResult | undefined;
     try {
-      job = await api.get<CursorJob>(endpoint + "/jobs/" + item.job_id);
-      await waitForCursorJob(job, label => onProgress("Question " + (i + 1) + "/" + response.results.length + " — " + label), next => { job = next; }, signal);
-      await api.post(endpoint + "/jobs/" + item.job_id + "/apply", {});
-      item.status = "updated";
+      const response = await api.post<{ results: BulkResult[] }>(endpoint + "/bulk", { ...body, ids: [ids[i]], request_id: requestId });
+      item = response.results[0];
+      if (item.job_id && !terminalStates.includes(item.status)) {
+        await waitForCursorJob(item as CursorJob, phase => onProgress(label + " · " + phase, i, ids.length), next => Object.assign(item!, next), signal);
+      }
+      results.push(item);
     } catch (error) {
-      if (signal.aborted) throw error;
-      item.status = "failed";
-      item.reason = error instanceof Error ? error.message : "Cursor job failed.";
-      if (!job || !terminalStates.includes(job.status) ||
-          (job.status === "FINISHED" && !item.reason.startsWith("The question changed"))) retryNeeded = true;
+      if (signal.aborted || token !== getToken()) throw error;
+      if (!item || !terminalStates.includes(item.status)) retryNeeded = true;
+      results.push({ ...item, id: ids[i], status: "failed", reason: error instanceof Error ? error.message : "AI request failed." });
     }
+    onProgress(label + " · Request checked", i + 1, ids.length);
   }
   if (!retryNeeded) remember(storageKey);
-  return response;
+  return { results };
 }

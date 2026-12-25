@@ -77,6 +77,8 @@
         "to": "/teachers",
         "label": "Teachers"
       },
+      { "to": "/student-profiles", "label": "Student profiles" },
+      { "to": "/teacher-profile", "label": "My teacher profile" },
       {
         "to": "/syllabus",
         "label": "Syllabus library"

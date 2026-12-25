@@ -2,6 +2,7 @@
 import hashlib
 import json
 import re
+from datetime import timedelta
 from uuid import UUID, uuid4
 
 import httpx
@@ -10,18 +11,22 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from .question_bank_credentials import provider_credentials
-from .question_bank_models import BankAiJob
+from .question_bank_models import BankAiJob, utc_now
 
 CURSOR_URL = "https://api.cursor.com/v1"
 TERMINAL_STATES = {"FINISHED", "ERROR", "CANCELLED", "EXPIRED"}
 AI_INSTRUCTIONS = {
     "answer": 'Return JSON {"answers":[0]} with the distinct zero-based correct indices. Return an empty array if the answer is uncertain or a necessary figure is missing.',
     "solution": 'Return JSON {"solution":"..."} with a concise worked solution. Return an empty string if uncertain or a necessary figure is missing.',
+    "key_solution": 'Return JSON {"answers":[0],"solution":"..."} with the distinct zero-based correct indices and a concise worked solution that supports those choices. Return {"answers":[],"solution":""} if uncertain or a necessary figure is missing.',
     "search": 'Return JSON {"terms":["..."]} with up to eight short subject-specific keywords, synonyms or translations suitable for finding conceptually relevant questions.',
 }
 
 
 def validate_ai_result(action: str, result: dict, option_count: int) -> dict:
+    if action == "key_solution":
+        return {**validate_ai_result("answer", result, option_count),
+                **validate_ai_result("solution", result, option_count)}
     if action == "answer":
         answers = result.get("answers")
         if isinstance(answers, list) and answers and all(type(i) is int and 0 <= i < option_count for i in answers):
@@ -30,7 +35,7 @@ def validate_ai_result(action: str, result: dict, option_count: int) -> dict:
         solution = result.get("solution")
         if isinstance(solution, str) and 0 < len(solution.strip()) <= 8000:
             return {"solution": solution.strip()}
-    else:
+    elif action == "search":
         terms = result.get("terms")
         if isinstance(terms, list):
             terms = list(dict.fromkeys(term.strip() for term in terms if isinstance(term, str) and 0 < len(term.strip()) <= 80))[:8]
@@ -60,7 +65,12 @@ def cursor_response(response: httpx.Response) -> dict:
 
 def job_response(job: BankAiJob) -> dict:
     return {"job_id": job.id, "status": job.status, "result": job.result, "error": job.error,
-            "agent_url": f"https://cursor.com/agents/bc-{job.id}"}
+            "applied": job.applied,
+            "agent_url": None if direct_job(job) else f"https://cursor.com/agents/bc-{job.id}"}
+
+
+def direct_job(job: BankAiJob) -> bool:
+    return job.request_body.get("transport") == "direct"
 
 
 def owned_job(db: Session, job_id: UUID, user_id: int) -> BankAiJob:
@@ -148,6 +158,12 @@ async def start_cursor_job(db: Session, user_id: int, action: str, source: dict,
 
 async def refresh_cursor_job(db: Session, job: BankAiJob) -> dict:
     if job.status in TERMINAL_STATES:
+        return job_response(job)
+    if direct_job(job):
+        if utc_now() - job.updated_at > timedelta(minutes=3):
+            job.status = "EXPIRED"
+            job.error = "The AI provider did not finish this request. Start a new request if you want to try again."
+            db.commit()
         return job_response(job)
     if not job.run_id:
         await submit_cursor_job(db, job)

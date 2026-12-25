@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { api, Student } from "../api";
+import { useAuth } from '../auth';
 import PageTitle from "../components/PageTitle";
 import ReportResponseBar, { type ReportCounts } from "../components/ReportResponseBar";
 import StudentPerformance from "../components/StudentInsights";
@@ -32,6 +33,7 @@ type ExamHistory = ReportCounts & {
 };
 
 export default function StudentView() {
+  const { user } = useAuth();
   const { id } = useParams();
   const [student, setStudent] = useState<Student | null>(null);
   const [exams, setExams] = useState<ExamHistory[]>([]);
@@ -75,7 +77,7 @@ export default function StudentView() {
   return (
     <>
       <p className="muted"><Link to="/students">← Students</Link></p>
-      <PageTitle icon="students">
+      <PageTitle icon="students" actions={user?.role === 'admin' ? <Link className="btn secondary" to={'/student-profiles/' + student.id}>Open profile</Link> : undefined}>
         {student.name}
       </PageTitle>
       <p className="muted">

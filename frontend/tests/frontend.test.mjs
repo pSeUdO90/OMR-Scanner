@@ -23,6 +23,15 @@ import "./studioDecorations.test.mjs";
 import "./studioPlacement.test.mjs";
 import "./examMarking.test.mjs";
 import "./readCache.test.mjs";
+import { existsSync } from 'node:fs';
+import { OMR_MENU_ASSETS } from '../src/omrMenuAssets';
+
+test('profile and backup navigation use existing menu images', () => {
+ for (const path of ['/settings/backup-restore', '/student-profiles', '/teacher-profile']) {
+  assert.ok(OMR_MENU_ASSETS[path]);
+  assert.ok(existsSync('public/menu-icons/'+OMR_MENU_ASSETS[path].file));
+ }
+});
 import { taskProgress } from '../src/taskProgress';
 
 test('task progress tracks overlapping requests and idempotent completion', () => {

@@ -20,7 +20,7 @@ from sqlalchemy.exc import OperationalError
 
 from .database import Base, SessionLocal, engine
 from .routers import auth, exams, layouts, students, subjects, syllabus, question_mapping, performance, academics, exam_templates
-from .routers import question_bank, question_tagging, student_scorecards, teachers, student_reports, historical_exams, online_tagging, analytics
+from .routers import question_bank, question_tagging, student_scorecards, teachers, student_reports, historical_exams, online_tagging, analytics, people_profiles
 from . import academic_models
 from . import analytics_models  # noqa: F401 — register Analytics 2.0 tables with Base.metadata
 from .academic import seed_existing
@@ -119,11 +119,13 @@ if hosted():
 from .routers import student_portal, academic_studio, local_setup, navigation_roles
 from .routers import academic_sync
 from .routers import backup_restore
+from .routers import notifications
 from .routers import workspace_preview
 app.include_router(workspace_preview.router)
 app.include_router(navigation_roles.router)
 app.include_router(local_setup.router)
 app.include_router(student_portal.router)
+app.include_router(people_profiles.router)
 app.include_router(academic_studio.router)
 from .routers import factory_reset,password_recovery,student_logins
 app.include_router(factory_reset.router)
@@ -131,6 +133,7 @@ app.include_router(password_recovery.router)
 app.include_router(student_logins.router)
 app.include_router(academic_sync.router)
 app.include_router(backup_restore.router)
+app.include_router(notifications.router)
 app.include_router(auth.router)
 app.include_router(syllabus.router)
 app.include_router(question_mapping.router)
@@ -220,13 +223,15 @@ async def require_api_login(request: Request, call_next):
                 {"detail": "Set a new password before using the app"},
                 status_code=403,
             )
-        if is_student and path not in PASSWORD_CHANGE_API and not (path == "/api/student-portal" or path.startswith("/api/student-portal/")):
+        if (is_student and path not in PASSWORD_CHANGE_API
+                and path not in {'/api/people-profiles/me/student', '/api/people-profiles/students/me/photo'}
+                and not (path == "/api/student-portal" or path.startswith("/api/student-portal/"))):
             return JSONResponse({"detail": "Student access is limited to your own portal"}, status_code=403)
         if (is_teacher and path not in PASSWORD_CHANGE_API
                 and not any(path == prefix or path.startswith(prefix + "/") for prefix in (
-                    "/api/question-bank", "/api/question-tagging", "/api/academic-studio",
+                    "/api/question-bank", "/api/question-tagging", "/api/academic-studio", "/api/people-profiles",
                 ))):
-            return JSONResponse({"detail": "Teacher accounts can only access question tagging"}, status_code=403)
+            return JSONResponse({"detail": "This workspace is not available to teacher accounts"}, status_code=403)
     if (path.startswith('/api/') and request.method in {'POST','PUT','PATCH','DELETE'}
             and not path.startswith('/api/factory-reset/')
             and path != '/api/backup-restore/backup'):

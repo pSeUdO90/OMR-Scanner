@@ -9,7 +9,7 @@ import { curriculumLabel, type ConceptNode, type Curriculum } from "../syllabus"
 import QuestionTagRequests, { taggingApi } from "./QuestionTagRequests";
 import { importTemplate, maxImportText, parseQuestionMarkdown, type ImportedQuestion } from "./questionBankImport";
 import "./questionBank.css";
-import { cancelCursorJob, pendingAssistance, requestAssistance, requestBulkAssistance, type CursorJob } from "./questionBankAi";
+import { applyAssistance, cancelCursorJob, pendingAssistance, requestAssistance, requestBulkAssistance, type AiAction, type AiProvider, type BulkResult, type CursorJob } from "./questionBankAi";
 import katex from "katex";
 import "katex/dist/katex.min.css";
 
@@ -45,6 +45,7 @@ type Question = {
   details?: QuestionDetails | null;
   archived: boolean;
   taxonomy: Filing;
+  updated_at: string;
 };
 type Page = { items: Question[]; total: number };
 type Catalog = { curricula: Curriculum[]; subjects: Part[] };
@@ -74,6 +75,20 @@ const filingLabel = (t: Filing) => [
   curriculumLabel({ ...t.curriculum, class_name: t.class_name, version: t.version, description: "", archived: false }),
   t.subject.name, t.chapter.name, t.topic?.name, t.subtopic?.name,
 ].filter(Boolean).join(" → ");
+
+function FilingBadges({ value: t }: { value: Filing }) {
+  const parts = [
+    ['syllabus', 'Syllabus', t.curriculum.name],
+    ['batch', 'Batch', [t.class_name, t.version].filter(Boolean).join(' · ')],
+    ['subject', 'Subject', t.subject.name],
+    ['chapter', 'Chapter', t.chapter.name],
+    ['topic', 'Topic', t.topic?.name],
+    ['subtopic', 'Sub-topic', t.subtopic?.name],
+  ];
+  return <div className="qb-filing-badges" aria-label="Question syllabus path">{parts.filter(part => part[2]).map(([kind, label, text]) =>
+    <span className={`qb-filing-badge qb-filing-${kind}`} key={kind}><small>{label}</small>{text}</span>
+  )}</div>;
+}
 
 function useNodes(curriculum: number, teacher = false) {
   const [result, setResult] = useState<{ curriculum: number; nodes: ConceptNode[]; error: string }>();
@@ -383,7 +398,7 @@ function QuestionEditor({ editor, catalog, onClose, onSaved, previous, next, pos
   const dialog = useRef<HTMLDialogElement>(null);
   const [passageOpen, setPassageOpen] = useState(!!question?.details?.passage);
   const [choiceType, setChoiceType] = useState(answersFor(question).length > 1 ? "multiple" : "single");
-  const [aiAction, setAiAction] = useState<"" | "answer" | "solution">("");
+  const [aiAction, setAiAction] = useState<AiAction>("key_solution");
   const [newLabel, setNewLabel] = useState("");
   const [path, setPath] = useState(editor.path);
   const [prompt, setPrompt] = useState(question?.prompt ?? "");
@@ -447,7 +462,7 @@ function QuestionEditor({ editor, catalog, onClose, onSaved, previous, next, pos
       onChange={images => setDetails(current => ({ ...current, images }))} onError={setError}
       onBusy={active => setWorking(active ? "Reading diagram…" : "")} />;
   }
-  async function assist(action: "answer" | "solution", resume = false) {
+  async function assist(action: AiAction, resume = false) {
     if (working) return;
     const saved = resume ? pendingAssistance(assistanceKey) : undefined;
     if (!resume && pending) {
@@ -467,7 +482,7 @@ function QuestionEditor({ editor, catalog, onClose, onSaved, previous, next, pos
     }
     const controller = new AbortController();
     assistanceController.current = controller;
-    setWorking(action === "answer" ? "Fetching an AI answer key…" : "Fetching an AI solution…");
+    setWorking(action === "answer" ? "Getting the AI answer key…" : action === "solution" ? "Getting the AI solution…" : "Getting the AI key and solution…");
     setError(""); setSuggestion("");
     try {
       const result = await requestAssistance(body, assistanceKey, setWorking, setCursorJob, controller.signal,
@@ -506,7 +521,7 @@ function QuestionEditor({ editor, catalog, onClose, onSaved, previous, next, pos
     setError("");
     const body = { node_id: deepest, prompt, options, correct_options: correct, explanation: explanation || null, difficulty: difficulty || null, details: bodyDetails };
     try {
-      if (question) await api.put(`${endpoint}/${question.id}`, body);
+      if (question) await api.put(endpoint + "/" + question.id + "?expected_updated_at=" + encodeURIComponent(question.updated_at), body);
       else await api.post(endpoint, body);
       onSaved(question ? "Question updated." : "Question added.");
     } catch (e) {
@@ -594,18 +609,19 @@ function QuestionEditor({ editor, catalog, onClose, onSaved, previous, next, pos
                 onChange={event => setDetails(current => ({ ...current, ai_provider: event.target.value as QuestionDetails["ai_provider"] }))}>
                 <option value="chatgpt">ChatGPT</option><option value="claude">Claude</option><option value="cursor">Cursor</option><option value="third_party">Third-party AI</option>
               </select></label>
-              <label>Edit Type<select value={aiAction} onChange={event => setAiAction(event.target.value as typeof aiAction)}>
-                <option value="">Select category…</option><option value="answer">Get Key from AI</option><option value="solution">Get Solution from AI</option>
+              <label>Generate<select value={aiAction} onChange={event => setAiAction(event.target.value as AiAction)}>
+                <option value="key_solution">Key and solution</option><option value="answer">Key only</option><option value="solution">Solution only</option>
               </select></label>
-              <button type="button" className="ai-action" disabled={!aiAction || !!pending || !hasContent || !!details.diagram_review}
-                onClick={() => aiAction && void assist(aiAction)}>Apply AI Edit</button>
+              <p className="muted">This sends the question, answer choices and attached question images to the selected provider.</p>
+              <button type="button" className="ai-action" disabled={!!pending || !hasContent || !!details.diagram_review}
+                onClick={() => void assist(aiAction)}>{aiAction === "key_solution" ? "Get Key & Solution from AI" : aiAction === "answer" ? "Get Key from AI" : "Get Solution from AI"}</button>
             </fieldset>
             {(busy || working) && <TaskProgress label={working || "Saving question…"} />}
             {cursorJob && <div className="bank-ai-job-actions">
-              <a href={cursorJob.agent_url} target="_blank" rel="noreferrer">Open Cursor job</a>
+              {cursorJob.agent_url && <a href={cursorJob.agent_url} target="_blank" rel="noreferrer">Open Cursor job</a>}
               {!!working && <button type="button" className="secondary" disabled={cancelling} onClick={() => void cancelAssistance()}>{cancelling ? "Cancelling…" : "Cancel AI request"}</button>}
             </div>}
-            {pending && !working && <button type="button" className="secondary" onClick={() => void assist(pending.body.action as "answer" | "solution", true)}>Resume AI request</button>}
+            {pending && !working && <button type="button" className="secondary" onClick={() => void assist(pending.body.action as AiAction, true)}>Resume AI request</button>}
           </section>
         </aside>
         <fieldset className="bank-edit-content" aria-label="Question content" disabled={busy || !!working}>
@@ -757,7 +773,7 @@ function QuestionView({ question, onClose }: { question: Question; onClose: () =
   function close() { dialog.current?.close(); onClose(); }
   return <dialog ref={dialog} className="card bank-question-view" onClose={onClose} onClick={event => { if (event.target === dialog.current) close(); }} aria-label="Question details">
     <header className="row-actions"><h2>Question details</h2><button type="button" className="secondary" onClick={close}>Close</button></header>
-    <p className="muted">{filingLabel(question.taxonomy)}</p>
+    <FilingBadges value={question.taxonomy}/>
     {question.details?.diagram_review && <p role="status">Diagram needs review</p>}
     {question.details?.passage && <><h3>Passage or instruction</h3><p className="question-bank-prompt"><LatexText value={question.details.passage} /></p></>}
     <h3>Question</h3><p className="question-bank-prompt"><LatexText value={question.prompt} /></p>
@@ -912,28 +928,52 @@ export default function QuestionBank() {
   }
 
   const bulkAssistanceKey = "question-bank-ai-bulk-" + user?.id;
-  const [bulkProgress, setBulkProgress] = useState("");
+  const [bulkProgress, setBulkProgress] = useState<{ label: string; completed: number; total: number }>();
+  const [bulkProvider, setBulkProvider] = useState<AiProvider | "">("");
+  const [reviewResults, setReviewResults] = useState<BulkResult[]>([]);
+  const [reviewSelection, setReviewSelection] = useState<string[]>([]);
   const [pendingBulk, setPendingBulk] = useState(() => pendingAssistance(bulkAssistanceKey));
   const bulkController = useRef<AbortController | null>(null);
   useEffect(() => () => bulkController.current?.abort(), []);
 
-  async function bulkAi(action: "answer" | "solution", resume = false) {
+  async function bulkAi(action: AiAction, resume = false) {
     if ((!selectedIds.length && !resume) || bulkAiBusy) return;
     if (pendingBulk && !resume) { setActionError("Resume the pending bulk AI request first."); return; }
+    if (!resume && !window.confirm("Send " + selectedIds.length + " selected question(s), including question text and images, to the chosen AI provider?")) return;
     setBulkAiBusy(action); setActionError("");
     try {
       const controller = new AbortController();
       bulkController.current = controller;
-      const body = resume ? pendingAssistance(bulkAssistanceKey)?.body : { action, ids: selectedIds };
+      const body = resume ? pendingAssistance(bulkAssistanceKey)?.body : { action, ids: selectedIds, ...(bulkProvider ? { provider: bulkProvider } : {}) };
       if (!body) return;
-      const result = await requestBulkAssistance(body, bulkAssistanceKey, setBulkProgress, controller.signal);
-      const updated = result.results.filter(item => item.status === "updated").length;
-      setNotice(String(updated) + " question" + (updated === 1 ? "" : "s") + " updated. Review AI suggestions before publishing.");
-      const failures = result.results.filter(item => item.status !== "updated");
-      if (failures.length) setActionError(failures.map(item => "Question #" + item.id + ": " + (item.reason || item.status)).join(" "));
-      setSelectedIds([]); setRevision(value => value + 1);
+      const result = await requestBulkAssistance(body, bulkAssistanceKey,
+        (label, completed, total) => setBulkProgress({ label, completed, total }), controller.signal);
+      const ready = result.results.filter(item => item.status === "FINISHED" && !item.applied);
+      setReviewResults(result.results);
+      setReviewSelection([]);
+      setNotice(ready.length ? ready.length + " AI suggestion(s) ready for review." : "No new suggestions were ready to review.");
     } catch (error) { setActionError(errorMessage(error)); }
-    finally { setBulkAiBusy(""); setBulkProgress(""); setPendingBulk(pendingAssistance(bulkAssistanceKey)); }
+    finally { setBulkAiBusy(""); setBulkProgress(undefined); setPendingBulk(pendingAssistance(bulkAssistanceKey)); }
+  }
+
+  async function saveReviewed() {
+    if (!reviewSelection.length || bulkAiBusy) return;
+    if (!window.confirm("Save AI changes to " + reviewSelection.length + " reviewed question(s)?")) return;
+    setBulkAiBusy("Applying reviewed suggestions"); setActionError("");
+    let saved = 0;
+    for (const [index, id] of reviewSelection.entries()) {
+      setBulkProgress({ label: "Saving reviewed suggestions…", completed: index, total: reviewSelection.length });
+      try {
+        await applyAssistance(id);
+        saved++;
+        setReviewResults(current => current.map(item => item.job_id === id ? { ...item, applied: true, reason: undefined } : item));
+      } catch (error) {
+        setReviewResults(current => current.map(item => item.job_id === id ? { ...item, reason: errorMessage(error) } : item));
+      }
+    }
+    setBulkProgress(undefined); setBulkAiBusy(""); setReviewSelection([]);
+    setNotice(saved + " reviewed question(s) updated.");
+    if (saved) setRevision(value => value + 1);
   }
 
   function editQuestion(question: Question) { openEditor({ question, path: pathFor(question.taxonomy) }); }
@@ -1025,11 +1065,34 @@ export default function QuestionBank() {
         setEditor(null); setRevision(value => value + 1); setRequestRevision(value => value + 1); setNotice(message);
       }} />}
     {notice && <p role="status">{notice}</p>}
-    {pendingBulk && !bulkAiBusy && <button type="button" className="secondary" onClick={() => void bulkAi(pendingBulk.body.action as "answer" | "solution", true)}>Resume bulk AI request</button>}
-    {bulkProgress && <TaskProgress label={bulkProgress} />}
+    {pendingBulk && !bulkAiBusy && <button type="button" className="secondary" onClick={() => void bulkAi(pendingBulk.body.action as AiAction, true)}>Resume bulk AI request</button>}
+    {bulkProgress && <TaskProgress label={bulkProgress.label} value={bulkProgress.completed} max={bulkProgress.total} />}
+    {reviewResults.length > 0 && canEdit && <section className="card form-stack" aria-label="Review AI suggestions">
+      <h2>Review AI suggestions</h2>
+      <p>Select the suggestions you have checked. Saving will replace the corresponding keys or solutions.</p>
+      {reviewResults.map(item => <article className="card form-stack" key={item.id}>
+        <strong>Question #{item.id}{item.applied ? " · Saved" : ""}</strong>
+        {item.prompt && <div><LatexText value={item.prompt} /></div>}
+        {item.result?.answers && <div><strong>Suggested key</strong><ul>{item.result.answers.map(index => <li key={index}>
+          {letters[index]}. {item.options?.[index] ? <LatexText value={item.options[index]} /> : "See the question diagram"}
+        </li>)}</ul></div>}
+        {item.result?.solution && <div><strong>Suggested solution</strong><div><LatexText value={item.result.solution} /></div></div>}
+        {item.status === "FINISHED" && !item.applied && item.job_id && <label className="inline-check">
+          <input type="checkbox" disabled={!!bulkAiBusy} checked={reviewSelection.includes(item.job_id)} onChange={event => {
+            const id = item.job_id!;
+            setReviewSelection(current => event.target.checked ? [...current, id] : current.filter(value => value !== id));
+          }} />Save this suggestion
+        </label>}
+        {(item.reason || item.error) && <p className="error" role="status">{item.reason || item.error}</p>}
+      </article>)}
+      <div className="row-actions">
+        <button type="button" disabled={!!bulkAiBusy || !reviewSelection.length} onClick={() => void saveReviewed()}>Save reviewed suggestions ({reviewSelection.length})</button>
+        <button type="button" className="secondary" disabled={!!bulkAiBusy} onClick={() => { setReviewResults([]); setReviewSelection([]); }}>Close review</button>
+      </div>
+    </section>}
     {actionError && <p className="error" role="alert">{actionError}</p>}
     {view && <QuestionView question={view} onClose={() => setView(undefined)} />}
-    {(archiving !== null || bulkBusy || !!bulkAiBusy) && <TaskProgress label={bulkAiBusy ? (bulkAiBusy === "answer" ? "Getting answer keys from AI…" : "Getting solutions from AI…") : "Updating archive status…"} />}
+    {(archiving !== null || bulkBusy || (!!bulkAiBusy && !bulkProgress)) && <TaskProgress label={bulkAiBusy ? "Working on AI suggestions…" : "Updating archive status…"} />}
     {loading ? <TaskProgress label="Loading questions…" /> :
       listError ? <div className="row-actions" role="alert"><span className="error">{listError}</span>
         <button type="button" className="secondary" onClick={() => setRevision(current => current + 1)}>Retry list</button></div> :
@@ -1042,7 +1105,13 @@ export default function QuestionBank() {
             {canEdit && page.items.some(question => !question.archived) && <button type="button" className="secondary" disabled={bulkBusy}
               onClick={() => setSelectedIds(selectedIds.length ? [] : page.items.filter(question => !question.archived).map(question => question.id))}>
               {selectedIds.length ? "Clear selection" : "Select page"}</button>}
-            {selectedIds.length > 0 && <>
+            {canEdit && selectedIds.length > 0 && <>
+              <label>AI provider<select value={bulkProvider} disabled={!!bulkAiBusy} onChange={event => setBulkProvider(event.target.value as AiProvider | "")}>
+                <option value="">Use each question’s provider</option><option value="chatgpt">ChatGPT</option><option value="claude">Claude</option>
+                <option value="third_party">Third-party AI</option><option value="cursor">Cursor</option>
+              </select></label>
+              <button type="button" className="ai-action" disabled={bulkBusy || !!bulkAiBusy || archiving !== null || !!editor || !!importPath}
+                onClick={() => void bulkAi("key_solution")}>Get Key &amp; Solution from AI ({selectedIds.length})</button>
               <button type="button" className="ai-action" disabled={bulkBusy || !!bulkAiBusy || archiving !== null || !!editor || !!importPath}
                 onClick={() => void bulkAi("answer")}>Get Key from AI ({selectedIds.length})</button>
               <button type="button" className="ai-action" disabled={bulkBusy || !!bulkAiBusy || archiving !== null || !!editor || !!importPath}
@@ -1066,7 +1135,7 @@ export default function QuestionBank() {
             <h2 id={`bank-question-${question.id}`} className="question-bank-prompt"><LatexText value={question.prompt} /></h2>
             {question.details?.images?.prompt && <img className="bank-image" src={question.details.images.prompt} alt="Question diagram" loading="lazy" />}
             <QuestionChoices question={question} />
-            <p className="muted">{filingLabel(question.taxonomy)}</p>
+            <FilingBadges value={question.taxonomy}/>
             <div className="bank-chips">{[question.details?.exam_level, question.details?.test_series, question.details?.test, ...(question.details?.labels ?? [])]
               .filter(Boolean).map((tag, i) => <span key={i}>{tag}</span>)}</div>
             <div className="row-actions">

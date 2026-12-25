@@ -284,6 +284,7 @@ export default function Teachers() {
               </div>
               <p><strong>Login:</strong> {row.username||"Not configured"}{row.user_id?` · ${row.login_active?"Active":"Inactive"}`:""}</p>
               {user?.role==="admin"&&<TeacherAccount teacher={row} onChanged={()=>setLoadAttempt(value=>value+1)}/>}
+              {user?.role === 'admin' && <Link className="btn secondary" to={'/teachers/' + row.id + '/profile'}>Open profile</Link>}
               {editable && <div className="record-card-actions">
                 <button type="button" className="secondary" aria-label={`Edit ${row.name}`} disabled={busy || editor !== null}
                   onClick={() => openEditor(row)}>Edit</button>

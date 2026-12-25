@@ -28,6 +28,7 @@ export const ACADEMIC_MENU_GROUPS:Group[]=[
  {label:'Question Bank',icon:'subjects',items:[{to:'/question-bank',label:'Question bank',staff:true}]},
  {label:'Master',icon:'classes',items:[
   {to:'/students',label:'Students',tab:'students'},{to:'/teachers',label:'Teachers',tab:'students'},
+  {to:'/student-profiles',label:'Student profiles',staff:true},{to:'/teacher-profile',label:'My teacher profile',staff:true},
 
   {to:'/syllabus',label:'Syllabus library',tab:'subjects'},
   {to:'/exams/templates',label:'Exam templates',tab:'exams'},{to:'/master/academic',label:'Academic',staff:true},
@@ -35,7 +36,7 @@ export const ACADEMIC_MENU_GROUPS:Group[]=[
  {label:'Accounts',icon:'users',items:[{to:'/accounts/students',label:'Student accounts',tab:'users'},{to:'/accounts/teachers',label:'Teacher accounts',tab:'users'},{to:'/users',label:'Staff and administrators',tab:'users'}]},
  {label:'Settings',icon:'settings',items:[{to:'/settings',label:'General settings',tab:'settings'},{to:'/settings/factory-reset',label:'Factory reset',admin:true},{to:'/settings/user-roles',label:'User roles',admin:true},{to:'/settings/backup-restore',label:'Backup & Restore',admin:true},{to:'/settings/update-history',label:'Version history',tab:'settings'}]}
 ];
-export function academicMenuAllowed(item:Item,user:AuthUser){if(item.to==='/settings/factory-reset'&&(user.id!==1||typeof location==='undefined'||location.hostname!=='academic.jeeneetprep.in'))return false;if(user.hidden_menus?.includes(item.to))return false;if(item.to==='/master/academic')return user.role==='admin'||['students','subjects'].some(tab=>(user.permissions?.[tab]||[]).includes('view'));return item.admin?user.role==='admin':item.staff?(user.role==='admin'||user.role==='teacher'||(item.to==='/question-bank'&&(user.permissions?.exams||[]).includes('view'))):(user.permissions?.[item.tab||'']||[]).includes(item.action||'view');}
+export function academicMenuAllowed(item:Item,user:AuthUser){if(item.to==='/settings/factory-reset'&&(user.id!==1||typeof location==='undefined'||location.hostname!=='academic.jeeneetprep.in'))return false;if(user.hidden_menus?.includes(item.to))return false;if(item.to==='/student-profiles')return user.role==='admin'||user.role==='teacher';if(item.to==='/teacher-profile')return user.role==='teacher';if(item.to==='/master/academic')return user.role==='admin'||['students','subjects'].some(tab=>(user.permissions?.[tab]||[]).includes('view'));return item.admin?user.role==='admin':item.staff?(user.role==='admin'||user.role==='teacher'||(item.to==='/question-bank'&&(user.permissions?.exams||[]).includes('view'))):(user.permissions?.[item.tab||'']||[]).includes(item.action||'view');}
 export default function WorkspaceShell({user,logoSrc,onProfile,onLogout,children}:{user:AuthUser;logoSrc:string;onProfile:()=>void;onLogout:()=>void;children:ReactNode}){
  const version=useAppVersion();
  const location=useLocation(),navigate=useNavigate(),main=useRef<HTMLElement>(null);const [open,setOpen]=useState<Record<string,boolean>>({'OMR Studio':true});const [mobile,setMobile]=useState(false);
