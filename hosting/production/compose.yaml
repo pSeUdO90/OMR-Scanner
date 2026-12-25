@@ -18,7 +18,10 @@ services:
       ACADEMIC_PASSWORD_RECOVERY_ENABLED: "0"
       ACADEMIC_FACTORY_RESET_ENABLED: "0"
       OMR_STORAGE_ROOT: /data
-    networks: [private]
+    networks:
+      private:
+        mac_address: "${OMR_SERVER_MAC:?Set the authorised server MAC}"
+    ports: ["127.0.0.1:18001:8000"]
     volumes:
       - ${OMR_DATA_DIR}:/data
       - ${OMR_LICENSE_FILE}:/app/MAC.md:ro
@@ -34,6 +37,7 @@ services:
       retries: 5
       start_period: 60s
   web:
+    profiles: [public-caddy]
     image: caddy:2-alpine
     restart: unless-stopped
     networks: [private]
