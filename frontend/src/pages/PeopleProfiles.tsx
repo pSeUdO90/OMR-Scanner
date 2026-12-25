@@ -11,7 +11,8 @@ import type { Scorecard } from './StudentScorecard';
 const StudentPerformance = lazy(() => import('../components/StudentInsights'));
 const root = '/api/people-profiles';
 type Entry = { id: number; name: string; roll_no: string; class_name: string; section: string; batch: string };
-type Page = { items: Entry[]; has_more: boolean };
+type FilterOptions = { batches: string[]; classes: string[]; sections: string[] };
+type Page = { items: Entry[]; has_more: boolean; filters: FilterOptions };
 type Result = ReportCounts & { exam_id: number; name: string; exam_date: string; sheet_id: number; score: number; max_score: number; percentage: number | null };
 type Results = { items: Result[]; has_more: boolean; next_offset: number; subject: string | null };
 type ScopedScorecard = Pick<Scorecard, 'exam' | 'student' | 'sheet_id' | 'overall' | 'subjects' | 'questions'>;
@@ -26,16 +27,21 @@ export function StudentProfiles() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [offset, setOffset] = useState(0);
+  const [batch, setBatch] = useState('');
+  const [grade, setGrade] = useState('');
+  const [section, setSection] = useState('');
+  const [filters, setFilters] = useState<FilterOptions>({ batches: [], classes: [], sections: [] });
   useEffect(() => {
     let active = true;
     setLoading(true);
     setError('');
-    api.get<Page>(root + '/students?offset=' + offset + '&q=' + encodeURIComponent(search))
-      .then(page => { if (active) { setItems(page.items); setMore(page.has_more); } })
+    const params = new URLSearchParams({ offset: String(offset), q: search, batch, class_name: grade, section });
+    api.get<Page>(root + '/students?' + params)
+      .then(page => { if (active) { setItems(page.items); setMore(page.has_more); setFilters(page.filters); } })
       .catch(error => { if (active) setError(error.message); })
       .finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
-  }, [user?.id, search, offset]);
+  }, [user?.id, search, offset, batch, grade, section]);
 
   function find(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -51,6 +57,12 @@ export function StudentProfiles() {
     <PageTitle icon="students" subtitle={user?.role === 'teacher' ? 'Students in your assigned classes and teaching subject.' : 'Manage student profiles and view academic records.'}
       actions={user?.role === 'admin' ? <Link className="btn secondary" to="/students">Add student</Link> : undefined}>Student profiles</PageTitle>
     <section className="card">
+      <div className="row-actions">
+        <label>Batch<select value={batch} onChange={event => { setBatch(event.target.value); setGrade(''); setSection(''); setOffset(0); }}><option value="">All batches</option>{filters.batches.map(value => <option key={value}>{value}</option>)}</select></label>
+        <label>Class<select value={grade} onChange={event => { setGrade(event.target.value); setSection(''); setOffset(0); }}><option value="">All classes</option>{filters.classes.map(value => <option key={value}>{value}</option>)}</select></label>
+        <label>Section<select value={section} onChange={event => { setSection(event.target.value); setOffset(0); }}><option value="">All sections</option>{filters.sections.map(value => <option key={value}>{value}</option>)}</select></label>
+        <button type="button" className="secondary" onClick={() => { setBatch(''); setGrade(''); setSection(''); setQuery(''); setSearch(''); setOffset(0); }}>Clear filters</button>
+      </div>
       <form className="row-actions" onSubmit={find}><label>Find by name or roll number<input value={query} maxLength={150} onChange={event => setQuery(event.target.value)} /></label><button type="submit">Search</button></form>
       {loading && <TaskProgress label="Loading student profiles" />}
       {error && <p className="error" role="alert">{error}</p>}

@@ -182,17 +182,29 @@ def save_student_personal(db, student, value):
 
 @router.get('/students')
 def student_directory(response: Response, q: str = Query('', max_length=150),
+                      batch: str = Query('', max_length=40), class_name: str = Query('', max_length=40),
+                      section: str = Query('', max_length=20),
                       offset: int = Query(0, ge=0, le=1_000_000), db: Session = Depends(get_db),
                       user: AppUser = Depends(get_current_user)):
     private(response)
     query, _ = student_scope(db, user)
+    # Build selectors only from the same permission-scoped directory.
+    options = list(db.execute(query.with_only_columns(Student.session, Student.class_name, Student.section).distinct()))
+    filters = {
+        'batches': sorted({row[0] for row in options if row[0]}),
+        'classes': sorted({row[1] for row in options if row[1] and (not batch or row[0] == batch)}),
+        'sections': sorted({row[2] for row in options if row[2] and (not batch or row[0] == batch) and (not class_name or row[1] == class_name)}),
+    }
+    if batch:query = query.where(Student.session == batch)
+    if class_name:query = query.where(Student.class_name == class_name)
+    if section:query = query.where(Student.section == section)
     if q.strip():
         query = query.where(or_(Student.name.icontains(q.strip(), autoescape=True),
                                 Student.roll_no.icontains(q.strip(), autoescape=True)))
     rows = list(db.scalars(query.order_by(Student.name, Student.id).offset(offset).limit(41)))
     return {'items': [{'id': row.id, 'name': row.name, 'roll_no': row.roll_no, 'class_name': row.class_name,
                        'section': row.section, 'batch': row.session} for row in rows[:40]],
-            'has_more': len(rows) > 40}
+            'has_more': len(rows) > 40, 'filters': filters}
 
 
 @router.get('/students/{student_id}')

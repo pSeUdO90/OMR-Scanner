@@ -22,6 +22,19 @@ from app.teacher_models import Teacher, TeacherAssignment
 API = '/api/people-profiles'
 
 
+def test_directory_filters_are_combined_and_permission_scoped(profiles):
+    client, ids, headers, _ = profiles
+    path = API + '/students'
+    page = client.get(path, headers=headers['admin'], params={'batch':'2026','class_name':'11','section':'B'}).json()
+    assert len(page['items']) == 1
+    assert page['items'][0]['section'] == 'B'
+    assert page['filters']['sections'] == ['A', 'B']
+    scoped = client.get(path, headers=headers['teacher']).json()
+    assert scoped['filters'] == {'batches':['2026'], 'classes':['11'], 'sections':['A']}
+    assert client.get(path, headers=headers['teacher'], params={'section':'B'}).json()['items'] == []
+    assert client.get(path, headers=headers['admin'], params={'batch':'missing'}).json()['items'] == []
+
+
 @pytest.fixture
 def profiles(tmp_path, monkeypatch):
     from app import main
