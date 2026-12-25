@@ -2,6 +2,7 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { BrowserRouter } from "react-router-dom";
 import App from "./App";
+import TaskProgress from './components/TaskProgress';
 import { AuthProvider } from "./auth";
 import { ConfirmProvider } from "./components/ConfirmProvider";
 import { ToastProvider } from "./components/ToastProvider";
@@ -17,6 +18,7 @@ createRoot(document.getElementById("root")!).render(
         <ToastProvider>
           <ConfirmProvider>
             <App />
+            <TaskProgress />
           </ConfirmProvider>
         </ToastProvider>
       </AuthProvider>

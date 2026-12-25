@@ -118,6 +118,7 @@ if hosted():
 
 from .routers import student_portal, academic_studio, local_setup, navigation_roles
 from .routers import academic_sync
+from .routers import backup_restore
 from .routers import workspace_preview
 app.include_router(workspace_preview.router)
 app.include_router(navigation_roles.router)
@@ -129,6 +130,7 @@ app.include_router(factory_reset.router)
 app.include_router(password_recovery.router)
 app.include_router(student_logins.router)
 app.include_router(academic_sync.router)
+app.include_router(backup_restore.router)
 app.include_router(auth.router)
 app.include_router(syllabus.router)
 app.include_router(question_mapping.router)
@@ -225,7 +227,9 @@ async def require_api_login(request: Request, call_next):
                     "/api/question-bank", "/api/question-tagging", "/api/academic-studio",
                 ))):
             return JSONResponse({"detail": "Teacher accounts can only access question tagging"}, status_code=403)
-    if path.startswith('/api/') and request.method in {'POST','PUT','PATCH','DELETE'} and not path.startswith('/api/factory-reset/'):
+    if (path.startswith('/api/') and request.method in {'POST','PUT','PATCH','DELETE'}
+            and not path.startswith('/api/factory-reset/')
+            and path != '/api/backup-restore/backup'):
         from . import factory_reset
         try:
             with factory_reset.write_request():

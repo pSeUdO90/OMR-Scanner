@@ -128,8 +128,8 @@
         "label": "User roles"
       },
       {
-        "to": "/settings/sync",
-        "label": "Data sync"
+        "to": "/settings/backup-restore",
+        "label": "Backup & Restore"
       },
       {
         "to": "/settings/update-history",

@@ -1,6 +1,7 @@
 import type { DataBlock } from "./blockKinds";
 import { showToast } from "./components/ToastProvider";
 import {createReadCache} from './readCache';
+import {taskProgress} from './taskProgress';
 const reads=createReadCache();
 
 export type { DataBlock };
@@ -42,7 +43,12 @@ function sessionFetch(path: RequestInfo | URL, init?: RequestInit): Promise<Resp
   const token = getToken();
   const mutation=Boolean(init?.method && !['GET','HEAD'].includes(init.method));
   if(mutation)reads.clear();
-  return fetch(path, init).then(response => { if(mutation)reads.clear();responseTokens.set(response, token); return response; });
+  const finish = taskProgress.begin();
+  return fetch(path, init).then(response => {
+    if(mutation)reads.clear();responseTokens.set(response, token);
+    finish();
+    return response;
+  }, error => { finish(); throw error; });
 }
 
 /** Lets the auth context drop the signed-in user when the server rejects a token. */
@@ -51,7 +57,9 @@ export function setUnauthorizedHandler(handler: (() => void) | null) {
 }
 
 const json = async <T,>(res: Pick<Response, "text" | "status" | "url" | "ok" | "statusText">): Promise<T> => {
-  const text = await res.text();
+  const finish = taskProgress.begin();
+  let text: string;
+  try { text = await res.text(); } finally { finish(); }
   let data: unknown = text;
   try {
     data = text ? JSON.parse(text) : {};
@@ -77,6 +85,7 @@ const json = async <T,>(res: Pick<Response, "text" | "status" | "url" | "ok" | "
 };
 
 const skipSuccessToast = (path: string) =>
+  path.startsWith('/api/backup-restore/') || path === '/api/factory-reset/execute' ||
   path.includes("/api/auth/login") ||
   path.includes("/api/auth/logout") ||
   path.includes("/api/auth/me") ||
@@ -128,6 +137,7 @@ function upload<T>(path: string, body: FormData | object, onProgress: (progress:
     });
   }
   return new Promise<T>((resolve, reject) => {
+    const finish = taskProgress.begin();
     const token = getToken();
     const request = new XMLHttpRequest();
     request.upload.onprogress = ({ lengthComputable, loaded, total }) => {
@@ -135,6 +145,7 @@ function upload<T>(path: string, body: FormData | object, onProgress: (progress:
     };
     request.upload.onload = () => onProgress({ processing: true });
     request.onload = () => {
+      finish();
       reads.clear();
       const response = {
         text: async () => request.responseText,
@@ -149,8 +160,8 @@ function upload<T>(path: string, body: FormData | object, onProgress: (progress:
         return data;
       }).then(resolve, reject);
     };
-    request.onerror = () => reject(new Error("Upload failed. Check your connection and try again."));
-    request.onabort = () => reject(new Error("Upload cancelled."));
+    request.onerror = () => { finish(); reject(new Error("Upload failed. Check your connection and try again.")); };
+    request.onabort = () => { finish(); reject(new Error("Upload cancelled.")); };
     request.open(method, path);
     reads.clear();
     for (const [name, value] of Object.entries(headersFor(body))) request.setRequestHeader(name, value);

@@ -319,3 +319,8 @@
 .academic-dark .toast-stack .toast-error{color:#ffc0c8;border-color:rgba(239,164,174,.35);background:rgba(42,22,27,.86)}
 @keyframes compact-toast-in{from{opacity:0;transform:translateY(5px)}to{opacity:1;transform:translateY(0)}}
 @media(prefers-reduced-motion:reduce){.academic-dark .toast-stack .toast{animation:none}}
+/* Sign out remains available at every viewport width. */
+.academic-topbar .header-signout { display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; width: auto; min-width: 74px; gap: 6px; padding: 0 10px; }
+.academic-page-context { min-width: 0; }
+.academic-page-context > span { overflow: hidden; text-overflow: ellipsis; }
+.academic-topbar .workspace-account { flex-shrink: 0; }

@@ -47,7 +47,8 @@ def scan_review(tmp_path, monkeypatch):
         db.flush()
         score_sheet(db, exam, accepted, {"1": "A", "2": "B"}, student.roll_no, alignment={"reliable": True})
         overlay = tmp_path / "accepted-overlay.png"
-        overlay.write_bytes(b"accepted overlay")
+        from PIL import Image
+        Image.new('RGB', (20, 30), (0, 200, 0)).save(overlay)
         accepted.overlay_path = str(overlay)
         db.commit()
         ids = SimpleNamespace(exam=exam.id, student=retry_student.id, accepted=accepted.id, unresolved=unresolved.id,
@@ -153,9 +154,11 @@ def test_source_and_overlay_keep_evaluation_permissions(scan_review):
     f.user.role = "user"
     accepted_image = f.prefix + f"/sheets/{f.ids.accepted}/image"
     unresolved_image = f.prefix + f"/sheets/{f.ids.unresolved}/image"
-    assert f.client.get(accepted_image).content == b"accepted overlay"
+    with Session(f.engine) as db:
+        overlay_bytes = Path(db.get(ExamSheet, f.ids.accepted).overlay_path).read_bytes()
+    assert f.client.get(accepted_image).content == overlay_bytes
     assert f.client.get(accepted_image, params={"original": "true"}).content == b"original accepted.png"
-    assert f.client.get(accepted_image, params={"original": "false"}).content == b"accepted overlay"
+    assert f.client.get(accepted_image, params={"original": "false"}).content == overlay_bytes
     assert f.client.get(unresolved_image).content == b"original unresolved.png"
     assert f.client.get(unresolved_image, params={"original": "false"}).status_code == 404
     assert f.client.get(f.prefix + f"/sheets/{f.ids.foreign}/image", params={"original": "true"}).status_code == 404

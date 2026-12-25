@@ -1,20 +1,162 @@
-import {useEffect,useState} from 'react';
-import {api} from '../api';
-import {useAuth} from '../auth';
-type Option={id:string;label:string};
-type Plan={plan_id:string;counts:Record<string,number>;required_options:Option[];blocked_tables:string[];can_reset:boolean;detached_references:number};
-export default function FactoryReset(){
- const {logout}=useAuth();
- const [options,setOptions]=useState<Option[]>([]),[recipient,setRecipient]=useState(''),[selected,setSelected]=useState<string[]>([]),[plan,setPlan]=useState<Plan|null>(null),[code,setCode]=useState(''),[confirmation,setConfirmation]=useState(''),[sent,setSent]=useState(false),[busy,setBusy]=useState(false),[message,setMessage]=useState(''),[error,setError]=useState('');
- useEffect(()=>{let active=true;api.get<{options:Option[];recipient:string}>('/api/factory-reset/options').then(value=>{if(active){setOptions(value.options);setRecipient(value.recipient);}}).catch(e=>{if(active)setError(e.message);});return()=>{active=false;};},[]);
- async function run(action:()=>Promise<void>){setBusy(true);setError('');try{await action();}catch(e){setError(e instanceof Error?e.message:'The request failed.');}finally{setBusy(false);}}
- function change(ids:string[]){setSelected(ids);setPlan(null);setSent(false);setCode('');setConfirmation('');setMessage('');}
- return <div><h1>Factory reset</h1><p className="muted">Choose what to reset on the academic website. Your owner administrator account is retained.</p>
- <section className="card"><h2>Reset options</h2><p>No option is selected automatically. Student records and login accounts are separate choices.</p><div className="row-actions"><button className="secondary" disabled={busy||!options.length} onClick={()=>change(options.map(item=>item.id))}>Select all data</button><button className="secondary" disabled={busy} onClick={()=>change([])}>Clear selection</button></div><div style={{display:'grid',gridTemplateColumns:'repeat(auto-fit,minmax(260px,1fr))',gap:12}}>{options.map(item=><label key={item.id} style={{display:'flex',alignItems:'center',gap:10}}><input type="checkbox" style={{width:'auto'}} checked={selected.includes(item.id)} disabled={busy} onChange={e=>change(e.target.checked?[...selected,item.id]:selected.filter(id=>id!==item.id))}/>{item.label}</label>)}</div><p>Uploads remain private and inactive; this does not securely erase files. Desktop records and the original OMR website are outside this reset.</p><button disabled={busy||!selected.length} onClick={()=>void run(async()=>{setPlan(await api.post<Plan>('/api/factory-reset/preview',{categories:selected}));setSent(false);setMessage('');})}>Preview selected reset</button></section>
- {plan&&<section className="card"><h2>Review affected records</h2><table><thead><tr><th>Record category</th><th>Records to remove</th></tr></thead><tbody>{Object.entries(plan.counts).map(([name,count])=><tr key={name}><td>{name.replaceAll('_',' ')}</td><td>{count}</td></tr>)}</tbody></table><p>{plan.detached_references} optional links will be cleared. All signed-in sessions will be revoked after a successful reset.</p>
- {plan.required_options.length>0&&<div role="alert"><p>These dependent options must also be selected:</p><ul>{plan.required_options.map(item=><li key={item.id}>{item.label}</li>)}</ul><button className="secondary" disabled={busy} onClick={()=>change([...new Set([...selected,...plan.required_options.map(x=>x.id)])])}>Include required options and review again</button></div>}
- {plan.blocked_tables.length>0&&<p className="error">Some retained records still reference this selection. Choose their categories and preview again: {plan.blocked_tables.join(', ')}.</p>}
- {plan.can_reset&&<><p>A complete private database and file backup must pass verification before any selected records are removed.</p><button className="secondary" disabled={busy} onClick={()=>void run(async()=>{const result=await api.post<{message:string}>('/api/factory-reset/request-code',{plan_id:plan.plan_id});setSent(true);setMessage(result.message);})}>{sent?'Resend owner email code':'Send owner email code'} ({recipient})</button>
- {sent&&<form onSubmit={e=>{e.preventDefault();if(!window.confirm('Reset the selected academic website records? A verified backup is required. Your owner account will be retained.'))return;void run(async()=>{await api.post('/api/factory-reset/execute',{plan_id:plan.plan_id,code,confirmation});setMessage('Reset completed. Sign in again with your owner account.');await logout();});}}><label>Email code (expires in 5 minutes)<input inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" maxLength={6} value={code} required onChange={e=>setCode(e.target.value)}/></label><label>Type RESET ACADEMIC WEBSITE<input value={confirmation} required onChange={e=>setConfirmation(e.target.value)}/></label><button className="danger" disabled={busy||confirmation!=='RESET ACADEMIC WEBSITE'||!/^\d{6}$/.test(code)}>{busy?'Verifying backup and reset…':'Reset selected records'}</button><p>Keep this page open. If the connection drops, check reset status before trying again.</p></form>}</>}
- </section>}{message&&<p role="status">{message}</p>}{error&&<p className="error" role="alert">{error}</p>}{busy&&<p role="status">Working…</p>}</div>;
+import { type FormEvent, useEffect, useState } from 'react';
+import { api, getToken } from '../api';
+import { TaskProgress } from '../components/TaskProgress';
+
+type Option = { id: string; label: string };
+type Plan = {
+  plan_id: string;
+  counts: Record<string, number>;
+  required_options: Option[];
+  blocked_tables: string[];
+  can_reset: boolean;
+  detached_references: number;
+};
+type ResetProgress = { phase: string; step: number; total: number; running: boolean; failed: boolean };
+const confirmationText = 'RESET ACADEMIC WEBSITE';
+const newProgress: ResetProgress = { phase: 'Creating private backup', step: 0, total: 4, running: true, failed: false };
+
+export default function FactoryReset() {
+  const [options, setOptions] = useState<Option[]>([]);
+  const [selected, setSelected] = useState<string[]>([]);
+  const [plan, setPlan] = useState<Plan | null>(null);
+  const [key, setKey] = useState('');
+  const [confirmation, setConfirmation] = useState('');
+  const [pending, setPending] = useState('Loading reset options…');
+  const [error, setError] = useState('');
+  const [progress, setProgress] = useState<ResetProgress | null>(null);
+  const [checkProgress, setCheckProgress] = useState(0);
+  const [progressError, setProgressError] = useState('');
+  const busy = Boolean(pending || progress?.running);
+
+  useEffect(() => {
+    let active = true;
+    api.get<{ options: Option[] }>('/api/factory-reset/options')
+      .then(value => { if (active) setOptions(value.options); })
+      .catch(error => { if (active) setError(error.message); })
+      .finally(() => { if (active) setPending(''); });
+    return () => { active = false; };
+  }, []);
+
+  useEffect(() => {
+    if (!options.length) return;
+    let active = true;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const poll = async () => {
+      let repeat = false;
+      try {
+        const value = await api.get<ResetProgress>('/api/factory-reset/progress');
+        if (!active) return;
+        setProgress(value);
+        setProgressError('');
+        repeat = value.running;
+      } catch {
+        if (!active || !getToken()) return;
+        setProgressError('Progress is temporarily unavailable. Check the current status before retrying the reset.');
+        repeat = checkProgress > 0;
+      }
+      if (repeat) timer = setTimeout(poll, 1500);
+    };
+    void poll();
+    return () => { active = false; clearTimeout(timer); };
+  }, [options.length, checkProgress]);
+
+  async function run(label: string, action: () => Promise<void>) {
+    setPending(label);
+    setError('');
+    try {
+      await action();
+    } catch (error) {
+      setError(error instanceof Error ? error.message : 'The request failed.');
+    } finally {
+      setPending('');
+    }
+  }
+
+  function change(ids: string[]) {
+    setSelected(ids);
+    setPlan(null);
+    setKey('');
+    setConfirmation('');
+  }
+
+  function preview() {
+    setPlan(null);
+    setKey('');
+    setConfirmation('');
+    void run('Reviewing selected records…', async () => {
+      setPlan(await api.post<Plan>('/api/factory-reset/preview', { categories: selected }));
+    });
+  }
+
+  function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (busy || !plan?.can_reset || !/^[A-Za-z0-9_-]{43}$/.test(key) || confirmation !== confirmationText) return;
+    if (!window.confirm('Reset the selected academic website records after making a verified backup? The owner account will be retained.')) return;
+    const body = { plan_id: plan.plan_id, key, confirmation };
+    setKey('');
+    void run('Authorizing reset…', async () => {
+      try {
+        await api.post('/api/factory-reset/execute', body);
+        setProgress(newProgress);
+        setPlan(null);
+        setConfirmation('');
+      } finally {
+        setCheckProgress(value => value + 1);
+      }
+    });
+  }
+
+  return <div>
+    <h1>Factory reset</h1>
+    <p className="muted">Choose what to reset on the academic website. Your owner administrator account is retained.</p>
+    {options.length > 0 && <section className="card">
+      <h2>Reset options</h2>
+      <p>Student records and login accounts are separate choices.</p>
+      <div className="row-actions">
+        <button className="secondary" disabled={busy} onClick={() => change(options.map(item => item.id))}>Select all data</button>
+        <button className="secondary" disabled={busy} onClick={() => change([])}>Clear selection</button>
+      </div>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(260px,1fr))', gap: 12 }}>
+        {options.map(item => <label key={item.id} style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+          <input type="checkbox" style={{ width: 'auto' }} checked={selected.includes(item.id)} disabled={busy}
+            onChange={event => change(event.target.checked ? [...selected, item.id] : selected.filter(id => id !== item.id))} />
+          {item.label}
+        </label>)}
+      </div>
+      <p>Uploads and backups are retained privately. This reset only applies to the academic website.</p>
+      <button disabled={busy || !selected.length} onClick={preview}>Preview selected reset</button>
+    </section>}
+    {plan && <section className="card">
+      <h2>Review affected records</h2>
+      <table>
+        <thead><tr><th>Record category</th><th>Records to remove</th></tr></thead>
+        <tbody>{Object.entries(plan.counts).map(([name, count]) => <tr key={name}><td>{name.replaceAll('_', ' ')}</td><td>{count}</td></tr>)}</tbody>
+      </table>
+      <p>{plan.detached_references} optional links will be cleared. All signed-in sessions will be revoked after a successful reset.</p>
+      {plan.required_options.length > 0 && <div role="alert">
+        <p>Include these dependent options to continue.</p>
+        <ul>{plan.required_options.map(item => <li key={item.id}>{item.label}</li>)}</ul>
+        <button className="secondary" disabled={busy}
+          onClick={() => change([...new Set([...selected, ...plan.required_options.map(item => item.id)])])}>Include required options and review again</button>
+      </div>}
+      {plan.blocked_tables.length > 0 && <p className="error">Some retained records still reference this selection. Choose their categories and preview again ({plan.blocked_tables.join(', ')}).</p>}
+      {plan.can_reset && <form onSubmit={submit}>
+        <p>The website verifies a private backup before it removes any selected records.</p>
+        <label>Website reset key
+          <input type="password" autoComplete="off" spellCheck={false} minLength={43} maxLength={43}
+            value={key} required disabled={busy} onChange={event => setKey(event.target.value)} />
+        </label>
+        <label>Type {confirmationText}
+          <input value={confirmation} required disabled={busy} onChange={event => setConfirmation(event.target.value)} />
+        </label>
+        <button className="danger" disabled={busy || confirmation !== confirmationText || !/^[A-Za-z0-9_-]{43}$/.test(key)}>Reset selected records</button>
+      </form>}
+    </section>}
+    {pending && <TaskProgress label={pending} />}
+    {progress?.running && <TaskProgress label={progress.phase} value={progress.step} max={progress.total} />}
+    {progress && !progress.running && (progress.step > 0 || progress.failed) &&
+      <p className={progress.failed ? 'error' : undefined} role={progress.failed ? 'alert' : 'status'}>{progress.phase}</p>}
+    {progressError && <p role="status">{progressError}</p>}
+    {error && <p className="error" role="alert">{error}</p>}
+  </div>;
 }

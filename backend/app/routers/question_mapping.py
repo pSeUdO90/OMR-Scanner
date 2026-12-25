@@ -27,11 +27,22 @@ class Entry(BaseModel):
     note:str=Field(default='',max_length=1000)
 
 
-class Batch(BaseModel):
+class MappingRevision(BaseModel):
     model_config=ConfigDict(extra='forbid')
     curriculum_id:StrictInt=Field(gt=0)
     expected_revision:StrictInt=Field(ge=0)
+
+
+class MappingUpdate(MappingRevision):
+    questions:list[Entry]=Field(default_factory=list)
+
+
+class Batch(MappingUpdate):
     questions:list[Entry]=Field(default_factory=list,max_length=300)
+
+
+class WholeChapter(MappingRevision):
+    chapter_id:StrictInt=Field(gt=0)
 
 
 class CopyIn(BaseModel):
@@ -119,6 +130,32 @@ def put_mapping(exam_id:int,payload:Batch,db:Session=Depends(get_db),user:AppUse
     return save_batch(db,exam_id,payload,user.id)
 
 
+@router.post('/{exam_id}/question-mapping/whole-chapter')
+def assign_whole_chapter(
+    exam_id: int, payload: WholeChapter, db: Session = Depends(get_db), user: AppUser = Depends(get_current_user),
+):
+    # Build the replacement under the same writer lock used to save its audit revision.
+    lock_for_change(db)
+    exam = db.get(Exam, exam_id)
+    if not exam:
+        raise HTTPException(404, 'Exam not found')
+    syllabus = curriculum(db, payload.curriculum_id)
+    chapter = db.get(SyllabusNode, payload.chapter_id)
+    if not chapter or chapter.curriculum_id != syllabus.id or chapter.level != 'chapter' or chapter.parent_id is not None:
+        raise HTTPException(400, 'Choose a chapter from the selected syllabus version')
+    if chapter.archived or syllabus.archived:
+        raise HTTPException(409, 'Choose an active chapter and syllabus version')
+
+    previous = {row.question_no: row for row in mapping_rows(db, exam_id)}
+    entries = []
+    for question_no in range(1, exam.layout.total_questions + 1):
+        row = previous.get(question_no)
+        metadata = {'difficulty': row.difficulty, 'skill': row.skill, 'note': row.note} if row else {}
+        entries.append(Entry(question_no=question_no, concept_ids=[chapter.id], **metadata))
+    update = MappingUpdate(curriculum_id=syllabus.id, expected_revision=payload.expected_revision, questions=entries)
+    return save_batch(db, exam_id, update, user.id, source='whole_chapter')
+
+
 @router.post('/{exam_id}/question-mapping/copy')
 def copy_mapping(exam_id:int,payload:CopyIn,db:Session=Depends(get_db),user:AppUser=Depends(get_current_user)):
     if payload.source_exam_id==exam_id:raise HTTPException(400,'Choose a different source exam')
@@ -126,7 +163,7 @@ def copy_mapping(exam_id:int,payload:CopyIn,db:Session=Depends(get_db),user:AppU
     if not source['curriculum_id']:raise HTTPException(400,'The source exam has no syllabus mapping')
     questions=[q for q in source['questions'] if q['concept_ids'] or q['difficulty']!='unspecified' or q['skill']!='unspecified' or q['note']]
     if not questions:raise HTTPException(400,'The source exam has no question metadata to copy')
-    return save_batch(db,exam_id,Batch(curriculum_id=source['curriculum_id'],expected_revision=payload.expected_revision,questions=questions),user.id)
+    return save_batch(db,exam_id,MappingUpdate(curriculum_id=source['curriculum_id'],expected_revision=payload.expected_revision,questions=questions),user.id)
 
 
 @router.get('/{exam_id}/question-mapping/history')
@@ -147,7 +184,7 @@ def restore_mapping(exam_id:int,revision:int,payload:RestoreIn,db:Session=Depend
     saved=json.loads(audit.after_json)
     target={r['question_no']:r for r in saved['questions']}
     for row in mapping_rows(db,exam_id):target.setdefault(row.question_no,{'question_no':row.question_no})
-    return save_batch(db,exam_id,Batch(curriculum_id=saved['curriculum_id'],expected_revision=payload.expected_revision,questions=list(target.values())),user.id,allow_archived=True)
+    return save_batch(db,exam_id,MappingUpdate(curriculum_id=saved['curriculum_id'],expected_revision=payload.expected_revision,questions=list(target.values())),user.id,allow_archived=True)
 
 
 @router.get('/{exam_id}/question-mapping/template.xlsx')

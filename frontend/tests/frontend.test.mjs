@@ -23,6 +23,17 @@ import "./studioDecorations.test.mjs";
 import "./studioPlacement.test.mjs";
 import "./examMarking.test.mjs";
 import "./readCache.test.mjs";
+import { taskProgress } from '../src/taskProgress';
+
+test('task progress tracks overlapping requests and idempotent completion', () => {
+ const before=taskProgress.snapshot(); let notifications=0;
+ const unsubscribe=taskProgress.subscribe(()=>notifications++);
+ const one=taskProgress.begin(),two=taskProgress.begin();
+ assert.equal(taskProgress.snapshot(),before+2);
+ one();one();assert.equal(taskProgress.snapshot(),before+1);
+ two();assert.equal(taskProgress.snapshot(),before);
+ assert.equal(notifications,4);unsubscribe();
+});
 
 test("Quality Check rejects mixing lettered and numbered question blocks", () => {
   const config = defaultConfig();

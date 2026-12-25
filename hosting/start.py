@@ -14,6 +14,19 @@ if not database.exists():
     database.parent.mkdir(parents=True);sqlite3.connect(database).close()
 for name in ['uploads','processed','backups']:(data/name).mkdir(exist_ok=True)
 marker=data/'data-location.json'
+if os.environ.get('ACADEMIC_DIRECT') == '1' and os.environ.get('ACADEMIC_SUITE') == '1':
+    # One direct-hosting process may own this data volume. Keep the lock over
+    # exec so a second container cannot apply a restore while this one writes.
+    import fcntl
+    sys.path.insert(0, str(ROOT / 'backend'))
+    from app.backup_restore import apply_pending_restore, store
+    lock_fd = os.open(store(data) / 'writer.lock', os.O_CREAT | os.O_RDWR, 0o600)
+    try:
+        fcntl.flock(lock_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        raise SystemExit('Another Academic website process is using this data folder.') from None
+    os.set_inheritable(lock_fd, True)
+    apply_pending_restore(data)
 if marker.exists():
     old=json.loads(marker.read_text(encoding='utf-8'))['data_root']
     if old!=str(data):

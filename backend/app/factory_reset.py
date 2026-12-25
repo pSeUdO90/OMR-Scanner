@@ -1,17 +1,21 @@
-"""Academic receiver reset: explicit scope, owner session, email OTP and backup.
+"""Academic receiver reset: explicit scope, owner session, reset key and backup.
 
 This module is disabled in desktop installations. No reset occurs at startup.
 """
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from datetime import datetime,timezone
-import hashlib,json,os,secrets,shutil,sqlite3,threading,time
+import hashlib,json,logging,os,re,secrets,shutil,sqlite3,threading,time
 from pathlib import Path
 from uuid import uuid4
 from fastapi import HTTPException
 from .database import Base,DATA_DIR,STORAGE_ROOT
-from .security import hash_password,verify_password
 
 LOCK=threading.RLock();WRITES=0;RESETTING=False
+KEY_PATTERN = re.compile(r'[A-Za-z0-9_-]{43}', re.ASCII)
+KEY_HASH_PATTERN = re.compile(r'[a-f0-9]{64}', re.ASCII)
+KEY_ATTEMPT_WINDOW = 15 * 60
+KEY_ATTEMPT_LIMIT = 5
+CONFIRMATION = 'RESET ACADEMIC WEBSITE'
 OPTIONS={
  'student_logins':('Student login accounts',[]),
  'teacher_logins':('Teacher login accounts',[]),
@@ -35,26 +39,28 @@ def read(name,default=None):
  except FileNotFoundError:return default
 def write(name,value):
  private().mkdir(parents=True,exist_ok=True);p=private()/name;t=p.with_name(p.name+'.'+uuid4().hex+'.tmp');t.write_text(json.dumps(value,separators=(',',':')),encoding='utf-8');t.replace(p)
-def owner_id():return int(os.environ.get('ACADEMIC_RESET_OWNER_ID','1'))
+def owner_id():
+ try:return int(os.environ.get('ACADEMIC_RESET_OWNER_ID','1'))
+ except ValueError:return 0
+
+def key_hash():return os.environ.get('ACADEMIC_RESET_KEY_SHA256','')
+
 def enabled():
  expected=os.environ.get('ACADEMIC_RESET_DATA_DIR','')
  return (os.environ.get('ACADEMIC_FACTORY_RESET_ENABLED')=='1' and os.environ.get('ACADEMIC_SUITE')=='1'
          and os.environ.get('ACADEMIC_DESKTOP')!='1' and bool(expected) and Path(expected).resolve()==STORAGE_ROOT.resolve()
-         and DATA_DIR.resolve()==(STORAGE_ROOT/'database').resolve())
+         and DATA_DIR.resolve()==(STORAGE_ROOT/'database').resolve()
+         and owner_id()>0 and KEY_HASH_PATTERN.fullmatch(key_hash()) is not None)
 def guard(user):
- if not enabled():fail('Factory reset is available only on the configured academic website receiver.',403)
+ if not enabled():fail('Factory reset is disabled. The website must be configured with a strong reset key.',403)
  if user.role!='admin' or user.id!=owner_id():fail('Only the configured owner administrator can use factory reset.',403)
-def recipient():
- value=os.environ.get('ACADEMIC_RESET_EMAIL','').strip().lower()
- if not value or '@' not in value or any(c in value for c in '\r\n'):fail('The owner OTP email is not configured.',503)
- return value
 def connection():
  db=sqlite3.connect(DATA_DIR/'omr.db',timeout=30);db.row_factory=sqlite3.Row;return db
 
 def options(user):
- guard(user);email=recipient();local,domain=email.split('@',1)
+ guard(user)
  return {'options':[{'id':key,'label':value[0]} for key,value in OPTIONS.items()],
-         'recipient':local[:2]+'***@'+domain,'owner_retained':True,
+         'owner_retained':True,
          'notice':'Selected records are reset. Uploads and backups are retained privately; this is not secure file erasure. Desktop data and the original OMR website are outside this reset.'}
 
 def _plan(db,categories):
@@ -100,7 +106,9 @@ def _plan(db,categories):
 
 def preview(user,categories):
  guard(user)
- with LOCK,connection() as db:
+ with LOCK,closing(connection()) as db:
+  if RESETTING:fail('Academic maintenance is already running.')
+  db.execute('BEGIN')
   plan=_plan(db,categories);value={'id':secrets.token_urlsafe(24),'owner':user.id,'categories':categories,'fingerprint':plan['fingerprint'],'expires':time.time()+900}
   write('plan.json',value)
  return {'plan_id':value['id'],'counts':plan['counts'],'required_options':[{'id':c,'label':OPTIONS[c][0]} for c in plan['required']],
@@ -111,22 +119,17 @@ def plan_for(user,plan_id):
  if not value or value['owner']!=user.id or not secrets.compare_digest(value['id'],plan_id) or value['expires']<time.time():fail('The reset preview expired. Preview again.')
  return value
 
-def request_otp(user,plan_id,sender):
- guard(user);email=recipient()
- with LOCK:
-  if RESETTING:fail('A reset is already running.')
-  plan=plan_for(user,plan_id);now=time.time();last=read('challenge.json',{})
-  if last and now-last.get('created',0)<60:fail('Wait 60 seconds before requesting another reset code.',429)
-  history=[t for t in read('email-times.json',[]) if now-t<3600]
-  if len(history)>=5:fail('The reset email limit was reached. Try again later.',429)
-  with connection() as db:current=_plan(db,plan['categories'])
-  if current['fingerprint']!=plan['fingerprint'] or current['required'] or current['blocked']:fail('The selected data changed or dependent options are missing. Preview again.')
-  code=f'{secrets.randbelow(1000000):06d}'
-  challenge={'owner':user.id,'plan_id':plan_id,'fingerprint':plan['fingerprint'],'hash':hash_password(code),'created':now,'expires':now+300,'attempts':0,'used':False}
-  # The code is never returned or logged. No usable challenge exists if mail fails.
-  sender(email,code,[OPTIONS[c][0] for c in plan['categories']])
-  write('challenge.json',challenge);write('email-times.json',history+[now])
- return {'ok':True,'expires_in':300,'message':'Reset code handed to the email server. Check your inbox and spam folder. No data has been reset.'}
+def verify_key(key):
+    """Persist failed attempts so re-previewing or restarting cannot reset the limit."""
+    now = time.time()
+    attempts = [at for at in read('key-attempts.json', []) if now - at < KEY_ATTEMPT_WINDOW]
+    if len(attempts) >= KEY_ATTEMPT_LIMIT:
+        raise HTTPException(429, 'Too many incorrect reset keys. Try again in 15 minutes.',
+                            headers={'Retry-After': str(max(1, int(attempts[0] + KEY_ATTEMPT_WINDOW - now) + 1))})
+    valid = KEY_PATTERN.fullmatch(key) and secrets.compare_digest(hashlib.sha256(key.encode('ascii')).hexdigest(), key_hash())
+    if not valid:
+        write('key-attempts.json', [*attempts, now])
+        fail('The website reset key is incorrect.', 403)
 
 @contextmanager
 def write_request():
@@ -138,29 +141,111 @@ def write_request():
  finally:
   with LOCK:WRITES-=1
 
-def execute(user,plan_id,code,confirmation):
- global RESETTING
+def reserve_maintenance():
+    global RESETTING
+    with LOCK:
+        if RESETTING or WRITES:
+            fail('Another academic write or maintenance task is active. Try again after it finishes.')
+        RESETTING = True
+
+
+def release_maintenance():
+    global RESETTING
+    with LOCK:
+        RESETTING = False
+
+
+@contextmanager
+def maintenance():
+    reserve_maintenance()
+    try:
+        yield
+    finally:
+        release_maintenance()
+
+
+def set_status(phase, step, *, running=True, failed=False):
+    with LOCK:
+        write('status.json', {'phase': phase, 'step': step, 'total': 4, 'running': running, 'failed': failed})
+
+
+def status(user):
+    guard(user)
+    with LOCK:
+        default = {'phase': 'Ready', 'step': 0, 'total': 4, 'running': False, 'failed': False}
+        current = {**default, **read('status.json', {})}
+        if current['running'] and not RESETTING:
+            return {**current, 'running': False, 'failed': True, 'phase': 'Reset was interrupted. Inspect the backup and current data before retrying.'}
+        return current
+
+
+def start(user, plan_id, key, confirmation):
+    """Check authorization before starting a background job with no key in its arguments."""
+    plan = prepare(user, plan_id, key, confirmation)
+    try:
+        worker = threading.Thread(target=run_background, args=(plan,), name='academic-factory-reset', daemon=True)
+        worker.start()
+    except BaseException:
+        try:
+            set_status('The reset could not start. Preview the selected records again.', 0, running=False, failed=True)
+        finally:
+            release_maintenance()
+        raise
+
+
+def run_background(plan):
+    try:
+        apply(plan)
+    except Exception as error:
+        logging.getLogger(__name__).error('Website factory reset failed (%s)', type(error).__name__)
+
+
+def execute(user, plan_id, key, confirmation):
+    return apply(prepare(user, plan_id, key, confirmation))
+
+
+def prepare(user,plan_id,key,confirmation):
  guard(user)
- if confirmation!='RESET ACADEMIC WEBSITE':fail('Type RESET ACADEMIC WEBSITE exactly.',400)
+ if confirmation!=CONFIRMATION:fail('Type RESET ACADEMIC WEBSITE exactly.',400)
  with LOCK:
-  if RESETTING or WRITES:fail('Another academic write or sync is active. Wait for it to finish before resetting.')
-  plan=plan_for(user,plan_id);challenge=read('challenge.json')
-  if (not challenge or challenge['owner']!=user.id or challenge['plan_id']!=plan_id or challenge['used'] or challenge['expires']<time.time() or challenge['attempts']>=5):fail('The reset code is invalid, expired or already used.',403)
-  challenge['attempts']+=1;write('challenge.json',challenge)
-  if not verify_password(code,challenge['hash']):fail('The reset code is incorrect.',403)
-  with connection() as db:current=_plan(db,plan['categories'])
-  if current['fingerprint']!=plan['fingerprint'] or current['required'] or current['blocked']:fail('The data changed since preview. Request a new preview and code.')
-  challenge['used']=True;write('challenge.json',challenge);RESETTING=True
+  if (STORAGE_ROOT/'backups/website/pending.json').is_file():fail('Cancel the queued restore before starting a factory reset.')
+  plan=plan_for(user,plan_id)
+  verify_key(key)
+  reserve_maintenance()
+  try:
+   with closing(connection()) as db:current=_plan(db,plan['categories'])
+   if current['fingerprint']!=plan['fingerprint'] or current['required'] or current['blocked']:fail('The data changed since preview. Request a new preview.')
+   (private()/'plan.json').unlink()
+   set_status('Creating private backup', 0)
+  except BaseException:
+   release_maintenance()
+   raise
+ return plan
+
+
+def apply(plan):
  try:
-  write('status.json',{'phase':'Creating and verifying private backup','running':True})
-  parent=STORAGE_ROOT.parent/'academic-reset-backups';backup=parent/(datetime.now(timezone.utc).strftime('%Y%m%d-%H%M%S')+'-'+uuid4().hex[:8])
-  if backup.resolve().is_relative_to(STORAGE_ROOT.resolve()):fail('The reset backup path is not safe.',503)
-  if any(p.is_symlink() for p in STORAGE_ROOT.rglob('*')):fail('Review linked folders before resetting. No reset was applied.',503)
-  required=sum(p.stat().st_size for p in STORAGE_ROOT.rglob('*') if p.is_file())
+  parent=STORAGE_ROOT/'backups/factory-reset'
+  if parent.resolve()!=STORAGE_ROOT.resolve()/'backups/factory-reset':fail('The reset backup path is not safe.',503)
+  backup=parent/(datetime.now(timezone.utc).strftime('%Y%m%d-%H%M%S')+'-'+uuid4().hex[:8])
+  ignored={'omr.db','omr.db-wal','omr.db-shm','.academic-server.lock'}
+  def ignore(folder,names):
+   if Path(folder)==STORAGE_ROOT:return ignored|{'backups'}
+   if Path(folder)==private().parent:return ignored|{private().name}
+   return ignored
+  paths=[]
+  for entry in STORAGE_ROOT.iterdir():
+   if entry.name=='backups':continue
+   paths.append(entry)
+   if entry.is_dir() and not entry.is_symlink():paths.extend(entry.rglob('*'))
+  if any(p.is_symlink() for p in paths):fail('Review linked folders before resetting. No reset was applied.',503)
+  files=[p for p in paths if not p.is_relative_to(private()) and p.is_file() and p.name not in ignored]
+  required=sum(p.stat().st_size for p in files)+(DATA_DIR/'omr.db').stat().st_size
   if shutil.disk_usage(STORAGE_ROOT).free<required+100*1024*1024:fail('There is not enough free space for a complete reset backup.',503)
-  shutil.copytree(STORAGE_ROOT,backup/'data',ignore=shutil.ignore_patterns('omr.db','omr.db-wal','omr.db-shm','.academic-server.lock'))
-  for original in STORAGE_ROOT.rglob('*'):
-   if not original.is_file() or original.name in {'omr.db','omr.db-wal','omr.db-shm','.academic-server.lock'}:continue
+  backup.mkdir(parents=True,mode=0o700)
+  shutil.copytree(STORAGE_ROOT,backup/'data',ignore=ignore)
+  set_status('Verifying backed up files', 1)
+  for original in files:
    copied=backup/'data'/original.relative_to(STORAGE_ROOT)
    def digest_file(path):
     h=hashlib.sha256()
@@ -168,14 +253,18 @@ def execute(user,plan_id,code,confirmation):
      for chunk in iter(lambda:stream.read(1024*1024),b''):h.update(chunk)
     return h.digest()
    if not copied.is_file() or digest_file(original)!=digest_file(copied):fail('The file backup failed verification. No reset was applied.',503)
-  with connection() as source,sqlite3.connect(backup/'data/database/omr.db') as target:
+  set_status('Backing up and checking the database', 2)
+  with closing(connection()) as source,closing(sqlite3.connect(backup/'data/database/omr.db')) as target:
    source.backup(target)
-   if target.execute('PRAGMA integrity_check').fetchone()[0]!='ok':fail('The backup failed integrity verification. No reset was applied.',503)
-  with connection() as db:
+   with target:target.execute('DELETE FROM user_sessions')
+   if (target.execute('PRAGMA integrity_check').fetchone()[0]!='ok'
+       or target.execute('PRAGMA foreign_key_check').fetchone()):
+    fail('The backup failed integrity verification. No reset was applied.',503)
+  with closing(connection()) as db,db:
    db.execute('PRAGMA foreign_keys=ON');db.execute('BEGIN IMMEDIATE');db.execute('PRAGMA defer_foreign_keys=ON')
    current=_plan(db,plan['categories'])
    if current['fingerprint']!=plan['fingerprint']:fail('The data changed while preparing the backup. No reset was applied.')
-   write('status.json',{'phase':'Resetting selected records','running':True})
+   set_status('Resetting selected records', 3)
    for name,column,key in current['detach']:
     keys=[c.name for c in Base.metadata.tables[name].primary_key]
     db.execute('UPDATE "'+name+'" SET "'+column+'"=NULL WHERE '+' AND '.join('"'+k+'"=?' for k in keys),key)
@@ -197,9 +286,9 @@ def execute(user,plan_id,code,confirmation):
    temporary.write_text(json.dumps({'id':str(uuid4())}),encoding='utf-8');temporary.replace(instance)
    db.commit()
   report={'ok':True,'categories':plan['categories'],'counts':current['counts'],'backup':str(backup),'owner_retained':True,'sign_in_required':True}
-  write('last-reset.json',report);write('status.json',{'phase':'Completed; sign in again','running':False})
+  write('last-reset.json',report);set_status('Reset completed. Sign in again.', 4, running=False)
   return {'ok':True,'owner_retained':True,'backup_verified':True,'sign_in_required':True}
  except BaseException:
-  write('status.json',{'phase':'Reset stopped; inspect the private backup and retry preview','running':False});raise
+  set_status('Reset stopped. Inspect the private backup and current data before retrying.', 0, running=False, failed=True);raise
  finally:
-  with LOCK:RESETTING=False
+  release_maintenance()

@@ -36,7 +36,7 @@ const QuestionBank = lazy(() => import("./pages/QuestionBank"));
 const StudentScorecard = lazy(() => import("./pages/StudentScorecard"));
 const BulkScorecardPrint = lazy(() => import("./pages/BulkScorecardPrint"));
 const UpdateHistory = lazy(() => import("./pages/UpdateHistory"));
-const Sync = lazy(() => import("./pages/Sync"));
+const BackupRestore = lazy(() => import("./pages/BackupRestore"));
 const Analytics = lazy(() => import("./pages/Analytics"));
 
 function can(user: AuthUser, tab: string, action = "view") {
@@ -157,7 +157,8 @@ export default function App() {
           <Route path="/settings/user-roles" element={user.role==='admin'?<UserRoles/>:<Navigate to="/" replace/>}/>
           <Route path="/settings" element={<Guard tab="settings" user={user}><Settings /></Guard>} />
           <Route path="/settings/update-history" element={<Guard tab="settings" user={user}><UpdateHistory /></Guard>} />
-          <Route path="/settings/sync" element={user.role === "admin" ? <Guard tab="settings" user={user}><Sync /></Guard> : <Navigate to="/settings" replace />} />
+          <Route path="/settings/backup-restore" element={user.role === "admin" ? <BackupRestore /> : <Navigate to="/" replace />} />
+          <Route path="/settings/sync" element={user.role === "admin" ? <Guard tab="settings" user={user}><BackupRestore /></Guard> : <Navigate to="/settings" replace />} />
           <Route path="/studio/:view" element={<StudioWorkspace/>}/>
           <Route path="/master/academic" element={<AcademicMaster/>}/>
           <Route path="/master/:section" element={user.role==='admin'?<StudioWorkspace master/>:<Navigate to="/" replace/>}/>

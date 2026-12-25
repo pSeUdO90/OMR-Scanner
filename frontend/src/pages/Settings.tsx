@@ -107,7 +107,7 @@ export default function Settings() {
   return (
     <>
       <PageTitle icon="settings" subtitle="Processed OMR images and the view / edit / delete rights for each tab."
-        actions={<>{admin && <Link className="btn secondary" to="/settings/sync">Sync</Link>}<Link className="btn secondary" to="/settings/update-history">Update History</Link></>}>
+        actions={<>{admin && <Link className="btn secondary" to="/settings/backup-restore">Backup &amp; Restore</Link>}<Link className="btn secondary" to="/settings/update-history">Update History</Link></>}>
         Settings
       </PageTitle>
       <div className="card">

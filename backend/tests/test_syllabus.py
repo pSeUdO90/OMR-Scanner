@@ -75,6 +75,70 @@ def test_linked_concepts_are_cross_subject_optional_primary_atomic_and_score_neu
     assert client.delete(f'/api/subjects/{subjects[0]["id"]}').status_code==409
 
 
+def test_whole_chapter_saves_all_questions_in_one_revision_and_preserves_metadata(setup_library):
+    client, syllabus, _, nodes, exams = setup_library
+    exam_id = exams[0]
+    with SessionLocal() as db:
+        exam = db.get(Exam, exam_id)
+        exam.layout.total_questions = 301
+        exam.status = 'published'
+        exam.answer_key_json = json.dumps({'1': 'A', '301': 'B'})
+        db.commit()
+
+    assert save(client, syllabus['id'], exam_id, 0, [{
+        'question_no': 1, 'concept_ids': [nodes[2]['id'], nodes[5]['id']],
+        'difficulty': 'hard', 'skill': 'analytical', 'note': 'Retain this note',
+    }]).status_code == 200
+    prefix = f'/api/exams/{exam_id}/question-mapping'
+    payload = {'curriculum_id': syllabus['id'], 'expected_revision': 1, 'chapter_id': nodes[0]['id']}
+    response = client.post(f'{prefix}/whole-chapter', json={**payload, 'chapter_id': nodes[1]['id']})
+    assert response.status_code == 400, response.text
+    assert client.get(prefix).json()['revision'] == 1
+
+    response = client.post(f'{prefix}/whole-chapter', json=payload)
+    assert response.status_code == 200, response.text
+    data = response.json()
+    assert (data['mapped'], data['linked'], data['revision']) == (301, 0, 2)
+    assert [row['question_no'] for row in data['questions']] == list(range(1, 302))
+    assert all(row['concept_ids'] == [nodes[0]['id']] and row['primary_concept_id'] == nodes[0]['id']
+               for row in data['questions'])
+    assert {key: data['questions'][0][key] for key in ('difficulty', 'skill', 'note')} == {
+        'difficulty': 'hard', 'skill': 'analytical', 'note': 'Retain this note',
+    }
+    assert client.get(f'{prefix}/history').json()[0]['source'] == 'whole_chapter'
+    assert client.post(f'{prefix}/whole-chapter', json=payload).status_code == 409
+    assert client.get(prefix).json() == data
+    with SessionLocal() as db:
+        exam = db.get(Exam, exam_id)
+        assert exam.status == 'published'
+        assert json.loads(exam.answer_key_json) == {'1': 'A', '301': 'B'}
+
+    assert client.post(f'{prefix}/restore/1', json={'expected_revision': 2}).json()['mapped'] == 1
+    restored = client.post(f'{prefix}/restore/2', json={'expected_revision': 3})
+    assert restored.status_code == 200, restored.text
+    assert restored.json()['mapped'] == 301
+
+
+def test_whole_chapter_rejects_users_without_exam_edit_permission(setup_library):
+    _, syllabus, _, nodes, exams = setup_library
+    with SessionLocal() as db:
+        user = AppUser(username='chapter-map-teacher-'+uuid4().hex, password_hash=hash_password('test123'),
+                       display_name='QA', role='teacher', is_active=True)
+        db.add(user);db.commit();token=create_session(db,user);uid=user.id
+    client = TestClient(app)
+    client.headers['Authorization'] = 'Bearer '+token
+    try:
+        response = client.post(f'/api/exams/{exams[0]}/question-mapping/whole-chapter', json={
+            'curriculum_id': syllabus['id'], 'expected_revision': 0, 'chapter_id': nodes[0]['id'],
+        })
+        assert response.status_code == 403, response.text
+    finally:
+        with SessionLocal() as db:
+            from app.models import UserSession
+            db.query(UserSession).filter_by(user_id=uid).delete()
+            db.delete(db.get(AppUser,uid));db.commit()
+
+
 @pytest.mark.parametrize('kind',['duplicate','ancestor','primary','foreign','boolean','duplicate-question'])
 def test_invalid_links_never_partially_save(setup_library,kind):
     client,c,_,nodes,exams=setup_library
